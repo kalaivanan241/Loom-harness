@@ -3,6 +3,53 @@
 All changes on top of upstream Loom (`08d59c2`, AGPL-3.0, by Shridar
 Patil). Newest phase first.
 
+## Phase 2 — React + shadcn/ui frontend
+
+- New desk in `frontend/`: React 19, Vite, strict TypeScript, Tailwind v4,
+  shadcn/ui, TanStack Router (file routes, zod-validated search params),
+  TanStack Query (query-key factories, realtime invalidation), TanStack
+  Form (`<DocForm>`), TanStack Table + Virtual (`<DocList>`, child grids,
+  reports), Zustand (UI state only), Recharts.
+- Everything is driven by DocType metadata: a field-control registry with
+  one control per FieldType, zod schemas generated from metadata, layout
+  from Tab/Section/Column breaks.
+- API types for DocType metadata are generated from Rust with `ts-rs`.
+- Parity with every Vue page — see [FRONTEND_PARITY.md](FRONTEND_PARITY.md).
+  New on top of parity: dark mode, command palette, amend, column picker,
+  unsaved-changes guard, Ctrl+S, editable-after-submit fields.
+- `depends_on`-style expressions are evaluated by a small safe evaluator
+  instead of `new Function` (metadata may come from Customize Form or the
+  assistant, so it is treated as data).
+- The Vue app moved to `frontend-vue/`; it is kept until parity is
+  confirmed, then deleted.
+
+### Backend changes made for the frontend
+
+- `GET /api/aggregate/:doctype` — count or exact sum, optionally grouped,
+  with list permissions (dashboards used to fetch 10,000 rows and count
+  them in the browser).
+- Insert and update responses return child rows as stored.
+
+### API contract changes
+
+- Plugin pages export a `mount(el, { navigate })` function instead of a
+  Vue component.
+- The login page no longer shows the default credentials.
+
+### Tests
+
+- Vitest: schema generation and the condition evaluator.
+- Playwright (11 tests, `frontend/e2e/run-local.sh`): login, create/edit
+  with a child table, submit/cancel/amend, list URL state, realtime,
+  comments, command palette, DocType builder, dashboard widget, dark mode.
+
+### Known limitations
+
+- The main bundle is ~800 kB minified (Recharts and the shadcn
+  primitives); route-level code splitting is on, a manual vendor split is
+  not done yet.
+- No ESLint configuration (strict TypeScript is the gate).
+
 ## Phase 1 — a core safe for financial data
 
 ### Security fixes
