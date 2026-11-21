@@ -73,6 +73,13 @@ impl AppCache {
         }
     }
 
+    /// Drop cached customizations and user permissions (after schema or
+    /// permission changes).
+    pub async fn clear_all(&self) {
+        self.customizations.clear().await;
+        self.user_permissions.clear().await;
+    }
+
     /// Get effective meta with caching on the customization layer.
     /// Caches the __customization query result, not the full merged meta
     /// (since the merge depends on the base meta which may change).

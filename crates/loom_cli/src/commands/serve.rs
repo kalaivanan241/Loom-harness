@@ -57,6 +57,9 @@ pub async fn run(args: ServeArgs) -> anyhow::Result<()> {
     migrate_doctype(&pool, &doctype_meta).await?;
     registry.register(doctype_meta).await;
     tracing::info!("Bootstrapped 'DocType' meta");
+    let changeset_meta = loom_core::changeset::changeset_meta();
+    migrate_doctype(&pool, &changeset_meta).await?;
+    registry.register(changeset_meta).await;
 
     // Load from database first (existing state)
     let db_count = registry.load_from_database(&pool).await?;
@@ -206,7 +209,17 @@ pub async fn run(args: ServeArgs) -> anyhow::Result<()> {
         hook_runner,
         realtime: RealtimeHub::new(),
         cache: AppCache::new(),
+        assistant: Arc::new(
+            crate::site_config::load_site_config(args.site.as_deref())
+                .and_then(|c| c.assistant)
+                .unwrap_or_default()
+                .build(),
+        ),
     };
+    if let Some(reason) = &state.assistant.disabled_reason {
+        tracing::info!("Assistant disabled: {}", reason);
+    }
+    loom_api::server::spawn_meta_listener(state.clone());
 
     // Resolve frontend directory: explicit flag > frontend/dist default
     let frontend_dir = args.frontend_dir.or_else(|| {

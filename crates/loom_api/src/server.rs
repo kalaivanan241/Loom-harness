@@ -30,6 +30,39 @@ pub struct AppState {
     pub hook_runner: Arc<RhaiHookRunner>,
     pub realtime: RealtimeHub,
     pub cache: AppCache,
+    pub assistant: Arc<crate::assistant::Assistant>,
+}
+
+/// Reload DocTypes and scripts when another process applies or rolls back
+/// a changeset (it sends `NOTIFY loom_meta_changed`).
+pub fn spawn_meta_listener(state: AppState) {
+    tokio::spawn(async move {
+        loop {
+            match sqlx::postgres::PgListener::connect_with(&state.pool).await {
+                Ok(mut listener) => {
+                    if listener.listen("loom_meta_changed").await.is_err() {
+                        tokio::time::sleep(std::time::Duration::from_secs(5)).await;
+                        continue;
+                    }
+                    while let Ok(_n) = listener.recv().await {
+                        if let Err(e) = state.registry.load_from_database(&state.pool).await {
+                            tracing::error!("reloading DocTypes failed: {}", e);
+                        }
+                        if let Err(e) = state
+                            .hook_runner
+                            .load_scripts_from_database(&state.pool)
+                            .await
+                        {
+                            tracing::error!("reloading scripts failed: {}", e);
+                        }
+                        state.cache.clear_all().await;
+                    }
+                }
+                Err(e) => tracing::warn!("meta listener: {}", e),
+            }
+            tokio::time::sleep(std::time::Duration::from_secs(5)).await;
+        }
+    });
 }
 
 /// Build the Axum router with all API routes.
@@ -76,6 +109,44 @@ pub fn build_router(state: AppState, frontend_dir: Option<String>) -> Router {
         )
         // Counts and sums for dashboards
         .route("/api/aggregate/:doctype", get(resource::aggregate))
+        // Changeset review
+        .route("/api/changeset/:name", get(routes::changeset::get))
+        .route("/api/changeset/:name/test", post(routes::changeset::test))
+        .route(
+            "/api/changeset/:name/approve",
+            post(routes::changeset::approve),
+        )
+        .route(
+            "/api/changeset/:name/reject",
+            post(routes::changeset::reject),
+        )
+        .route("/api/changeset/:name/apply", post(routes::changeset::apply))
+        .route(
+            "/api/changeset/:name/rollback",
+            post(routes::changeset::rollback),
+        )
+        .route(
+            "/api/changeset/:name/operations",
+            put(routes::changeset::set_operations),
+        )
+        // Assistant
+        .route("/api/assistant/status", get(routes::assistant::status))
+        .route(
+            "/api/assistant/sessions",
+            get(routes::assistant::list_sessions),
+        )
+        .route(
+            "/api/assistant/sessions",
+            post(routes::assistant::create_session),
+        )
+        .route(
+            "/api/assistant/sessions/:id",
+            get(routes::assistant::get_session),
+        )
+        .route(
+            "/api/assistant/sessions/:id/messages",
+            post(routes::assistant::send_message),
+        )
         // DocType meta
         .route("/api/doctype/:name", get(doctype::get_meta))
         .route("/api/doctype/:name/export", post(doctype::export_meta))

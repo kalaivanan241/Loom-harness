@@ -1825,18 +1825,22 @@ checksum = "5e5032e24019045c762d3c0f28f5b6b8bbf38563a65908389bf7978758920897"
 name = "loom_api"
 version = "0.1.0"
 dependencies = [
+ "async-trait",
  "axum",
  "axum-extra",
  "chrono",
  "fred",
  "futures-util",
  "loom_core",
+ "reqwest",
  "rhai",
+ "schemars",
  "serde",
  "serde_json",
  "sqlx",
  "thiserror 2.0.18",
  "tokio",
+ "tokio-stream",
  "toml",
  "tower 0.4.13",
  "tower-http 0.5.2",

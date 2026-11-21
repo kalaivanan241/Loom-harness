@@ -20,6 +20,9 @@ pub struct SiteConfig {
     pub script_max_operations: Option<u64>,
     /// Database calls per script run (default 100).
     pub script_max_db_calls: Option<u32>,
+
+    /// The in-app assistant (provider, model, limits).
+    pub assistant: Option<loom_api::assistant::AssistantSettings>,
 }
 
 impl SiteConfig {

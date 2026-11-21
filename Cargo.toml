@@ -79,7 +79,11 @@ sha2 = "0.10"
 regex = "1"
 async-trait = "0.1"
 futures-util = "0.3"
+tokio-stream = "0.1"
 notify = { version = "7", features = ["macos_fsevent"] }
+
+# HTTP client for the assistant's model provider (MIT/Apache-2.0)
+reqwest = { version = "0.12", default-features = false, features = ["json", "stream", "rustls-tls"] }
 
 # HTTP body utilities (for tests)
 http-body-util = "0.1"

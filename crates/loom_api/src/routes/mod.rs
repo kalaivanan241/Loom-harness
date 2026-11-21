@@ -1,5 +1,7 @@
 pub mod activity;
+pub mod assistant;
 pub mod auth;
+pub mod changeset;
 pub mod config;
 pub mod customize;
 pub mod doctype;

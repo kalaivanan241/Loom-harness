@@ -199,6 +199,36 @@ pub async fn migrate_system_tables(pool: &PgPool) -> LoomResult<()> {
     .await
     .ok();
 
+    // __ai_session / __ai_message: assistant conversations, for auditing
+    for ddl in [
+        "CREATE TABLE IF NOT EXISTS \"__ai_session\" (
+            id VARCHAR(64) PRIMARY KEY,
+            user_email VARCHAR(140) NOT NULL,
+            title VARCHAR(280) NOT NULL DEFAULT '',
+            model VARCHAR(140) NOT NULL DEFAULT '',
+            prompt_version VARCHAR(20) NOT NULL DEFAULT '',
+            input_tokens BIGINT NOT NULL DEFAULT 0,
+            output_tokens BIGINT NOT NULL DEFAULT 0,
+            cost_usd NUMERIC(12, 6) NOT NULL DEFAULT 0,
+            tool_calls INTEGER NOT NULL DEFAULT 0,
+            created TIMESTAMP DEFAULT NOW(),
+            modified TIMESTAMP DEFAULT NOW()
+        )",
+        "CREATE TABLE IF NOT EXISTS \"__ai_message\" (
+            id BIGSERIAL PRIMARY KEY,
+            session_id VARCHAR(64) NOT NULL REFERENCES \"__ai_session\"(id) ON DELETE CASCADE,
+            seq INTEGER NOT NULL,
+            role VARCHAR(20) NOT NULL,
+            content JSONB NOT NULL,
+            created TIMESTAMP DEFAULT NOW(),
+            UNIQUE (session_id, seq)
+        )",
+    ] {
+        sqlx::query(ddl).execute(pool).await.map_err(|e| {
+            LoomError::Internal(format!("Failed to create assistant tables: {}", e))
+        })?;
+    }
+
     // __test_data: records created by the assistant as sample/test data
     sqlx::query(
         "CREATE TABLE IF NOT EXISTS \"__test_data\" (
