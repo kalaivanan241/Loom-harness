@@ -88,6 +88,7 @@ impl DocTypeRegistry {
             return Ok(0);
         }
         let metas = collect_metas_recursive(dir)?;
+        validate_all(&metas)?;
         let count = metas.len();
         for meta in metas {
             tracing::info!("Registered DocType '{}' from filesystem", meta.name);
@@ -116,20 +117,24 @@ impl DocTypeRegistry {
                 .fetch_all(pool)
                 .await?;
 
-        let mut count = 0;
+        let mut metas = Vec::new();
         for (name, meta_json) in rows {
             match serde_json::from_value::<Meta>(meta_json) {
                 Ok(meta) => {
                     tracing::debug!("Loaded DocType '{}' from database", name);
-                    self.register(meta).await;
-                    count += 1;
+                    metas.push(meta);
                 }
                 Err(e) => {
                     tracing::warn!("Failed to deserialize DocType '{}' from DB: {}", name, e);
                 }
             }
         }
+        validate_all(&metas)?;
 
+        let count = metas.len();
+        for meta in metas {
+            self.register(meta).await;
+        }
         Ok(count)
     }
 
@@ -159,6 +164,29 @@ impl DocTypeRegistry {
 
         tracing::info!("Synced {} DocTypes to database", count);
         Ok(count)
+    }
+}
+
+/// Validate the names in every DocType, reporting all invalid ones at once.
+///
+/// Loading a DocType with an invalid table or field name would put that name
+/// into SQL, so it is refused rather than loaded with a warning.
+fn validate_all(metas: &[Meta]) -> LoomResult<()> {
+    let errors: Vec<String> = metas
+        .iter()
+        .filter_map(|m| crate::ident::validate_meta(m).err())
+        .map(|e| match e {
+            LoomError::Validation(msg) => msg,
+            other => other.to_string(),
+        })
+        .collect();
+    if errors.is_empty() {
+        Ok(())
+    } else {
+        Err(LoomError::Validation(format!(
+            "Refusing to load DocTypes with invalid names:\n  {}",
+            errors.join("\n  ")
+        )))
     }
 }
 

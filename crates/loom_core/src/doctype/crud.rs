@@ -3,6 +3,7 @@ use sqlx::PgPool;
 
 use super::meta::{FieldType, Meta, STANDARD_FIELDS};
 use crate::error::{LoomError, LoomResult};
+use crate::ident::{check_column, quote_ident};
 
 /// Insert a new document into the database using parameterized queries.
 /// Automatically generates `id` based on the DocType's naming rule if not already set.
@@ -34,7 +35,7 @@ pub async fn insert_doc(
 
     let mut columns = Vec::new();
     let mut placeholders = Vec::new();
-    let mut bind_values: Vec<String> = Vec::new();
+    let mut bind_values: Vec<Option<String>> = Vec::new();
     let mut idx = 1;
 
     for (key, value) in obj {
@@ -47,9 +48,9 @@ pub async fn insert_doc(
 
         if is_standard || is_meta_field {
             let cast = sql_cast_for_key(key, meta);
-            columns.push(format!("\"{}\"", key));
+            columns.push(quote_ident(key));
             placeholders.push(format!("${}{}", idx, cast));
-            bind_values.push(value_to_sql_string(value));
+            bind_values.push(value_to_sql_param(meta, key, value)?);
             idx += 1;
         }
     }
@@ -60,12 +61,13 @@ pub async fn insert_doc(
         ));
     }
 
+    let qt = quote_ident(&table);
     let sql = format!(
-        "INSERT INTO \"{}\" ({}) VALUES ({}) RETURNING row_to_json(\"{}\".*)",
-        table,
+        "INSERT INTO {} ({}) VALUES ({}) RETURNING row_to_json({}.*)",
+        qt,
         columns.join(", "),
         placeholders.join(", "),
-        table
+        qt
     );
 
     tracing::debug!("INSERT SQL: {}", sql);
@@ -83,8 +85,8 @@ pub async fn insert_doc(
 pub async fn get_doc(pool: &PgPool, meta: &Meta, name: &str) -> LoomResult<Value> {
     let table = meta.table_name();
     let sql = format!(
-        "SELECT row_to_json(t.*) FROM \"{}\" t WHERE t.id = $1",
-        table
+        "SELECT row_to_json(t.*) FROM {} t WHERE t.id = $1",
+        quote_ident(&table)
     );
 
     let row: Option<Value> = sqlx::query_scalar(&sql)
@@ -113,30 +115,34 @@ pub async fn get_list(
     let table = meta.table_name();
 
     let select_cols = match fields {
-        Some(f) => f
-            .iter()
-            .map(|s| format!("\"{}\"", s))
-            .collect::<Vec<_>>()
-            .join(", "),
-        None => "*".to_string(),
+        Some(f) if !f.is_empty() => {
+            let mut cols = Vec::with_capacity(f.len());
+            for name in f {
+                check_column(meta, name)?;
+                cols.push(quote_ident(name));
+            }
+            cols.join(", ")
+        }
+        _ => "*".to_string(),
     };
 
     let mut sql = format!(
-        "SELECT row_to_json(t) FROM (SELECT {} FROM \"{}\"",
-        select_cols, table
+        "SELECT row_to_json(t) FROM (SELECT {} FROM {}",
+        select_cols,
+        quote_ident(&table)
     );
-    let mut bind_values: Vec<String> = Vec::new();
+    let mut bind_values: Vec<Option<String>> = Vec::new();
     let mut where_clauses: Vec<String> = Vec::new();
 
     if let Some(filters) = filters {
-        parse_filters_into(filters, meta, &mut bind_values, &mut where_clauses);
+        parse_filters_into(filters, meta, &mut bind_values, &mut where_clauses)?;
     }
 
     // Full-text search on name, title_field, search_fields, and text-like fields
     if let Some(term) = search_text {
         if !term.is_empty() {
             let pattern = format!("%{}%", term);
-            bind_values.push(pattern);
+            bind_values.push(Some(pattern));
             let param_idx = bind_values.len();
 
             let mut search_cols = vec!["id".to_string()];
@@ -175,7 +181,8 @@ pub async fn get_list(
 
             let search_parts: Vec<String> = search_cols
                 .iter()
-                .map(|col| format!("\"{}\" ILIKE ${}", col, param_idx))
+                .filter(|col| crate::ident::is_column(meta, col))
+                .map(|col| format!("{}::TEXT ILIKE ${}", quote_ident(col), param_idx))
                 .collect();
             where_clauses.push(format!("({})", search_parts.join(" OR ")));
         }
@@ -186,7 +193,7 @@ pub async fn get_list(
         sql.push_str(&where_clauses.join(" AND "));
     }
 
-    let order = sanitize_order_by(order_by.unwrap_or("modified DESC"));
+    let order = build_order_by(meta, order_by.unwrap_or("modified DESC"))?;
     sql.push_str(&format!(" ORDER BY {}", order));
 
     if let Some(limit) = limit {
@@ -229,7 +236,7 @@ pub async fn update_doc(
         .ok_or_else(|| LoomError::Validation("Document must be a JSON object".to_string()))?;
 
     let mut set_clauses = Vec::new();
-    let mut bind_values: Vec<String> = Vec::new();
+    let mut bind_values: Vec<Option<String>> = Vec::new();
     let mut idx = 1;
 
     for (key, value) in obj {
@@ -243,8 +250,8 @@ pub async fn update_doc(
 
         if is_standard || is_meta_field {
             let cast = sql_cast_for_key(key, meta);
-            set_clauses.push(format!("\"{}\" = ${}{}", key, idx, cast));
-            bind_values.push(value_to_sql_string(value));
+            set_clauses.push(format!("{} = ${}{}", quote_ident(key), idx, cast));
+            bind_values.push(value_to_sql_param(meta, key, value)?);
             idx += 1;
         }
     }
@@ -253,12 +260,13 @@ pub async fn update_doc(
         return get_doc(pool, meta, name).await;
     }
 
+    let qt = quote_ident(&table);
     let sql = format!(
-        "UPDATE \"{}\" SET {} WHERE id = ${} RETURNING row_to_json(\"{}\".*)",
-        table,
+        "UPDATE {} SET {} WHERE id = ${} RETURNING row_to_json({}.*)",
+        qt,
         set_clauses.join(", "),
         idx,
-        table
+        qt
     );
 
     let mut query = sqlx::query_scalar::<_, Value>(&sql);
@@ -277,7 +285,7 @@ pub async fn update_doc(
 /// Delete a document by name.
 pub async fn delete_doc(pool: &PgPool, meta: &Meta, name: &str) -> LoomResult<()> {
     let table = meta.table_name();
-    let sql = format!("DELETE FROM \"{}\" WHERE id = $1", table);
+    let sql = format!("DELETE FROM {} WHERE id = $1", quote_ident(&table));
 
     let result = sqlx::query(&sql).bind(name).execute(pool).await?;
 
@@ -294,12 +302,12 @@ pub async fn delete_doc(pool: &PgPool, meta: &Meta, name: &str) -> LoomResult<()
 /// Get the count of documents matching filters.
 pub async fn get_count(pool: &PgPool, meta: &Meta, filters: Option<&Value>) -> LoomResult<i64> {
     let table = meta.table_name();
-    let mut sql = format!("SELECT COUNT(*) FROM \"{}\"", table);
-    let mut bind_values: Vec<String> = Vec::new();
+    let mut sql = format!("SELECT COUNT(*) FROM {}", quote_ident(&table));
+    let mut bind_values: Vec<Option<String>> = Vec::new();
 
     if let Some(filters) = filters {
         let mut where_clauses = Vec::new();
-        parse_filters_into(filters, meta, &mut bind_values, &mut where_clauses);
+        parse_filters_into(filters, meta, &mut bind_values, &mut where_clauses)?;
         if !where_clauses.is_empty() {
             sql.push_str(" WHERE ");
             sql.push_str(&where_clauses.join(" AND "));
@@ -329,113 +337,132 @@ pub async fn exists(pool: &PgPool, meta: &Meta, filters: &Value) -> LoomResult<b
 /// - Object:  `{"field": "value", ...}`  → equality only
 /// - Array:   `[["field", "=", "value"], ...]` → any operator
 /// - Between: `["field", "between", ["low", "high"]]`
+///
+/// Every field must be a column of the DocType and every operator must be
+/// known; anything else is a validation error rather than a skipped filter,
+/// because silently dropping a filter returns more rows than were asked for.
 fn parse_filters_into(
     filters: &Value,
     meta: &Meta,
-    bind_values: &mut Vec<String>,
+    bind_values: &mut Vec<Option<String>>,
     where_clauses: &mut Vec<String>,
-) {
+) -> LoomResult<()> {
     use crate::db::query::FilterOp;
 
     // Object format: {"field": "value"} — equality
     if let Some(obj) = filters.as_object() {
         for (key, value) in obj {
-            let cast = sql_cast_for_key(key, meta);
-            bind_values.push(value_to_sql_string(value));
-            where_clauses.push(format!("\"{}\" = ${}{}", key, bind_values.len(), cast,));
+            check_column(meta, key)?;
+            let col = quote_ident(key);
+            match value_to_sql_param(meta, key, value)? {
+                None => where_clauses.push(format!("{} IS NULL", col)),
+                param => {
+                    bind_values.push(param);
+                    let cast = sql_cast_for_key(key, meta);
+                    where_clauses.push(format!("{} = ${}{}", col, bind_values.len(), cast));
+                }
+            }
         }
-        return;
+        return Ok(());
     }
 
-    // Array format: [["field", "op", "value"], ...]
-    if let Some(arr) = filters.as_array() {
-        for item in arr {
-            let tuple = match item.as_array() {
-                Some(t) => t,
-                None => continue,
-            };
+    let Some(arr) = filters.as_array() else {
+        if filters.is_null() {
+            return Ok(());
+        }
+        return Err(LoomError::Validation(
+            "Filters must be an object or an array of [field, operator, value]".into(),
+        ));
+    };
 
-            if tuple.len() < 3 {
-                continue;
-            }
+    for item in arr {
+        let tuple = item.as_array().filter(|t| t.len() >= 2).ok_or_else(|| {
+            LoomError::Validation(format!(
+                "Invalid filter {}: expected [field, operator, value]",
+                item
+            ))
+        })?;
+        let field = tuple[0]
+            .as_str()
+            .ok_or_else(|| LoomError::Validation(format!("Invalid filter field {}", tuple[0])))?;
+        let op_str = tuple[1].as_str().ok_or_else(|| {
+            LoomError::Validation(format!("Invalid filter operator {}", tuple[1]))
+        })?;
+        let op = FilterOp::parse(op_str).ok_or_else(|| {
+            LoomError::Validation(format!("Unknown filter operator '{}'", op_str))
+        })?;
+        let value = tuple.get(2).unwrap_or(&Value::Null);
 
-            let field = match tuple[0].as_str() {
-                Some(f) => f,
-                None => continue,
-            };
-            let op_str = match tuple[1].as_str() {
-                Some(o) => o,
-                None => continue,
-            };
-            let value = &tuple[2];
+        check_column(meta, field)?;
+        let col = quote_ident(field);
+        let cast = sql_cast_for_key(field, meta);
 
-            let op = match FilterOp::parse(op_str) {
-                Some(o) => o,
-                None => continue,
-            };
-
-            let cast = sql_cast_for_key(field, meta);
-
-            match op {
-                FilterOp::IsNull => {
-                    where_clauses.push(format!("\"{}\" IS NULL", field));
-                }
-                FilterOp::IsNotNull => {
-                    where_clauses.push(format!("\"{}\" IS NOT NULL", field));
-                }
-                FilterOp::In | FilterOp::NotIn => {
-                    if let Some(vals) = value.as_array() {
-                        let placeholders: Vec<String> = vals
-                            .iter()
-                            .map(|v| {
-                                bind_values.push(value_to_sql_string(v));
-                                format!("${}{}", bind_values.len(), cast)
-                            })
-                            .collect();
-                        where_clauses.push(format!(
-                            "\"{}\" {} ({})",
-                            field,
-                            op.as_sql(),
-                            placeholders.join(", ")
-                        ));
-                    }
-                }
-                FilterOp::Between => {
-                    if let Some(range) = value.as_array() {
-                        if range.len() == 2 {
-                            bind_values.push(value_to_sql_string(&range[0]));
-                            let lo = bind_values.len();
-                            bind_values.push(value_to_sql_string(&range[1]));
-                            let hi = bind_values.len();
-                            where_clauses.push(format!(
-                                "\"{}\" BETWEEN ${}{} AND ${}{}",
-                                field, lo, cast, hi, cast
-                            ));
+        match op {
+            FilterOp::IsNull => where_clauses.push(format!("{} IS NULL", col)),
+            FilterOp::IsNotNull => where_clauses.push(format!("{} IS NOT NULL", col)),
+            FilterOp::In | FilterOp::NotIn => {
+                let vals = value.as_array().ok_or_else(|| {
+                    LoomError::Validation(format!("Filter '{}' {} needs a list", field, op_str))
+                })?;
+                if vals.is_empty() {
+                    // `IN ()` is a syntax error; an empty IN matches nothing.
+                    where_clauses.push(
+                        if matches!(op, FilterOp::In) {
+                            "FALSE"
+                        } else {
+                            "TRUE"
                         }
-                    }
+                        .to_string(),
+                    );
+                    continue;
                 }
-                FilterOp::Like | FilterOp::NotLike => {
-                    bind_values.push(value_to_sql_string(value));
-                    where_clauses.push(format!(
-                        "\"{}\" {} ${}",
-                        field,
-                        op.as_sql(),
-                        bind_values.len()
-                    ));
+                let mut placeholders = Vec::with_capacity(vals.len());
+                for v in vals {
+                    bind_values.push(value_to_sql_param(meta, field, v)?);
+                    placeholders.push(format!("${}{}", bind_values.len(), cast));
                 }
-                _ => {
-                    bind_values.push(value_to_sql_string(value));
-                    where_clauses.push(format!(
-                        "\"{}\" {} ${}{}",
-                        field,
-                        op.as_sql(),
-                        bind_values.len(),
-                        cast,
-                    ));
-                }
+                where_clauses.push(format!(
+                    "{} {} ({})",
+                    col,
+                    op.as_sql(),
+                    placeholders.join(", ")
+                ));
+            }
+            FilterOp::Between => {
+                let range = value.as_array().filter(|r| r.len() == 2).ok_or_else(|| {
+                    LoomError::Validation(format!("Filter '{}' between needs [low, high]", field))
+                })?;
+                bind_values.push(value_to_sql_param(meta, field, &range[0])?);
+                let lo = bind_values.len();
+                bind_values.push(value_to_sql_param(meta, field, &range[1])?);
+                let hi = bind_values.len();
+                where_clauses.push(format!(
+                    "{} BETWEEN ${}{} AND ${}{}",
+                    col, lo, cast, hi, cast
+                ));
+            }
+            FilterOp::Like | FilterOp::NotLike => {
+                bind_values.push(Some(value_to_text(value)));
+                where_clauses.push(format!(
+                    "{}::TEXT {} ${}",
+                    col,
+                    op.as_sql(),
+                    bind_values.len()
+                ));
+            }
+            _ => {
+                bind_values.push(value_to_sql_param(meta, field, value)?);
+                where_clauses.push(format!(
+                    "{} {} ${}{}",
+                    col,
+                    op.as_sql(),
+                    bind_values.len(),
+                    cast,
+                ));
             }
         }
     }
+    Ok(())
 }
 
 // --- Helpers ---
@@ -463,14 +490,56 @@ fn validate_required_fields(meta: &Meta, doc: &Value) -> LoomResult<()> {
     Ok(())
 }
 
-fn value_to_sql_string(value: &Value) -> String {
+/// Render a JSON value as text for a LIKE pattern or a text column.
+fn value_to_text(value: &Value) -> String {
     match value {
         Value::String(s) => s.clone(),
-        Value::Number(n) => n.to_string(),
-        Value::Bool(b) => b.to_string(),
-        Value::Null => "NULL".to_string(),
-        _ => value.to_string(),
+        other => other.to_string(),
     }
+}
+
+/// Convert a document value into a bind parameter for `key`.
+///
+/// `null` becomes SQL `NULL` (`None`), never the text `"NULL"`. An empty
+/// string is `NULL` for every non-text type, because forms send `""` for an
+/// empty date or number and `''::DATE` is an error.
+pub fn value_to_sql_param(meta: &Meta, key: &str, value: &Value) -> LoomResult<Option<String>> {
+    if value.is_null() {
+        return Ok(None);
+    }
+    let fieldtype = meta.get_field(key).map(|f| &f.fieldtype);
+    let is_text = match fieldtype {
+        Some(ft) => matches!(
+            ft,
+            FieldType::Data
+                | FieldType::Link
+                | FieldType::DynamicLink
+                | FieldType::Select
+                | FieldType::Text
+                | FieldType::SmallText
+                | FieldType::LongText
+                | FieldType::Code
+                | FieldType::TextEditor
+                | FieldType::HTMLEditor
+                | FieldType::Password
+                | FieldType::Attach
+                | FieldType::AttachImage
+                | FieldType::Color
+        ),
+        // Standard columns: id/owner/... are text; docstatus/idx/creation are not.
+        None => !matches!(key, "docstatus" | "idx" | "creation" | "modified"),
+    };
+    if !is_text && value.as_str().is_some_and(|s| s.trim().is_empty()) {
+        return Ok(None);
+    }
+    let text = match (fieldtype, value) {
+        (Some(FieldType::Check), Value::Bool(b)) => b.to_string(),
+        (Some(FieldType::Check), Value::Number(n)) => (n.as_f64() != Some(0.0)).to_string(),
+        (Some(FieldType::JSON | FieldType::Geolocation), Value::String(s)) => s.clone(),
+        (_, Value::String(s)) => s.clone(),
+        (_, other) => other.to_string(),
+    };
+    Ok(Some(text))
 }
 
 /// Auto-populate fields that have `fetch_from` set.
@@ -525,8 +594,8 @@ pub async fn apply_fetch_from(pool: &PgPool, meta: &Meta, doc: &mut Value) -> Lo
         let linked_doc = if let Some(dt) = target_doctype {
             let table = super::meta::doctype_table_name(dt);
             let sql = format!(
-                "SELECT row_to_json(t.*) FROM \"{}\" t WHERE t.id = $1",
-                table
+                "SELECT row_to_json(t.*) FROM {} t WHERE t.id = $1",
+                quote_ident(&table)
             );
             sqlx::query_scalar::<_, Value>(&sql)
                 .bind(&link_value)
@@ -647,8 +716,8 @@ pub async fn validate_link_fields(pool: &PgPool, meta: &Meta, doc: &Value) -> Lo
 
         let target_table = super::meta::doctype_table_name(target_doctype);
         let exists: bool = sqlx::query_scalar(&format!(
-            "SELECT EXISTS (SELECT 1 FROM \"{}\" WHERE id = $1)",
-            target_table
+            "SELECT EXISTS (SELECT 1 FROM {} WHERE id = $1)",
+            quote_ident(&target_table)
         ))
         .bind(value)
         .fetch_one(pool)
@@ -698,38 +767,30 @@ fn sql_cast_for_key(key: &str, meta: &Meta) -> &'static str {
     ""
 }
 
-/// Sanitize ORDER BY clause to prevent SQL injection.
-/// Only allows: fieldname, fieldname ASC/DESC, multiple comma-separated.
-fn sanitize_order_by(input: &str) -> String {
-    input
-        .split(',')
-        .map(|part| {
-            let part = part.trim();
-            let tokens: Vec<&str> = part.split_whitespace().collect();
-            match tokens.as_slice() {
-                [field] => {
-                    let f = sanitize_identifier(field);
-                    format!("\"{}\"", f)
-                }
-                [field, dir] => {
-                    let f = sanitize_identifier(field);
-                    let d = if dir.eq_ignore_ascii_case("asc") {
-                        "ASC"
-                    } else {
-                        "DESC"
-                    };
-                    format!("\"{}\" {}", f, d)
-                }
-                _ => "\"modified\" DESC".to_string(),
+/// Build an ORDER BY clause from `field [asc|desc], ...`.
+///
+/// Each field must be a column of the DocType; anything else (unknown
+/// names, extra tokens, punctuation) is a validation error.
+pub fn build_order_by(meta: &Meta, input: &str) -> LoomResult<String> {
+    let mut parts = Vec::new();
+    for part in input.split(',') {
+        let tokens: Vec<&str> = part.split_whitespace().collect();
+        let (field, dir) = match tokens.as_slice() {
+            [field] => (*field, "ASC"),
+            [field, dir] if dir.eq_ignore_ascii_case("asc") => (*field, "ASC"),
+            [field, dir] if dir.eq_ignore_ascii_case("desc") => (*field, "DESC"),
+            _ => {
+                return Err(LoomError::Validation(format!(
+                    "Invalid order_by '{}': expected 'field [asc|desc]'",
+                    part.trim()
+                )))
             }
-        })
-        .collect::<Vec<_>>()
-        .join(", ")
-}
-
-/// Strip non-alphanumeric/underscore chars from an identifier.
-fn sanitize_identifier(s: &str) -> String {
-    s.chars()
-        .filter(|c| c.is_alphanumeric() || *c == '_')
-        .collect()
+        };
+        check_column(meta, field)?;
+        parts.push(format!("{} {}", quote_ident(field), dir));
+    }
+    if parts.is_empty() {
+        return Ok("\"modified\" DESC".to_string());
+    }
+    Ok(parts.join(", "))
 }

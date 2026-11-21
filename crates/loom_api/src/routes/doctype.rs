@@ -1,8 +1,9 @@
 use axum::{
-    extract::{Path, Query, State},
+    extract::{Extension, Path, Query, State},
     http::StatusCode,
     Json,
 };
+use loom_core::context::RequestContext;
 use serde::Deserialize;
 use serde_json::{json, Value};
 
@@ -42,9 +43,11 @@ pub struct ExportParams {
 /// Requires developer mode.
 pub async fn export_meta(
     State(state): State<AppState>,
+    Extension(ctx): Extension<RequestContext>,
     Path(name): Path<String>,
     Query(params): Query<ExportParams>,
 ) -> Result<Json<Value>, (StatusCode, Json<Value>)> {
+    super::require_system_manager(&ctx)?;
     if !is_developer_mode() {
         return Err((
             StatusCode::FORBIDDEN,

@@ -3,6 +3,7 @@ use sqlx::PgPool;
 
 use crate::doctype::meta::doctype_table_name;
 use crate::error::LoomResult;
+use crate::ident::{check_identifier, quote_ident};
 
 /// High-level database operations that wrap raw SQL with ergonomic APIs.
 /// These correspond to the `loom.db.*` methods available in Rhai scripts.
@@ -14,18 +15,24 @@ pub async fn get_value(
     filters: &Value,
     fieldname: &str,
 ) -> LoomResult<Option<Value>> {
+    check_identifier(fieldname)?;
     let table = doctype_table_name(doctype);
-    let mut sql = format!("SELECT \"{}\" FROM \"{}\"", fieldname, table);
+    let mut sql = format!(
+        "SELECT {} FROM {}",
+        quote_ident(fieldname),
+        quote_ident(&table)
+    );
     let mut bind_values: Vec<String> = Vec::new();
 
     if let Some(obj) = filters.as_object() {
         let mut where_clauses = Vec::new();
         for (key, value) in obj {
+            check_identifier(key)?;
             bind_values.push(match value {
                 Value::String(s) => s.clone(),
                 other => other.to_string(),
             });
-            where_clauses.push(format!("\"{}\" = ${}", key, bind_values.len()));
+            where_clauses.push(format!("{} = ${}", quote_ident(key), bind_values.len()));
         }
         if !where_clauses.is_empty() {
             sql.push_str(" WHERE ");
@@ -55,10 +62,12 @@ pub async fn set_value(
     field: &str,
     value: &Value,
 ) -> LoomResult<()> {
+    check_identifier(field)?;
     let table = doctype_table_name(doctype);
     let sql = format!(
-        "UPDATE \"{}\" SET \"{}\" = $1, modified = NOW() WHERE id = $2",
-        table, field
+        "UPDATE {} SET {} = $1, modified = NOW() WHERE id = $2",
+        quote_ident(&table),
+        quote_ident(field)
     );
 
     let val_str = match value {
@@ -78,17 +87,18 @@ pub async fn set_value(
 /// Check if a document exists matching filters.
 pub async fn exists(pool: &PgPool, doctype: &str, filters: &Value) -> LoomResult<bool> {
     let table = doctype_table_name(doctype);
-    let mut sql = format!("SELECT EXISTS (SELECT 1 FROM \"{}\"", table);
+    let mut sql = format!("SELECT EXISTS (SELECT 1 FROM {}", quote_ident(&table));
     let mut bind_values: Vec<String> = Vec::new();
 
     if let Some(obj) = filters.as_object() {
         let mut where_clauses = Vec::new();
         for (key, value) in obj {
+            check_identifier(key)?;
             bind_values.push(match value {
                 Value::String(s) => s.clone(),
                 other => other.to_string(),
             });
-            where_clauses.push(format!("\"{}\" = ${}", key, bind_values.len()));
+            where_clauses.push(format!("{} = ${}", quote_ident(key), bind_values.len()));
         }
         if !where_clauses.is_empty() {
             sql.push_str(" WHERE ");
@@ -110,18 +120,19 @@ pub async fn exists(pool: &PgPool, doctype: &str, filters: &Value) -> LoomResult
 /// Get count of documents matching filters.
 pub async fn count(pool: &PgPool, doctype: &str, filters: Option<&Value>) -> LoomResult<i64> {
     let table = doctype_table_name(doctype);
-    let mut sql = format!("SELECT COUNT(*) FROM \"{}\"", table);
+    let mut sql = format!("SELECT COUNT(*) FROM {}", quote_ident(&table));
     let mut bind_values: Vec<String> = Vec::new();
 
     if let Some(filters) = filters {
         if let Some(obj) = filters.as_object() {
             let mut where_clauses = Vec::new();
             for (key, value) in obj {
+                check_identifier(key)?;
                 bind_values.push(match value {
                     Value::String(s) => s.clone(),
                     other => other.to_string(),
                 });
-                where_clauses.push(format!("\"{}\" = ${}", key, bind_values.len()));
+                where_clauses.push(format!("{} = ${}", quote_ident(key), bind_values.len()));
             }
             if !where_clauses.is_empty() {
                 sql.push_str(" WHERE ");

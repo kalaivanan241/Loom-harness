@@ -149,6 +149,7 @@ async fn create_doctype(
     ctx: &RequestContext,
     body: &mut Value,
 ) -> Result<(StatusCode, Json<Value>), (StatusCode, Json<Value>)> {
+    super::require_system_manager(ctx)?;
     // Build a Meta from the incoming JSON
     let new_meta: Meta = serde_json::from_value(body.clone()).map_err(|e| {
         (
@@ -163,6 +164,7 @@ async fn create_doctype(
             Json(json!({"error": "DocType name is required"})),
         ));
     }
+    loom_core::ident::validate_meta(&new_meta).map_err(|e| error_response(&e))?;
 
     // Check if already exists
     if state.registry.exists(&new_meta.name).await {
@@ -273,6 +275,7 @@ async fn update_doctype(
     name: &str,
     body: &mut Value,
 ) -> Result<Json<Value>, (StatusCode, Json<Value>)> {
+    super::require_system_manager(ctx)?;
     let new_meta: Meta = serde_json::from_value(body.clone()).map_err(|e| {
         (
             StatusCode::BAD_REQUEST,
@@ -286,6 +289,7 @@ async fn update_doctype(
             Json(json!({"error": "Cannot rename a DocType"})),
         ));
     }
+    loom_core::ident::validate_meta(&new_meta).map_err(|e| error_response(&e))?;
 
     // Re-migrate table (adds new columns)
     migrate_doctype(ctx.pool(), &new_meta).await.map_err(|e| {
@@ -410,6 +414,7 @@ pub async fn export_fixtures(
     Path(doctype): Path<String>,
     Query(params): Query<ExportFixtureParams>,
 ) -> Result<Json<Value>, (StatusCode, Json<Value>)> {
+    super::require_system_manager(&ctx)?;
     if !super::doctype::is_developer_mode() {
         return Err((
             StatusCode::FORBIDDEN,

@@ -3,6 +3,7 @@ use sqlx::PgPool;
 
 use crate::doctype::meta::{Meta, STANDARD_FIELDS};
 use crate::error::{LoomError, LoomResult};
+use crate::ident::quote_ident;
 
 /// Hash a password with SHA-256 and a fixed salt prefix.
 pub fn hash_password(password: &str) -> String {
@@ -264,8 +265,8 @@ pub async fn seed_admin_to_doctype_table(pool: &PgPool) -> LoomResult<()> {
 
     // Check if Administrator already exists
     let sql = format!(
-        "SELECT EXISTS (SELECT 1 FROM \"{}\" WHERE id = 'Administrator')",
-        user_table
+        "SELECT EXISTS (SELECT 1 FROM {} WHERE id = 'Administrator')",
+        quote_ident(&user_table)
     );
     let admin_exists: bool = sqlx::query_scalar(&sql)
         .fetch_one(pool)
@@ -289,11 +290,10 @@ pub async fn seed_admin_to_doctype_table(pool: &PgPool) -> LoomResult<()> {
             legacy_admin.unwrap_or_else(|| (hash_password("admin"), "Administrator".to_string()));
 
         let sql = format!(
-        "INSERT INTO \"{}\" (id, email, full_name, password_hash, enabled, roles_json, owner, creation, modified, modified_by, docstatus) \
+        "INSERT INTO {} (id, email, full_name, password_hash, enabled, roles_json, owner, creation, modified, modified_by, docstatus) \
          VALUES ('Administrator', 'Administrator', $1, $2, 'true', '[\"Administrator\", \"System Manager\", \"All\"]', 'Administrator', $3::TIMESTAMP, $3::TIMESTAMP, 'Administrator', 0) \
-         ON CONFLICT (id) DO NOTHING",
-        user_table
-    );
+         ON CONFLICT (id) DO NOTHING", quote_ident(&user_table)
+);
         sqlx::query(&sql)
             .bind(&full_name)
             .bind(&password_hash)
@@ -332,8 +332,8 @@ pub async fn seed_admin_to_doctype_table(pool: &PgPool) -> LoomResult<()> {
 
         for (role_name, description, module, is_custom) in &default_roles {
             let check_sql = format!(
-                "SELECT EXISTS (SELECT 1 FROM \"{}\" WHERE id = $1)",
-                role_table
+                "SELECT EXISTS (SELECT 1 FROM {} WHERE id = $1)",
+                quote_ident(&role_table)
             );
             let exists: bool = sqlx::query_scalar(&check_sql)
                 .bind(role_name)
@@ -343,10 +343,9 @@ pub async fn seed_admin_to_doctype_table(pool: &PgPool) -> LoomResult<()> {
 
             if !exists {
                 let insert_sql = format!(
-                    "INSERT INTO \"{}\" (id, role_name, module, description, is_custom, owner, creation, modified, modified_by, docstatus) \
-                     VALUES ($1, $1, $2, $3, $4, 'Administrator', $5::TIMESTAMP, $5::TIMESTAMP, 'Administrator', 0)",
-                    role_table
-                );
+                    "INSERT INTO {} (id, role_name, module, description, is_custom, owner, creation, modified, modified_by, docstatus) \
+                     VALUES ($1, $1, $2, $3, $4, 'Administrator', $5::TIMESTAMP, $5::TIMESTAMP, 'Administrator', 0)", quote_ident(&role_table)
+);
                 sqlx::query(&insert_sql)
                     .bind(role_name)
                     .bind(module)
@@ -440,7 +439,7 @@ async fn create_table(pool: &PgPool, meta: &Meta) -> LoomResult<()> {
 
     // Standard fields
     for (name, sql_type) in STANDARD_FIELDS {
-        columns.push(format!("\"{}\" {}", name, sql_type));
+        columns.push(format!("{} {}", quote_ident(name), sql_type));
     }
 
     // DocType-specific fields
@@ -450,7 +449,7 @@ async fn create_table(pool: &PgPool, meta: &Meta) -> LoomResult<()> {
             continue;
         }
 
-        let mut col_def = format!("\"{}\" {}", field.fieldname, sql_type);
+        let mut col_def = format!("{} {}", quote_ident(&field.fieldname), sql_type);
 
         if field.unique {
             col_def.push_str(" UNIQUE");
@@ -474,7 +473,11 @@ async fn create_table(pool: &PgPool, meta: &Meta) -> LoomResult<()> {
         columns.push(col_def);
     }
 
-    let sql = format!("CREATE TABLE \"{}\" ({})", table, columns.join(", "));
+    let sql = format!(
+        "CREATE TABLE {} ({})",
+        quote_ident(&table),
+        columns.join(", ")
+    );
     tracing::debug!("CREATE TABLE SQL: {}", sql);
 
     sqlx::query(&sql)
@@ -486,8 +489,10 @@ async fn create_table(pool: &PgPool, meta: &Meta) -> LoomResult<()> {
     for field in meta.fields.iter().filter(|f| f.in_standard_filter) {
         let idx_name = format!("idx_{}_{}", table, field.fieldname);
         let idx_sql = format!(
-            "CREATE INDEX IF NOT EXISTS \"{}\" ON \"{}\" (\"{}\")",
-            idx_name, table, field.fieldname
+            "CREATE INDEX IF NOT EXISTS {} ON {} ({})",
+            quote_ident(&idx_name),
+            quote_ident(&table),
+            quote_ident(&field.fieldname)
         );
         sqlx::query(&idx_sql).execute(pool).await.ok();
     }
@@ -508,8 +513,10 @@ async fn alter_table(pool: &PgPool, meta: &Meta) -> LoomResult<()> {
 
         if !existing_columns.contains(&field.fieldname) {
             let sql = format!(
-                "ALTER TABLE \"{}\" ADD COLUMN \"{}\" {}",
-                table, field.fieldname, sql_type
+                "ALTER TABLE {} ADD COLUMN {} {}",
+                quote_ident(&table),
+                quote_ident(&field.fieldname),
+                sql_type
             );
             tracing::info!("Adding column '{}' to table '{}'", field.fieldname, table);
 

@@ -65,6 +65,7 @@ pub async fn save_customization(
     Path(doctype): Path<String>,
     Json(body): Json<Value>,
 ) -> Result<Json<Value>, (StatusCode, Json<Value>)> {
+    super::require_system_manager(&ctx)?;
     let overrides = body.get("overrides").cloned().unwrap_or(json!({}));
     let client_script = body
         .get("client_script")
@@ -149,6 +150,7 @@ pub async fn export_customization(
     Extension(ctx): Extension<RequestContext>,
     Path(doctype): Path<String>,
 ) -> Result<Json<Value>, (StatusCode, Json<Value>)> {
+    super::require_system_manager(&ctx)?;
     let row: Option<(Value, String)> = sqlx::query_as(
         "SELECT overrides, COALESCE(client_script, '') FROM \"__customization\" WHERE doctype = $1",
     )
@@ -425,6 +427,7 @@ pub async fn save_role_permissions(
     Path(doctype): Path<String>,
     Json(body): Json<Value>,
 ) -> Result<Json<Value>, (StatusCode, Json<Value>)> {
+    super::require_system_manager(&ctx)?;
     let permissions = body.get("permissions").ok_or_else(|| {
         (
             StatusCode::BAD_REQUEST,
@@ -473,6 +476,7 @@ pub async fn reset_role_permissions(
     Extension(ctx): Extension<RequestContext>,
     Path(doctype): Path<String>,
 ) -> Result<Json<Value>, (StatusCode, Json<Value>)> {
+    super::require_system_manager(&ctx)?;
     // Load existing overrides, remove __permissions, save back
     let existing: Value =
         sqlx::query_scalar("SELECT overrides FROM \"__customization\" WHERE doctype = $1")

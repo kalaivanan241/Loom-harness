@@ -3,6 +3,7 @@ use sqlx::PgPool;
 use std::sync::Arc;
 
 use crate::doctype::DocTypeRegistry;
+use crate::ident::quote_ident;
 
 /// Register the full `loom.*` API into the Rhai engine.
 pub fn register_db_api(
@@ -133,8 +134,8 @@ fn register_db_read_api(engine: &mut Engine, pool: Arc<PgPool>, registry: Arc<Do
                 block_on(async move {
                     let table = crate::doctype::meta::doctype_table_name(&doctype);
                     let sql = format!(
-                        "SELECT row_to_json(t.*) FROM \"{}\" t WHERE t.id = $1",
-                        table
+                        "SELECT row_to_json(t.*) FROM {} t WHERE t.id = $1",
+                        quote_ident(&table)
                     );
                     let row: Option<serde_json::Value> = sqlx::query_scalar(&sql)
                         .bind(&name)
@@ -363,20 +364,41 @@ fn register_db_write_api(
     // add_value
     {
         let pool = pool.clone();
-        engine.register_fn("loom_db_add_value", move |doctype: &str, name: &str, field: &str, amount: Dynamic| {
-            let pool = pool.clone();
-            let doctype = doctype.to_string();
-            let name = name.to_string();
-            let field = field.to_string();
-            let amt: f64 = if amount.is_int() { amount.as_int().unwrap_or(0) as f64 } else { amount.as_float().unwrap_or(0.0) };
-            block_on(async move {
-                let table = crate::doctype::meta::doctype_table_name(&doctype);
-                let sql = format!("UPDATE \"{}\" SET \"{}\" = COALESCE(\"{}\", 0) + $1, modified = NOW() WHERE id = $2", table, field, field);
-                if let Err(e) = sqlx::query(&sql).bind(amt).bind(&name).execute(pool.as_ref()).await {
-                    tracing::error!("loom_db_add_value error: {}", e);
+        engine.register_fn(
+            "loom_db_add_value",
+            move |doctype: &str, name: &str, field: &str, amount: Dynamic| {
+                let pool = pool.clone();
+                let doctype = doctype.to_string();
+                let name = name.to_string();
+                let field = field.to_string();
+                if let Err(e) = crate::ident::check_identifier(&field) {
+                    tracing::error!("loom_db_add_value: {}", e);
+                    return;
                 }
-            });
-        });
+                let amt: f64 = if amount.is_int() {
+                    amount.as_int().unwrap_or(0) as f64
+                } else {
+                    amount.as_float().unwrap_or(0.0)
+                };
+                block_on(async move {
+                    let table = crate::doctype::meta::doctype_table_name(&doctype);
+                    let sql = format!(
+                        "UPDATE {} SET {} = COALESCE({}, 0) + $1, modified = NOW() WHERE id = $2",
+                        quote_ident(&table),
+                        quote_ident(&field),
+                        quote_ident(&field)
+                    );
+                    if let Err(e) = sqlx::query(&sql)
+                        .bind(amt)
+                        .bind(&name)
+                        .execute(pool.as_ref())
+                        .await
+                    {
+                        tracing::error!("loom_db_add_value error: {}", e);
+                    }
+                });
+            },
+        );
     }
 
     // insert
@@ -451,7 +473,7 @@ fn register_db_write_api(
             let name = name.to_string();
             block_on(async move {
                 let table = crate::doctype::meta::doctype_table_name(&doctype);
-                let sql = format!("DELETE FROM \"{}\" WHERE id = $1", table);
+                let sql = format!("DELETE FROM {} WHERE id = $1", quote_ident(&table));
                 if let Err(e) = sqlx::query(&sql).bind(&name).execute(pool.as_ref()).await {
                     tracing::error!("loom_db_delete error: {}", e);
                 }

@@ -287,6 +287,20 @@ fn strip_prefix(e: &LoomError) -> String {
     }
 }
 
+/// Check a name used as an identifier where no DocType metadata is at hand
+/// (e.g. a script naming a field by string). Same rule as a fieldname, minus
+/// the reserved-name checks, so standard columns are allowed.
+pub fn check_identifier(name: &str) -> LoomResult<()> {
+    if is_snake_ident(name) {
+        Ok(())
+    } else {
+        Err(LoomError::Validation(format!(
+            "Invalid identifier '{}'",
+            name
+        )))
+    }
+}
+
 /// Whether `name` is a column of this DocType's table (a standard column or a
 /// declared field that stores data).
 pub fn is_column(meta: &Meta, name: &str) -> bool {

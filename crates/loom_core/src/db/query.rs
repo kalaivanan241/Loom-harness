@@ -1,3 +1,4 @@
+use crate::ident::quote_ident;
 use serde_json::Value;
 
 /// A fluent query builder for constructing SELECT queries against DocType tables.
@@ -131,13 +132,13 @@ impl QueryBuilder {
                 if f == "*" {
                     "*".to_string()
                 } else {
-                    format!("\"{}\"", f)
+                    quote_ident(f).to_string()
                 }
             })
             .collect::<Vec<_>>()
             .join(", ");
 
-        let mut sql = format!("SELECT {} FROM \"{}\"", fields, self.table);
+        let mut sql = format!("SELECT {} FROM {}", fields, quote_ident(&self.table));
         let mut bind_values = Vec::new();
         let mut param_idx = 1;
 
@@ -146,10 +147,10 @@ impl QueryBuilder {
             for filter in &self.filters {
                 match filter.operator {
                     FilterOp::IsNull => {
-                        clauses.push(format!("\"{}\" IS NULL", filter.field));
+                        clauses.push(format!("{} IS NULL", quote_ident(&filter.field)));
                     }
                     FilterOp::IsNotNull => {
-                        clauses.push(format!("\"{}\" IS NOT NULL", filter.field));
+                        clauses.push(format!("{} IS NOT NULL", quote_ident(&filter.field)));
                     }
                     FilterOp::In | FilterOp::NotIn => {
                         if let Some(arr) = filter.value.as_array() {
@@ -163,8 +164,8 @@ impl QueryBuilder {
                                 })
                                 .collect();
                             clauses.push(format!(
-                                "\"{}\" {} ({})",
-                                filter.field,
+                                "{} {} ({})",
+                                quote_ident(&filter.field),
                                 filter.operator.as_sql(),
                                 placeholders.join(", ")
                             ));
@@ -172,8 +173,8 @@ impl QueryBuilder {
                     }
                     _ => {
                         clauses.push(format!(
-                            "\"{}\" {} ${}",
-                            filter.field,
+                            "{} {} ${}",
+                            quote_ident(&filter.field),
                             filter.operator.as_sql(),
                             param_idx
                         ));

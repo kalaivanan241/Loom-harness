@@ -3,6 +3,7 @@ use sqlx::PgPool;
 
 use crate::doctype::meta::{FieldType, Meta};
 use crate::error::LoomResult;
+use crate::ident::quote_ident;
 
 /// User Permission: link-based filtering.
 /// e.g., "User X can only see documents where company = 'Acme'"
@@ -109,8 +110,8 @@ pub fn build_user_perm_filters(
                         })
                         .collect();
                     clauses.push(format!(
-                        "\"{}\" IN ({})",
-                        field.fieldname,
+                        "{} IN ({})",
+                        quote_ident(&field.fieldname),
                         placeholders.join(", ")
                     ));
                 }

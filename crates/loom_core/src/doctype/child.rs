@@ -3,6 +3,7 @@ use sqlx::PgPool;
 
 use super::meta::{FieldType, Meta};
 use crate::error::{LoomError, LoomResult};
+use crate::ident::quote_ident;
 
 /// Set parent metadata on child rows and ensure idx ordering.
 pub fn prepare_child_rows(
@@ -208,12 +209,14 @@ pub async fn delete_children(
         // If the child itself has Table fields, find child IDs and recurse first
         if has_table_fields(&child_meta) {
             let table = child_meta.table_name();
-            let ids: Vec<String> =
-                sqlx::query_scalar(&format!("SELECT id FROM \"{}\" WHERE parent = $1", table))
-                    .bind(parent_name)
-                    .fetch_all(pool)
-                    .await
-                    .unwrap_or_default();
+            let ids: Vec<String> = sqlx::query_scalar(&format!(
+                "SELECT id FROM {} WHERE parent = $1",
+                quote_ident(&table)
+            ))
+            .bind(parent_name)
+            .fetch_all(pool)
+            .await
+            .unwrap_or_default();
 
             for child_id in &ids {
                 Box::pin(delete_children(pool, &child_meta, child_id, registry)).await?;
@@ -222,7 +225,7 @@ pub async fn delete_children(
 
         // Now delete the direct children
         let table = child_meta.table_name();
-        let sql = format!("DELETE FROM \"{}\" WHERE parent = $1", table);
+        let sql = format!("DELETE FROM {} WHERE parent = $1", quote_ident(&table));
         sqlx::query(&sql).bind(parent_name).execute(pool).await.ok();
     }
     Ok(())
@@ -241,8 +244,8 @@ async fn delete_children_for_field(
     // If the child has Table fields, recurse into grandchildren first
     if has_table_fields(child_meta) {
         let ids: Vec<String> = sqlx::query_scalar(&format!(
-            "SELECT id FROM \"{}\" WHERE parent = $1 AND parentfield = $2",
-            table
+            "SELECT id FROM {} WHERE parent = $1 AND parentfield = $2",
+            quote_ident(&table)
         ))
         .bind(parent_name)
         .bind(fieldname)
@@ -256,8 +259,8 @@ async fn delete_children_for_field(
     }
 
     let sql = format!(
-        "DELETE FROM \"{}\" WHERE parent = $1 AND parentfield = $2",
-        table
+        "DELETE FROM {} WHERE parent = $1 AND parentfield = $2",
+        quote_ident(&table)
     );
     sqlx::query(&sql)
         .bind(parent_name)
@@ -324,7 +327,7 @@ async fn insert_child_row(
 
         if is_standard || is_meta_field {
             let cast = crate::doctype::crud::sql_cast_for_key_with_meta(key, child_meta);
-            columns.push(format!("\"{}\"", key));
+            columns.push(quote_ident(key).to_string());
             placeholders.push(format!("${}{}", idx, cast));
             bind_values.push(match value {
                 Value::String(s) => s.clone(),
@@ -342,10 +345,10 @@ async fn insert_child_row(
     }
 
     let sql = format!(
-        "INSERT INTO \"{}\" ({}) VALUES ({})",
-        table,
+        "INSERT INTO {} ({}) VALUES ({})",
+        quote_ident(table),
         columns.join(", "),
-        placeholders.join(", "),
+        placeholders.join(", ")
     );
 
     let mut query = sqlx::query(&sql);

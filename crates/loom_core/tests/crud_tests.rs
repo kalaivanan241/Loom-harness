@@ -80,65 +80,37 @@ fn test_mandatory_depends_on_enforced() {
 }
 
 #[test]
-fn test_sanitize_order_by() {
-    // Simple field
-    assert_eq!(sanitize_order_by_for_test("modified"), "\"modified\"");
+fn test_build_order_by() {
+    use loom_core::doctype::crud::build_order_by;
+    let meta = Meta {
+        name: "Order Test".into(),
+        module: "Test".into(),
+        fields: vec![DocFieldMeta {
+            fieldname: "title".into(),
+            fieldtype: FieldType::Data,
+            ..DocFieldMeta::default()
+        }],
+        ..Meta::default()
+    };
 
-    // Field with direction
     assert_eq!(
-        sanitize_order_by_for_test("modified desc"),
+        build_order_by(&meta, "modified").unwrap(),
+        "\"modified\" ASC"
+    );
+    assert_eq!(
+        build_order_by(&meta, "modified desc").unwrap(),
         "\"modified\" DESC"
     );
     assert_eq!(
-        sanitize_order_by_for_test("creation ASC"),
-        "\"creation\" ASC"
+        build_order_by(&meta, "title ASC, creation desc").unwrap(),
+        "\"title\" ASC, \"creation\" DESC"
     );
 
-    // Multiple fields
-    assert_eq!(
-        sanitize_order_by_for_test("modified desc, creation asc"),
-        "\"modified\" DESC, \"creation\" ASC"
-    );
-
-    // SQL injection attempt
-    let result = sanitize_order_by_for_test("modified; DROP TABLE users");
-    assert!(!result.contains("DROP"));
-    assert!(!result.contains(";"));
-}
-
-// Expose the private function for testing via a wrapper
-fn sanitize_order_by_for_test(input: &str) -> String {
-    // Replicate the sanitize logic since it's private
-    input
-        .split(',')
-        .map(|part| {
-            let part = part.trim();
-            let tokens: Vec<&str> = part.split_whitespace().collect();
-            match tokens.as_slice() {
-                [field] => {
-                    let f: String = field
-                        .chars()
-                        .filter(|c| c.is_alphanumeric() || *c == '_')
-                        .collect();
-                    format!("\"{}\"", f)
-                }
-                [field, dir] => {
-                    let f: String = field
-                        .chars()
-                        .filter(|c| c.is_alphanumeric() || *c == '_')
-                        .collect();
-                    let d = if dir.eq_ignore_ascii_case("asc") {
-                        "ASC"
-                    } else {
-                        "DESC"
-                    };
-                    format!("\"{}\" {}", f, d)
-                }
-                _ => "\"modified\" DESC".to_string(),
-            }
-        })
-        .collect::<Vec<_>>()
-        .join(", ")
+    // Injection attempts and unknown columns are errors, not "cleaned".
+    assert!(build_order_by(&meta, "modified; DROP TABLE users").is_err());
+    assert!(build_order_by(&meta, "nope").is_err());
+    assert!(build_order_by(&meta, "title sideways").is_err());
+    assert!(build_order_by(&meta, "title\" desc").is_err());
 }
 
 // Helper to test the condition evaluator
