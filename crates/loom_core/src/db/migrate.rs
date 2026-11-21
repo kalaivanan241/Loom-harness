@@ -482,7 +482,19 @@ pub async fn plan_doctype_in(conn: &mut PgConnection, meta: &Meta) -> LoomResult
     let table = meta.table_name();
     if table_exists(conn, &table).await? {
         let existing = get_existing_columns(conn, &table).await?;
-        Ok(alter_table_sql(meta, &existing))
+        let mut plan = alter_table_sql(meta, &existing);
+        let indexes: Vec<String> =
+            sqlx::query_scalar("SELECT indexname::TEXT FROM pg_indexes WHERE tablename = $1")
+                .bind(&table)
+                .fetch_all(&mut *conn)
+                .await?;
+        plan.extend(
+            index_sql(meta)
+                .into_iter()
+                .filter(|(name, _)| !indexes.iter().any(|i| i == name))
+                .map(|(_, sql)| sql),
+        );
+        Ok(plan)
     } else {
         Ok(create_table_sql(meta))
     }
@@ -571,18 +583,44 @@ fn create_table_sql(meta: &Meta) -> Vec<String> {
         columns.join(", ")
     )];
 
-    // Indexes on standard filter fields
+    out.extend(index_sql(meta).into_iter().map(|(_, sql)| sql));
+    out
+}
+
+/// The indexes every DocType table gets, as (name, statement): child rows
+/// by parent (how they are always read), lists by `modified` (the default
+/// sort), and each standard filter field.
+fn index_sql(meta: &Meta) -> Vec<(String, String)> {
+    let table = meta.table_name();
+    let index = |suffix: &str, cols: &[&str]| {
+        // Postgres truncates identifiers to 63 bytes.
+        let mut name = format!("idx_{}_{}", table, suffix);
+        while name.len() > 63 {
+            name.pop();
+        }
+        let sql = format!(
+            "CREATE INDEX IF NOT EXISTS {} ON {} ({})",
+            quote_ident(&name),
+            quote_ident(&table),
+            cols.iter()
+                .map(|c| quote_ident(c))
+                .collect::<Vec<_>>()
+                .join(", ")
+        );
+        (name, sql)
+    };
+    let mut out = Vec::new();
+    if meta.is_child_table {
+        out.push(index("parent", &["parent", "parentfield", "idx"]));
+    } else {
+        out.push(index("modified", &["modified"]));
+    }
     for field in meta
         .fields
         .iter()
         .filter(|f| f.in_standard_filter && f.fieldtype.has_column())
     {
-        out.push(format!(
-            "CREATE INDEX IF NOT EXISTS {} ON {} ({})",
-            quote_ident(&format!("idx_{}_{}", table, field.fieldname)),
-            quote_ident(&table),
-            quote_ident(&field.fieldname)
-        ));
+        out.push(index(&field.fieldname, &[&field.fieldname]));
     }
     out
 }

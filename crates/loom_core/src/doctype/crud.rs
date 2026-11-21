@@ -416,35 +416,36 @@ pub async fn aggregate(
             format!("COALESCE(SUM({}), 0)", quote_ident(field))
         }
     };
-    let key_expr = match group_by {
-        Some(g) => {
-            check_queryable(meta, g)?;
-            format!("to_jsonb({})", quote_ident(g))
-        }
-        None => "'null'::jsonb".to_string(),
-    };
-
-    let mut sql = format!(
-        "SELECT {} AS k, ({})::text AS v FROM {}",
-        key_expr,
-        value_expr,
-        quote_ident(&meta.table_name())
-    );
+    let mut where_sql = String::new();
     let mut bind_values: Vec<Option<String>> = Vec::new();
     if let Some(filters) = filters {
         let mut where_clauses = Vec::new();
         parse_filters_into(filters, meta, &mut bind_values, &mut where_clauses)?;
         if !where_clauses.is_empty() {
-            sql.push_str(" WHERE ");
-            sql.push_str(&where_clauses.join(" AND "));
+            where_sql = format!(" WHERE {}", where_clauses.join(" AND "));
         }
     }
-    if group_by.is_some() {
-        sql.push_str(&format!(
-            " GROUP BY 1 ORDER BY {} DESC LIMIT 100",
-            value_expr
-        ));
-    }
+    let table = quote_ident(&meta.table_name());
+    let sql = match group_by {
+        // Group on the column itself and convert only the (few) groups to
+        // JSON: hashing jsonb per row is several times slower.
+        Some(g) => {
+            check_queryable(meta, g)?;
+            format!(
+                "SELECT to_jsonb(g) AS k, v::text AS v FROM \
+                 (SELECT {} AS g, {} AS v FROM {}{} GROUP BY 1 ORDER BY 2 DESC LIMIT 100) s \
+                 ORDER BY s.v DESC",
+                quote_ident(g),
+                value_expr,
+                table,
+                where_sql
+            )
+        }
+        None => format!(
+            "SELECT 'null'::jsonb AS k, ({})::text AS v FROM {}{}",
+            value_expr, table, where_sql
+        ),
+    };
 
     let mut query = sqlx::query_as::<_, (Value, String)>(&sql);
     for val in &bind_values {

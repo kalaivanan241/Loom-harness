@@ -119,15 +119,17 @@ async fn write_rows(
     for row in rows.iter_mut() {
         set_standard_fields(row, user);
         generate_child_id(row);
-        insert_child_row(conn, child_meta, row).await?;
+    }
+    insert_child_rows(conn, child_meta, rows).await?;
 
-        // Recurse: insert grandchildren if this child has Table fields
-        let child_id = row
-            .get("id")
-            .and_then(|v| v.as_str())
-            .unwrap_or("")
-            .to_string();
-        if has_table_fields(child_meta) {
+    // Recurse: insert grandchildren if this child has Table fields
+    if has_table_fields(child_meta) {
+        for row in rows.iter_mut() {
+            let child_id = row
+                .get("id")
+                .and_then(|v| v.as_str())
+                .unwrap_or("")
+                .to_string();
             Box::pin(insert_children(
                 conn, child_meta, &child_id, row, user, registry,
             ))
@@ -339,53 +341,78 @@ fn generate_child_id(row: &mut Value) {
     }
 }
 
-/// Insert a single child row into its table using parameterized queries.
-async fn insert_child_row(
+/// Insert child rows with multi-row `INSERT`s (parameterized). Columns are
+/// the union of the rows' keys; a row without a key gets the column
+/// `DEFAULT`, as a single-row insert would.
+async fn insert_child_rows(
     conn: &mut PgConnection,
     child_meta: &Meta,
-    row: &Value,
+    rows: &[Value],
 ) -> LoomResult<()> {
-    let obj = row
-        .as_object()
-        .ok_or_else(|| LoomError::Validation("Child row must be a JSON object".into()))?;
-
-    let mut columns = Vec::new();
-    let mut placeholders = Vec::new();
-    let mut bind_values: Vec<Option<String>> = Vec::new();
-
-    for (key, value) in obj {
-        let is_standard = super::meta::STANDARD_FIELDS
+    let is_column = |key: &str| {
+        super::meta::STANDARD_FIELDS
             .iter()
-            .any(|(name, _)| *name == key.as_str());
-        let is_meta_field = child_meta
-            .get_field(key)
-            .is_some_and(|f| f.fieldtype.has_column());
-
-        if is_standard || is_meta_field {
-            let cast = crate::doctype::crud::sql_cast_for_key_with_meta(key, child_meta);
-            bind_values.push(crate::doctype::crud::value_to_sql_param(
-                child_meta, key, value,
-            )?);
-            columns.push(quote_ident(key));
-            placeholders.push(format!("${}{}", bind_values.len(), cast));
+            .any(|(name, _)| *name == key)
+            || child_meta
+                .get_field(key)
+                .is_some_and(|f| f.fieldtype.has_column())
+    };
+    let mut columns: Vec<&str> = Vec::new();
+    for row in rows {
+        let obj = row
+            .as_object()
+            .ok_or_else(|| LoomError::Validation("Child row must be a JSON object".into()))?;
+        for key in obj.keys() {
+            if is_column(key) && !columns.contains(&key.as_str()) {
+                columns.push(key);
+            }
         }
     }
-
     if columns.is_empty() {
         return Ok(());
     }
+    let casts: Vec<&str> = columns
+        .iter()
+        .map(|c| crate::doctype::crud::sql_cast_for_key_with_meta(c, child_meta))
+        .collect();
+    let column_list = columns
+        .iter()
+        .map(|c| quote_ident(c))
+        .collect::<Vec<_>>()
+        .join(", ");
+    // Postgres allows 65,535 bind parameters per statement.
+    let per_statement = (60_000 / columns.len()).max(1);
 
-    let sql = format!(
-        "INSERT INTO {} ({}) VALUES ({})",
-        quote_ident(&child_meta.table_name()),
-        columns.join(", "),
-        placeholders.join(", "),
-    );
-
-    let mut query = sqlx::query(&sql);
-    for val in &bind_values {
-        query = query.bind(val);
+    for chunk in rows.chunks(per_statement) {
+        let mut bind_values: Vec<Option<String>> = Vec::new();
+        let mut tuples = Vec::with_capacity(chunk.len());
+        for row in chunk {
+            let obj = row.as_object().expect("checked above");
+            let mut values = Vec::with_capacity(columns.len());
+            for (col, cast) in columns.iter().zip(&casts) {
+                match obj.get(*col) {
+                    Some(value) => {
+                        bind_values.push(crate::doctype::crud::value_to_sql_param(
+                            child_meta, col, value,
+                        )?);
+                        values.push(format!("${}{}", bind_values.len(), cast));
+                    }
+                    None => values.push("DEFAULT".to_string()),
+                }
+            }
+            tuples.push(format!("({})", values.join(", ")));
+        }
+        let sql = format!(
+            "INSERT INTO {} ({}) VALUES {}",
+            quote_ident(&child_meta.table_name()),
+            column_list,
+            tuples.join(", "),
+        );
+        let mut query = sqlx::query(&sql);
+        for val in &bind_values {
+            query = query.bind(val);
+        }
+        query.execute(&mut *conn).await?;
     }
-    query.execute(&mut *conn).await?;
     Ok(())
 }
