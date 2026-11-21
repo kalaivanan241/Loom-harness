@@ -27,6 +27,17 @@ pub async fn log_activity(
     Ok(())
 }
 
+/// One `__activity` row: id, doctype, docname, action, user, timestamp, data.
+type ActivityRow = (
+    i64,
+    String,
+    String,
+    String,
+    String,
+    Option<chrono::NaiveDateTime>,
+    Value,
+);
+
 /// Get activity timeline for a document, ordered newest first.
 pub async fn get_activity(
     pool: &PgPool,
@@ -34,15 +45,7 @@ pub async fn get_activity(
     docname: &str,
     limit: i64,
 ) -> LoomResult<Vec<Value>> {
-    let rows: Vec<(
-        i64,
-        String,
-        String,
-        String,
-        String,
-        Option<chrono::NaiveDateTime>,
-        Value,
-    )> = sqlx::query_as(
+    let rows: Vec<ActivityRow> = sqlx::query_as(
         "SELECT id, doctype, docname, action, user_email, timestamp, data \
              FROM \"__activity\" \
              WHERE doctype = $1 AND docname = $2 \

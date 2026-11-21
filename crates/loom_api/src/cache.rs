@@ -148,3 +148,9 @@ impl AppCache {
         self.sessions.invalidate(sid).await;
     }
 }
+
+impl Default for AppCache {
+    fn default() -> Self {
+        Self::new()
+    }
+}

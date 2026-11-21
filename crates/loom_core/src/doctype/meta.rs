@@ -1,7 +1,7 @@
 use serde::{Deserialize, Serialize};
 
 /// Complete metadata for a DocType — the central data model definition.
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
 pub struct Meta {
     pub name: String,
     pub module: String,
@@ -107,7 +107,7 @@ pub struct DocFieldMeta {
 }
 
 /// Permission rule for a DocType.
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
 pub struct DocPermMeta {
     pub role: String,
     #[serde(default)]
@@ -385,29 +385,6 @@ impl Meta {
     }
 }
 
-impl Default for Meta {
-    fn default() -> Self {
-        Self {
-            name: String::new(),
-            module: String::new(),
-            is_submittable: false,
-            is_child_table: false,
-            is_single: false,
-            is_virtual: false,
-            is_tree: false,
-            naming_rule: NamingRule::default(),
-            autoname: None,
-            title_field: None,
-            search_fields: Vec::new(),
-            sort_field: None,
-            sort_order: None,
-            fields: Vec::new(),
-            permissions: Vec::new(),
-            workflow: None,
-        }
-    }
-}
-
 impl Default for DocFieldMeta {
     fn default() -> Self {
         Self {
@@ -432,28 +409,6 @@ impl Default for DocFieldMeta {
             permlevel: 0,
             length: None,
             precision: None,
-        }
-    }
-}
-
-impl Default for DocPermMeta {
-    fn default() -> Self {
-        Self {
-            role: String::new(),
-            permlevel: 0,
-            read: false,
-            write: false,
-            create: false,
-            delete: false,
-            submit: false,
-            cancel: false,
-            amend: false,
-            report: false,
-            export: false,
-            print: false,
-            email: false,
-            share: false,
-            if_owner: false,
         }
     }
 }

@@ -9,7 +9,7 @@ pub fn prepare_child_rows(
     parent_name: &str,
     parent_doctype: &str,
     fieldname: &str,
-    rows: &mut Vec<Value>,
+    rows: &mut [Value],
 ) -> LoomResult<()> {
     for (i, row) in rows.iter_mut().enumerate() {
         let obj = row
@@ -123,7 +123,7 @@ pub async fn update_children(
 
         if !doc
             .as_object()
-            .map_or(false, |o| o.contains_key(&field.fieldname))
+            .is_some_and(|o| o.contains_key(&field.fieldname))
         {
             continue;
         }

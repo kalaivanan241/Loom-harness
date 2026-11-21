@@ -99,6 +99,7 @@ pub async fn get_doc(pool: &PgPool, meta: &Meta, name: &str) -> LoomResult<Value
 }
 
 /// Fetch a list of documents with optional filters, fields, ordering, pagination, and search.
+#[allow(clippy::too_many_arguments)] // replaced by ListArgs in the transaction refactor
 pub async fn get_list(
     pool: &PgPool,
     meta: &Meta,
@@ -368,7 +369,7 @@ fn parse_filters_into(
             };
             let value = &tuple[2];
 
-            let op = match FilterOp::from_str(op_str) {
+            let op = match FilterOp::parse(op_str) {
                 Some(o) => o,
                 None => continue,
             };

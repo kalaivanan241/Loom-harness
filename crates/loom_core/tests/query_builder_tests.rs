@@ -23,83 +23,77 @@ fn test_filter_op_as_sql() {
 }
 
 // ===========================================================================
-// FilterOp::from_str tests
+// FilterOp::parse tests
 // ===========================================================================
 
 #[test]
 fn test_filter_op_from_str_all_ops() {
     // Eq
-    assert!(matches!(FilterOp::from_str("="), Some(FilterOp::Eq)));
+    assert!(matches!(FilterOp::parse("="), Some(FilterOp::Eq)));
 
     // Ne — both aliases
-    assert!(matches!(FilterOp::from_str("!="), Some(FilterOp::Ne)));
-    assert!(matches!(FilterOp::from_str("<>"), Some(FilterOp::Ne)));
+    assert!(matches!(FilterOp::parse("!="), Some(FilterOp::Ne)));
+    assert!(matches!(FilterOp::parse("<>"), Some(FilterOp::Ne)));
 
     // Gt, Lt, Gte, Lte
-    assert!(matches!(FilterOp::from_str(">"), Some(FilterOp::Gt)));
-    assert!(matches!(FilterOp::from_str("<"), Some(FilterOp::Lt)));
-    assert!(matches!(FilterOp::from_str(">="), Some(FilterOp::Gte)));
-    assert!(matches!(FilterOp::from_str("<="), Some(FilterOp::Lte)));
+    assert!(matches!(FilterOp::parse(">"), Some(FilterOp::Gt)));
+    assert!(matches!(FilterOp::parse("<"), Some(FilterOp::Lt)));
+    assert!(matches!(FilterOp::parse(">="), Some(FilterOp::Gte)));
+    assert!(matches!(FilterOp::parse("<="), Some(FilterOp::Lte)));
 
     // Like — case variants
-    assert!(matches!(FilterOp::from_str("like"), Some(FilterOp::Like)));
-    assert!(matches!(FilterOp::from_str("LIKE"), Some(FilterOp::Like)));
+    assert!(matches!(FilterOp::parse("like"), Some(FilterOp::Like)));
+    assert!(matches!(FilterOp::parse("LIKE"), Some(FilterOp::Like)));
 
     // NotLike — case variants
     assert!(matches!(
-        FilterOp::from_str("not like"),
+        FilterOp::parse("not like"),
         Some(FilterOp::NotLike)
     ));
     assert!(matches!(
-        FilterOp::from_str("NOT LIKE"),
+        FilterOp::parse("NOT LIKE"),
         Some(FilterOp::NotLike)
     ));
 
     // In — case variants
-    assert!(matches!(FilterOp::from_str("in"), Some(FilterOp::In)));
-    assert!(matches!(FilterOp::from_str("IN"), Some(FilterOp::In)));
+    assert!(matches!(FilterOp::parse("in"), Some(FilterOp::In)));
+    assert!(matches!(FilterOp::parse("IN"), Some(FilterOp::In)));
 
     // NotIn — case variants
-    assert!(matches!(
-        FilterOp::from_str("not in"),
-        Some(FilterOp::NotIn)
-    ));
-    assert!(matches!(
-        FilterOp::from_str("NOT IN"),
-        Some(FilterOp::NotIn)
-    ));
+    assert!(matches!(FilterOp::parse("not in"), Some(FilterOp::NotIn)));
+    assert!(matches!(FilterOp::parse("NOT IN"), Some(FilterOp::NotIn)));
 
     // IsNull — case variants
-    assert!(matches!(FilterOp::from_str("is"), Some(FilterOp::IsNull)));
-    assert!(matches!(FilterOp::from_str("IS"), Some(FilterOp::IsNull)));
+    assert!(matches!(FilterOp::parse("is"), Some(FilterOp::IsNull)));
+    assert!(matches!(FilterOp::parse("IS"), Some(FilterOp::IsNull)));
 
     // IsNotNull — case variants
     assert!(matches!(
-        FilterOp::from_str("is not"),
+        FilterOp::parse("is not"),
         Some(FilterOp::IsNotNull)
     ));
     assert!(matches!(
-        FilterOp::from_str("IS NOT"),
+        FilterOp::parse("IS NOT"),
         Some(FilterOp::IsNotNull)
     ));
 
     // Between — case variants
     assert!(matches!(
-        FilterOp::from_str("between"),
+        FilterOp::parse("between"),
         Some(FilterOp::Between)
     ));
     assert!(matches!(
-        FilterOp::from_str("BETWEEN"),
+        FilterOp::parse("BETWEEN"),
         Some(FilterOp::Between)
     ));
 }
 
 #[test]
 fn test_filter_op_from_str_unknown() {
-    assert!(FilterOp::from_str("CONTAINS").is_none());
-    assert!(FilterOp::from_str("").is_none());
-    assert!(FilterOp::from_str("equals").is_none());
-    assert!(FilterOp::from_str("~~").is_none());
+    assert!(FilterOp::parse("CONTAINS").is_none());
+    assert!(FilterOp::parse("").is_none());
+    assert!(FilterOp::parse("equals").is_none());
+    assert!(FilterOp::parse("~~").is_none());
 }
 
 // ===========================================================================

@@ -2,7 +2,6 @@
 /// Loads .wasm modules and provides host functions for DB access, enqueue, etc.
 ///
 /// This is a placeholder for Phase 7 implementation.
-
 pub struct WasmRuntime {
     // wasmtime::Engine and Store will live here
 }

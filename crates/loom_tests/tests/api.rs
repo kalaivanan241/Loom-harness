@@ -204,7 +204,7 @@ async fn test_crud_via_api() {
         .clone()
         .oneshot(
             Request::builder()
-                .uri(&format!("/api/resource/Api%20Crud/{}", id))
+                .uri(format!("/api/resource/Api%20Crud/{}", id))
                 .header("cookie", &cookie)
                 .body(Body::empty())
                 .unwrap(),
@@ -227,7 +227,7 @@ async fn test_crud_via_api() {
         .oneshot(
             Request::builder()
                 .method("PUT")
-                .uri(&format!("/api/resource/Api%20Crud/{}", id))
+                .uri(format!("/api/resource/Api%20Crud/{}", id))
                 .header("content-type", "application/json")
                 .header("cookie", &cookie)
                 .body(Body::from(json!({ "title": "API Updated" }).to_string()))
@@ -244,7 +244,7 @@ async fn test_crud_via_api() {
         .oneshot(
             Request::builder()
                 .method("DELETE")
-                .uri(&format!("/api/resource/Api%20Crud/{}", id))
+                .uri(format!("/api/resource/Api%20Crud/{}", id))
                 .header("cookie", &cookie)
                 .body(Body::empty())
                 .unwrap(),
@@ -258,7 +258,7 @@ async fn test_crud_via_api() {
     let response = app
         .oneshot(
             Request::builder()
-                .uri(&format!("/api/resource/Api%20Crud/{}", id))
+                .uri(format!("/api/resource/Api%20Crud/{}", id))
                 .header("cookie", &cookie)
                 .body(Body::empty())
                 .unwrap(),

@@ -83,8 +83,7 @@ async fn resolve_user(
 
     // 2. Check API key auth header (no caching — rare path)
     if let Some(header) = auth_header {
-        if header.starts_with("token ") {
-            let token = &header[6..];
+        if let Some(token) = header.strip_prefix("token ") {
             if let Some((api_key, api_secret)) = token.split_once(':') {
                 if let Some(user_name) = validate_api_key(pool, api_key, api_secret).await {
                     let roles = get_user_roles(pool, &user_name).await;

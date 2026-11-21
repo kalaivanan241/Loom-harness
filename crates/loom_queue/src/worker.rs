@@ -153,7 +153,7 @@ impl Worker {
     /// Returns None if the connection cannot be established.
     async fn setup_listener(&self, channel: &str) -> Option<sqlx::postgres::PgListener> {
         // PgListener gets its own connection (not from the pool)
-        match sqlx::postgres::PgListener::connect_with(&*self.pool).await {
+        match sqlx::postgres::PgListener::connect_with(&self.pool).await {
             Ok(mut listener) => {
                 if listener.listen(channel).await.is_ok() {
                     Some(listener)

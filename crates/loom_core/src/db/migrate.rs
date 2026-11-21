@@ -395,7 +395,7 @@ pub async fn seed_admin_to_doctype_table(pool: &PgPool) -> LoomResult<()> {
             "INSERT INTO \"__site_config\" (key, value, modified) VALUES ('installed_apps', $1, NOW()) \
              ON CONFLICT (key) DO UPDATE SET value = $1, modified = NOW()",
         )
-        .bind(&serde_json::json!(apps))
+        .bind(serde_json::json!(apps))
         .execute(pool)
         .await
         .ok();

@@ -6,7 +6,7 @@ use crate::error::LoomResult;
 
 /// High-level database operations that wrap raw SQL with ergonomic APIs.
 /// These correspond to the `loom.db.*` methods available in Rhai scripts.
-
+///
 /// Get a single field value from a document matching filters.
 pub async fn get_value(
     pool: &PgPool,

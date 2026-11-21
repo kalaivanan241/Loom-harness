@@ -21,7 +21,7 @@ pub struct NewSiteArgs {
 pub async fn run(args: NewSiteArgs) -> anyhow::Result<()> {
     let db_name = args
         .db_name
-        .unwrap_or_else(|| args.site_name.replace('.', "_").replace('-', "_"));
+        .unwrap_or_else(|| args.site_name.replace(['.', '-'], "_"));
 
     tracing::info!(
         "Creating new site '{}' with database '{}'",

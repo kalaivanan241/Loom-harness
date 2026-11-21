@@ -147,6 +147,7 @@ pub async fn get(ctx: &RequestContext, meta: &Meta, name: &str) -> LoomResult<Va
 }
 
 /// Get a list of documents with permission check.
+#[allow(clippy::too_many_arguments)] // replaced by ListArgs in the transaction refactor
 pub async fn get_list(
     ctx: &RequestContext,
     meta: &Meta,
@@ -213,14 +214,14 @@ pub async fn get_list(
                     } else {
                         // Find Link fields pointing to the restricted DocType
                         for field in &meta.fields {
-                            if field.fieldtype == super::meta::FieldType::Link {
-                                if field.options.as_deref() == Some(&perm.allow) {
-                                    all_filters.push(serde_json::json!([
-                                        field.fieldname,
-                                        "in",
-                                        allowed
-                                    ]));
-                                }
+                            if field.fieldtype == super::meta::FieldType::Link
+                                && field.options.as_deref() == Some(&perm.allow)
+                            {
+                                all_filters.push(serde_json::json!([
+                                    field.fieldname,
+                                    "in",
+                                    allowed
+                                ]));
                             }
                         }
                     }

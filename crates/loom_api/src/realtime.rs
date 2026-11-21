@@ -70,6 +70,12 @@ impl RealtimeHub {
     }
 }
 
+impl Default for RealtimeHub {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
 /// GET /ws — WebSocket upgrade handler.
 pub async fn ws_handler(ws: WebSocketUpgrade, State(state): State<AppState>) -> impl IntoResponse {
     ws.on_upgrade(move |socket| handle_socket(socket, state))
@@ -91,11 +97,7 @@ async fn handle_socket(socket: WebSocket, state: AppState) {
                 "event": event.event,
                 "data": event.data,
             });
-            if sender
-                .send(Message::Text(msg.to_string().into()))
-                .await
-                .is_err()
-            {
+            if sender.send(Message::Text(msg.to_string())).await.is_err() {
                 break;
             }
         }

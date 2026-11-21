@@ -183,7 +183,7 @@ impl HookRunner for RhaiHookRunner {
             .cache
             .get_or_compile(doctype, &engine, &source)
             .await
-            .map_err(|e| LoomError::Script(e))?;
+            .map_err(LoomError::Script)?;
 
         // Check if the function exists in the AST
         let has_fn = ast.iter_functions().any(|f| f.name == fn_name);

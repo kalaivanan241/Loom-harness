@@ -451,7 +451,7 @@ pub async fn save_role_permissions(
          ON CONFLICT (doctype) DO UPDATE SET overrides = $2, modified = NOW()",
     )
     .bind(&doctype)
-    .bind(&json!(overrides))
+    .bind(json!(overrides))
     .execute(ctx.pool())
     .await
     .map_err(|e| {
@@ -497,7 +497,7 @@ pub async fn reset_role_permissions(
         sqlx::query(
             "UPDATE \"__customization\" SET overrides = $1, modified = NOW() WHERE doctype = $2",
         )
-        .bind(&json!(overrides))
+        .bind(json!(overrides))
         .bind(&doctype)
         .execute(ctx.pool())
         .await

@@ -238,7 +238,7 @@ pub async fn refresh_app_configs(pool: &PgPool, apps_dir: &Path) -> anyhow::Resu
         "INSERT INTO \"__site_config\" (key, value, modified) VALUES ('installed_apps', $1, NOW()) \
          ON CONFLICT (key) DO UPDATE SET value = $1, modified = NOW()",
     )
-    .bind(&serde_json::json!(apps))
+    .bind(serde_json::json!(apps))
     .execute(pool)
     .await?;
 

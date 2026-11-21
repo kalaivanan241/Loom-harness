@@ -58,7 +58,7 @@ pub async fn login(
     )
     .bind(&sid)
     .bind(&email)
-    .bind(expires_hours as i32)
+    .bind(expires_hours)
     .execute(&state.pool)
     .await
     .map_err(|e| {
@@ -190,6 +190,15 @@ pub async fn signup(
     ))
 }
 
+/// A `User` row: id, email, full name, password hash, roles.
+type UserRow = (
+    String,
+    Option<String>,
+    Option<String>,
+    Option<String>,
+    Option<Value>,
+);
+
 /// Look up a user for login. Tries User DocType table first, falls back to __user.
 /// Returns (email, password_hash, full_name, enabled, roles_json).
 async fn lookup_user(
@@ -203,13 +212,7 @@ async fn lookup_user(
         "SELECT id, email, full_name, password_hash, roles_json FROM \"{}\" WHERE id = $1 OR email = $1",
         user_table
     );
-    let row: Option<(
-        String,
-        Option<String>,
-        Option<String>,
-        Option<String>,
-        Option<Value>,
-    )> = sqlx::query_as(&select_sql)
+    let row: Option<UserRow> = sqlx::query_as(&select_sql)
         .bind(email)
         .fetch_optional(pool)
         .await
