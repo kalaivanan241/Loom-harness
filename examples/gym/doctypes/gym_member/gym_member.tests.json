@@ -1,0 +1,50 @@
+[
+  {
+    "doc": {
+      "full_name": "Ann Lee",
+      "joined_on": "2026-01-31",
+      "plan": "Quarterly",
+      "status": "Active"
+    },
+    "doctype": null,
+    "expect": {
+      "plan_expires_on": "2026-04-30"
+    },
+    "expect_error": null,
+    "name": "plan end date follows the plan",
+    "setup": [
+      {
+        "doc": {
+          "duration_months": 3,
+          "monthly_fee": "35",
+          "plan_name": "Quarterly"
+        },
+        "doctype": "Gym Plan"
+      }
+    ]
+  },
+  {
+    "doc": {
+      "full_name": "No Plan",
+      "status": "Active"
+    },
+    "doctype": null,
+    "expect": {},
+    "expect_error": "needs a membership plan",
+    "name": "active members need a plan",
+    "setup": []
+  },
+  {
+    "doc": {
+      "full_name": "Old Member",
+      "status": "Expired"
+    },
+    "doctype": null,
+    "expect": {
+      "status": "Expired"
+    },
+    "expect_error": null,
+    "name": "expired members may have no plan",
+    "setup": []
+  }
+]

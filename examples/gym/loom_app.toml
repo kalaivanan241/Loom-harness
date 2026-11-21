@@ -1,0 +1,7 @@
+[app]
+color = "#16a34a"
+icon = "users"
+modules = ["Gym"]
+name = "gym"
+title = "Gym"
+version = "0.1.0"

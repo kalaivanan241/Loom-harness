@@ -1,0 +1,95 @@
+[
+  {
+    "doc": {
+      "member": "TEST-MEMBER",
+      "paid_on": "2026-11-05"
+    },
+    "doctype": null,
+    "expect": {
+      "amount": "40",
+      "member_name": "Ann"
+    },
+    "expect_error": null,
+    "name": "amount defaults to the monthly fee",
+    "setup": [
+      {
+        "doc": {
+          "duration_months": 1,
+          "monthly_fee": "40",
+          "plan_name": "Monthly"
+        },
+        "doctype": "Gym Plan"
+      },
+      {
+        "doc": {
+          "full_name": "Ann",
+          "id": "TEST-MEMBER",
+          "joined_on": "2026-11-01",
+          "plan": "Monthly",
+          "status": "Active"
+        },
+        "doctype": "Gym Member"
+      }
+    ]
+  },
+  {
+    "doc": {
+      "amount": "40",
+      "member": "TEST-MEMBER",
+      "paid_on": "2026-11-05"
+    },
+    "doctype": null,
+    "expect": {},
+    "expect_error": "only be taken from active members",
+    "name": "no payments from expired members",
+    "setup": [
+      {
+        "doc": {
+          "duration_months": 1,
+          "monthly_fee": "40",
+          "plan_name": "Monthly"
+        },
+        "doctype": "Gym Plan"
+      },
+      {
+        "doc": {
+          "full_name": "Bob",
+          "id": "TEST-MEMBER",
+          "plan": "Monthly",
+          "status": "Expired"
+        },
+        "doctype": "Gym Member"
+      }
+    ]
+  },
+  {
+    "doc": {
+      "amount": "0",
+      "member": "TEST-MEMBER",
+      "paid_on": "2026-11-05"
+    },
+    "doctype": null,
+    "expect": {},
+    "expect_error": "more than zero",
+    "name": "amount must be positive",
+    "setup": [
+      {
+        "doc": {
+          "duration_months": 1,
+          "monthly_fee": "40",
+          "plan_name": "Monthly"
+        },
+        "doctype": "Gym Plan"
+      },
+      {
+        "doc": {
+          "full_name": "Cy",
+          "id": "TEST-MEMBER",
+          "plan": "Monthly",
+          "status": "Active"
+        },
+        "doctype": "Gym Member"
+      }
+    ]
+  }
+]

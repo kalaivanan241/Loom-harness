@@ -1,0 +1,60 @@
+[[dashboard]]
+color = "#16a34a"
+doctype = "Gym Member"
+filters = [["status", "=", "Active"]]
+label = "Active members"
+type = "number"
+
+[[dashboard]]
+aggregate = "sum"
+doctype = "Gym Payment"
+filters = [["paid_on", ">=", "@month_start"], ["docstatus", "=", 1]]
+label = "Revenue this month"
+type = "number"
+value_field = "amount"
+
+[[dashboard]]
+doctype = "Gym Payment"
+filters = [["paid_on", ">=", "@month_start"], ["docstatus", "=", 1]]
+label = "Payments this month"
+type = "number"
+
+[[dashboard]]
+chart_type = "donut"
+doctype = "Gym Member"
+field = "plan"
+label = "Members by plan"
+span = 2
+type = "chart"
+
+[[dashboard]]
+aggregate = "sum"
+chart_type = "bar"
+doctype = "Gym Payment"
+field = "mode"
+filters = [["paid_on", ">=", "@month_start"], ["docstatus", "=", 1]]
+label = "Revenue by payment method this month"
+span = 2
+type = "chart"
+value_field = "amount"
+
+[[workspace]]
+icon = "users"
+label = "Members"
+route = "/app/Gym Member"
+
+[[workspace]]
+icon = "document"
+label = "Plans"
+route = "/app/Gym Plan"
+
+[[workspace]]
+icon = "check"
+label = "Payments"
+route = "/app/Gym Payment"
+
+[[workspace]]
+display = "icons"
+icon = "bolt"
+label = "New payment"
+route = "/app/Gym Payment/new"
