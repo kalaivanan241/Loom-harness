@@ -31,3 +31,15 @@ pub(crate) fn require_system_manager(
         ))
     }
 }
+
+/// Take a connection from the pool, mapping failure to a 503.
+pub(crate) async fn conn(
+    pool: &sqlx::PgPool,
+) -> Result<sqlx::pool::PoolConnection<sqlx::Postgres>, (StatusCode, Json<Value>)> {
+    pool.acquire().await.map_err(|e| {
+        (
+            StatusCode::SERVICE_UNAVAILABLE,
+            Json(json!({ "error": format!("Database unavailable: {}", e) })),
+        )
+    })
+}

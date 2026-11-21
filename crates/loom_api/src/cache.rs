@@ -131,7 +131,8 @@ impl AppCache {
             return Ok(cached);
         }
 
-        let perms = loom_core::perms::get_user_permissions(pool, user).await?;
+        let perms =
+            loom_core::perms::get_user_permissions(&mut *pool.acquire().await?, user).await?;
         self.user_permissions
             .set(user.to_string(), perms.clone())
             .await;

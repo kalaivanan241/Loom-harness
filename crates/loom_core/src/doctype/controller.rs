@@ -51,19 +51,20 @@ pub async fn insert(
     doc: &mut Value,
     hooks: &dyn HookRunner,
 ) -> LoomResult<Value> {
+    let mut conn = ctx.pool().acquire().await?;
     // Permission check
     if !ctx.ignore_permissions() {
         check_permission(meta, None, PermType::Create, &ctx.user, &ctx.roles)?;
     }
 
     // Generate name
-    let name = resolve_name(meta, doc, ctx.pool()).await?;
+    let name = resolve_name(meta, doc, &mut conn).await?;
     if let Some(obj) = doc.as_object_mut() {
         obj.insert("id".to_string(), Value::String(name));
     }
 
     // Auto-populate fetch_from fields
-    crud::apply_fetch_from(ctx.pool(), meta, doc).await?;
+    crud::apply_fetch_from(&mut conn, meta, doc).await?;
 
     // Pre-write hooks
     hooks
@@ -77,11 +78,11 @@ pub async fn insert(
         .await?;
 
     // Validate Link fields + conditional mandatory fields
-    crud::validate_link_fields(ctx.pool(), meta, doc).await?;
+    crud::validate_link_fields(&mut conn, meta, doc).await?;
     crud::validate_mandatory_depends_on(meta, doc)?;
 
     // DB insert
-    let result = crud::insert_doc(ctx.pool(), meta, doc, &ctx.user).await?;
+    let result = crud::insert_doc(&mut conn, meta, doc, &ctx.user).await?;
 
     // Insert child table rows (use original doc which has the child arrays,
     // not result which is the DB row without Table field columns)
@@ -91,15 +92,7 @@ pub async fn insert(
         .and_then(|v| v.as_str())
         .unwrap_or("")
         .to_string();
-    child::insert_children(
-        ctx.pool(),
-        meta,
-        &parent_name,
-        doc,
-        &ctx.user,
-        &ctx.registry,
-    )
-    .await?;
+    child::insert_children(&mut conn, meta, &parent_name, doc, &ctx.user, &ctx.registry).await?;
 
     // Post-write hooks (operate on a mutable copy)
     hooks
@@ -112,7 +105,7 @@ pub async fn insert(
     // Log activity
     let doc_name = result.get("id").and_then(|v| v.as_str()).unwrap_or("");
     if let Err(e) = activity::log_activity(
-        ctx.pool(),
+        &mut conn,
         &meta.name,
         doc_name,
         "Created",
@@ -135,7 +128,8 @@ pub async fn insert(
 
 /// Get a single document by name with permission check.
 pub async fn get(ctx: &RequestContext, meta: &Meta, name: &str) -> LoomResult<Value> {
-    let mut doc = crud::get_doc(ctx.pool(), meta, name).await?;
+    let mut conn = ctx.pool().acquire().await?;
+    let mut doc = crud::get_doc(&mut conn, meta, name).await?;
 
     if !ctx.ignore_permissions() {
         check_permission(meta, Some(&doc), PermType::Read, &ctx.user, &ctx.roles)?;
@@ -158,6 +152,7 @@ pub async fn get_list(
     offset: Option<u32>,
     search_text: Option<&str>,
 ) -> LoomResult<Vec<Value>> {
+    let mut conn = ctx.pool().acquire().await?;
     if !ctx.ignore_permissions() {
         check_permission(meta, None, PermType::Read, &ctx.user, &ctx.roles)?;
     }
@@ -167,7 +162,7 @@ pub async fn get_list(
     let effective_filters: Option<&Value>;
 
     if !ctx.ignore_permissions() {
-        let user_perms = crate::perms::get_user_permissions(ctx.pool(), &ctx.user).await?;
+        let user_perms = crate::perms::get_user_permissions(&mut conn, &ctx.user).await?;
 
         if !user_perms.is_empty() {
             let (perm_clauses, _perm_values) =
@@ -255,7 +250,7 @@ pub async fn get_list(
     }
 
     let mut docs = crud::get_list(
-        ctx.pool(),
+        &mut conn,
         meta,
         effective_filters,
         fields,
@@ -286,8 +281,9 @@ pub async fn update(
     doc: &mut Value,
     hooks: &dyn HookRunner,
 ) -> LoomResult<Value> {
+    let mut conn = ctx.pool().acquire().await?;
     // Fetch existing doc for permission check and change tracking
-    let existing = crud::get_doc(ctx.pool(), meta, name).await?;
+    let existing = crud::get_doc(&mut conn, meta, name).await?;
 
     if !ctx.ignore_permissions() {
         check_permission(
@@ -325,7 +321,7 @@ pub async fn update(
         .unwrap_or_default();
 
     // Auto-populate fetch_from fields
-    crud::apply_fetch_from(ctx.pool(), meta, doc).await?;
+    crud::apply_fetch_from(&mut conn, meta, doc).await?;
 
     // Pre-write hooks
     hooks
@@ -336,15 +332,15 @@ pub async fn update(
         .await?;
 
     // Validate Link fields + conditional mandatory fields
-    crud::validate_link_fields(ctx.pool(), meta, doc).await?;
+    crud::validate_link_fields(&mut conn, meta, doc).await?;
     crud::validate_mandatory_depends_on(meta, doc)?;
 
     // DB update
-    let result = crud::update_doc(ctx.pool(), meta, name, doc, &ctx.user).await?;
+    let result = crud::update_doc(&mut conn, meta, name, doc, &ctx.user).await?;
 
     // Update child table rows
     let mut result = result;
-    child::update_children(ctx.pool(), meta, name, doc, &ctx.user, &ctx.registry).await?;
+    child::update_children(&mut conn, meta, name, doc, &ctx.user, &ctx.registry).await?;
 
     // Post-write hooks
     hooks
@@ -356,7 +352,7 @@ pub async fn update(
 
     // Log activity with before/after values
     if let Err(e) = activity::log_activity(
-        ctx.pool(),
+        &mut conn,
         &meta.name,
         name,
         "Updated",
@@ -385,8 +381,9 @@ pub async fn delete(
     name: &str,
     hooks: &dyn HookRunner,
 ) -> LoomResult<()> {
+    let mut conn = ctx.pool().acquire().await?;
     if !ctx.ignore_permissions() {
-        let existing = crud::get_doc(ctx.pool(), meta, name).await?;
+        let existing = crud::get_doc(&mut conn, meta, name).await?;
         check_permission(
             meta,
             Some(&existing),
@@ -397,16 +394,16 @@ pub async fn delete(
     }
 
     // Pre-delete hook
-    let mut doc = crud::get_doc(ctx.pool(), meta, name).await?;
+    let mut doc = crud::get_doc(&mut conn, meta, name).await?;
     hooks
         .run_hook(HookEvent::OnTrash, &meta.name, &mut doc, ctx)
         .await?;
 
     // Delete child table rows first
-    child::delete_children(ctx.pool(), meta, name, &ctx.registry).await?;
+    child::delete_children(&mut conn, meta, name, &ctx.registry).await?;
 
     // DB delete
-    crud::delete_doc(ctx.pool(), meta, name).await
+    crud::delete_doc(&mut conn, meta, name).await
 }
 
 /// Submit a document (docstatus 0 → 1):
@@ -417,6 +414,7 @@ pub async fn submit(
     name: &str,
     hooks: &dyn HookRunner,
 ) -> LoomResult<Value> {
+    let mut conn = ctx.pool().acquire().await?;
     if !meta.is_submittable {
         return Err(LoomError::Validation(format!(
             "{} is not submittable",
@@ -424,7 +422,7 @@ pub async fn submit(
         )));
     }
 
-    let existing = crud::get_doc(ctx.pool(), meta, name).await?;
+    let existing = crud::get_doc(&mut conn, meta, name).await?;
 
     if !ctx.ignore_permissions() {
         check_permission(
@@ -483,7 +481,7 @@ pub async fn submit(
             .unwrap()
             .insert("workflow_state".to_string(), Value::String(state.clone()));
     }
-    let result = crud::update_doc(ctx.pool(), meta, name, &mut update_doc, &ctx.user).await?;
+    let result = crud::update_doc(&mut conn, meta, name, &mut update_doc, &ctx.user).await?;
 
     // Post-submit hook
     let mut result = result;
@@ -493,7 +491,7 @@ pub async fn submit(
 
     // Log activity
     if let Err(e) = activity::log_activity(
-        ctx.pool(),
+        &mut conn,
         &meta.name,
         name,
         "Submitted",
@@ -522,6 +520,7 @@ pub async fn cancel(
     name: &str,
     hooks: &dyn HookRunner,
 ) -> LoomResult<Value> {
+    let mut conn = ctx.pool().acquire().await?;
     if !meta.is_submittable {
         return Err(LoomError::Validation(format!(
             "{} is not submittable",
@@ -529,7 +528,7 @@ pub async fn cancel(
         )));
     }
 
-    let existing = crud::get_doc(ctx.pool(), meta, name).await?;
+    let existing = crud::get_doc(&mut conn, meta, name).await?;
 
     if !ctx.ignore_permissions() {
         check_permission(
@@ -580,7 +579,7 @@ pub async fn cancel(
             .unwrap()
             .insert("workflow_state".to_string(), Value::String(state.clone()));
     }
-    let result = crud::update_doc(ctx.pool(), meta, name, &mut update_doc, &ctx.user).await?;
+    let result = crud::update_doc(&mut conn, meta, name, &mut update_doc, &ctx.user).await?;
 
     // Post-cancel hook
     let mut result = result;
@@ -590,7 +589,7 @@ pub async fn cancel(
 
     // Log activity
     if let Err(e) = activity::log_activity(
-        ctx.pool(),
+        &mut conn,
         &meta.name,
         name,
         "Cancelled",

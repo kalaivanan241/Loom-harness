@@ -1,5 +1,5 @@
 use serde_json::{json, Value};
-use sqlx::PgPool;
+use sqlx::PgConnection;
 
 use super::meta::{FieldType, Meta};
 use crate::error::{LoomError, LoomResult};
@@ -42,7 +42,7 @@ pub fn extract_child_rows(doc: &Value, fieldname: &str) -> Vec<Value> {
 /// Save child table rows for a parent document during insert.
 /// Recurses into grandchildren if the child DocType also has Table fields.
 pub async fn insert_children(
-    pool: &PgPool,
+    conn: &mut PgConnection,
     parent_meta: &Meta,
     parent_name: &str,
     doc: &mut Value,
@@ -74,7 +74,7 @@ pub async fn insert_children(
         for row in &mut rows {
             set_standard_fields(row, user);
             generate_child_id(row, parent_name, &field.fieldname);
-            insert_child_row(pool, &table, &child_meta, row).await?;
+            insert_child_row(conn, &table, &child_meta, row).await?;
 
             // Recurse: insert grandchildren if this child has Table fields
             let child_id = row
@@ -85,7 +85,7 @@ pub async fn insert_children(
             if !child_id.is_empty() && has_table_fields(&child_meta) {
                 // Use Box::pin for recursive async
                 Box::pin(insert_children(
-                    pool,
+                    conn,
                     &child_meta,
                     &child_id,
                     row,
@@ -106,7 +106,7 @@ pub async fn insert_children(
 /// Update child table rows for a parent document.
 /// Deletes existing children (and their grandchildren), then re-inserts.
 pub async fn update_children(
-    pool: &PgPool,
+    conn: &mut PgConnection,
     parent_meta: &Meta,
     parent_name: &str,
     doc: &mut Value,
@@ -138,7 +138,7 @@ pub async fn update_children(
 
         // Delete existing children (recurse into grandchildren first)
         Box::pin(delete_children_for_field(
-            pool,
+            conn,
             &child_meta,
             parent_name,
             &field.fieldname,
@@ -156,7 +156,7 @@ pub async fn update_children(
         for row in &mut rows {
             set_standard_fields(row, user);
             generate_child_id(row, parent_name, &field.fieldname);
-            insert_child_row(pool, &table, &child_meta, row).await?;
+            insert_child_row(conn, &table, &child_meta, row).await?;
 
             // Recurse: insert grandchildren
             let child_id = row
@@ -166,7 +166,7 @@ pub async fn update_children(
                 .to_string();
             if !child_id.is_empty() && has_table_fields(&child_meta) {
                 Box::pin(insert_children(
-                    pool,
+                    conn,
                     &child_meta,
                     &child_id,
                     row,
@@ -187,7 +187,7 @@ pub async fn update_children(
 /// Delete all child rows when a parent document is deleted.
 /// Recurses into grandchildren.
 pub async fn delete_children(
-    pool: &PgPool,
+    conn: &mut PgConnection,
     parent_meta: &Meta,
     parent_name: &str,
     registry: &crate::doctype::DocTypeRegistry,
@@ -214,26 +214,30 @@ pub async fn delete_children(
                 quote_ident(&table)
             ))
             .bind(parent_name)
-            .fetch_all(pool)
+            .fetch_all(&mut *conn)
             .await
             .unwrap_or_default();
 
             for child_id in &ids {
-                Box::pin(delete_children(pool, &child_meta, child_id, registry)).await?;
+                Box::pin(delete_children(conn, &child_meta, child_id, registry)).await?;
             }
         }
 
         // Now delete the direct children
         let table = child_meta.table_name();
         let sql = format!("DELETE FROM {} WHERE parent = $1", quote_ident(&table));
-        sqlx::query(&sql).bind(parent_name).execute(pool).await.ok();
+        sqlx::query(&sql)
+            .bind(parent_name)
+            .execute(&mut *conn)
+            .await
+            .ok();
     }
     Ok(())
 }
 
 /// Delete children for a specific parent + fieldname, recursing into grandchildren.
 async fn delete_children_for_field(
-    pool: &PgPool,
+    conn: &mut PgConnection,
     child_meta: &Meta,
     parent_name: &str,
     fieldname: &str,
@@ -249,12 +253,12 @@ async fn delete_children_for_field(
         ))
         .bind(parent_name)
         .bind(fieldname)
-        .fetch_all(pool)
+        .fetch_all(&mut *conn)
         .await
         .unwrap_or_default();
 
         for child_id in &ids {
-            Box::pin(delete_children(pool, child_meta, child_id, registry)).await?;
+            Box::pin(delete_children(conn, child_meta, child_id, registry)).await?;
         }
     }
 
@@ -265,7 +269,7 @@ async fn delete_children_for_field(
     sqlx::query(&sql)
         .bind(parent_name)
         .bind(fieldname)
-        .execute(pool)
+        .execute(&mut *conn)
         .await
         .ok();
 
@@ -296,7 +300,7 @@ fn generate_child_id(row: &mut Value, _parent_name: &str, _fieldname: &str) {
 
 /// Insert a single child row into its table using parameterized queries.
 async fn insert_child_row(
-    pool: &PgPool,
+    conn: &mut PgConnection,
     table: &str,
     child_meta: &Meta,
     row: &Value,
@@ -357,7 +361,7 @@ async fn insert_child_row(
     }
 
     query
-        .execute(pool)
+        .execute(&mut *conn)
         .await
         .map_err(|e| LoomError::Internal(format!("Failed to insert child row: {}", e)))?;
 

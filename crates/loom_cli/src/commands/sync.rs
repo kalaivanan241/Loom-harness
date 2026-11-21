@@ -129,11 +129,21 @@ pub async fn load_fixtures(pool: &PgPool, apps_dir: &Path) -> anyhow::Result<usi
 
                 for mut doc in docs {
                     if let Some(name) = doc.get("id").and_then(|v| v.as_str()) {
-                        if crud::get_doc(pool, &meta, name).await.is_ok() {
+                        if crud::get_doc(&mut *pool.acquire().await?, &meta, name)
+                            .await
+                            .is_ok()
+                        {
                             continue; // Already exists
                         }
                     }
-                    match crud::insert_doc(pool, &meta, &mut doc, "Administrator").await {
+                    match crud::insert_doc(
+                        &mut *pool.acquire().await?,
+                        &meta,
+                        &mut doc,
+                        "Administrator",
+                    )
+                    .await
+                    {
                         Ok(_) => total += 1,
                         Err(e) => tracing::warn!("Failed to insert fixture: {}", e),
                     }

@@ -11,7 +11,7 @@ async fn test_log_and_get_activity() {
     let db = TestDb::migrated().await;
 
     activity::log_activity(
-        &db.pool,
+        &mut db.pool.acquire().await.unwrap(),
         "Test DocType",
         "DOC-001",
         "Created",
@@ -21,9 +21,14 @@ async fn test_log_and_get_activity() {
     .await
     .unwrap();
 
-    let timeline = activity::get_activity(&db.pool, "Test DocType", "DOC-001", 10)
-        .await
-        .unwrap();
+    let timeline = activity::get_activity(
+        &mut db.pool.acquire().await.unwrap(),
+        "Test DocType",
+        "DOC-001",
+        10,
+    )
+    .await
+    .unwrap();
 
     assert_eq!(timeline.len(), 1);
     assert_eq!(
@@ -42,7 +47,7 @@ async fn test_multiple_activities_ordered() {
     let db = TestDb::migrated().await;
 
     activity::log_activity(
-        &db.pool,
+        &mut db.pool.acquire().await.unwrap(),
         "Invoice",
         "INV-001",
         "Created",
@@ -53,7 +58,7 @@ async fn test_multiple_activities_ordered() {
     .unwrap();
 
     activity::log_activity(
-        &db.pool,
+        &mut db.pool.acquire().await.unwrap(),
         "Invoice",
         "INV-001",
         "Updated",
@@ -64,7 +69,7 @@ async fn test_multiple_activities_ordered() {
     .unwrap();
 
     activity::log_activity(
-        &db.pool,
+        &mut db.pool.acquire().await.unwrap(),
         "Invoice",
         "INV-001",
         "Submitted",
@@ -74,9 +79,14 @@ async fn test_multiple_activities_ordered() {
     .await
     .unwrap();
 
-    let timeline = activity::get_activity(&db.pool, "Invoice", "INV-001", 10)
-        .await
-        .unwrap();
+    let timeline = activity::get_activity(
+        &mut db.pool.acquire().await.unwrap(),
+        "Invoice",
+        "INV-001",
+        10,
+    )
+    .await
+    .unwrap();
 
     assert_eq!(timeline.len(), 3);
     // Most recent first
@@ -107,7 +117,7 @@ async fn test_activity_with_data() {
     });
 
     activity::log_activity(
-        &db.pool,
+        &mut db.pool.acquire().await.unwrap(),
         "Task",
         "TASK-001",
         "Updated",
@@ -117,9 +127,14 @@ async fn test_activity_with_data() {
     .await
     .unwrap();
 
-    let timeline = activity::get_activity(&db.pool, "Task", "TASK-001", 10)
-        .await
-        .unwrap();
+    let timeline = activity::get_activity(
+        &mut db.pool.acquire().await.unwrap(),
+        "Task",
+        "TASK-001",
+        10,
+    )
+    .await
+    .unwrap();
 
     let entry_data = timeline[0].get("data").unwrap();
     let changed = entry_data
@@ -135,7 +150,7 @@ async fn test_add_comment() {
     let db = TestDb::migrated().await;
 
     activity::add_comment(
-        &db.pool,
+        &mut db.pool.acquire().await.unwrap(),
         "Task",
         "TASK-001",
         "user@test.com",
@@ -144,9 +159,14 @@ async fn test_add_comment() {
     .await
     .unwrap();
 
-    let timeline = activity::get_activity(&db.pool, "Task", "TASK-001", 10)
-        .await
-        .unwrap();
+    let timeline = activity::get_activity(
+        &mut db.pool.acquire().await.unwrap(),
+        "Task",
+        "TASK-001",
+        10,
+    )
+    .await
+    .unwrap();
 
     assert_eq!(timeline.len(), 1);
     assert_eq!(
@@ -167,7 +187,7 @@ async fn test_activity_isolation_between_docs() {
     let db = TestDb::migrated().await;
 
     activity::log_activity(
-        &db.pool,
+        &mut db.pool.acquire().await.unwrap(),
         "Task",
         "TASK-001",
         "Created",
@@ -178,7 +198,7 @@ async fn test_activity_isolation_between_docs() {
     .unwrap();
 
     activity::log_activity(
-        &db.pool,
+        &mut db.pool.acquire().await.unwrap(),
         "Task",
         "TASK-002",
         "Created",
@@ -189,14 +209,24 @@ async fn test_activity_isolation_between_docs() {
     .unwrap();
 
     // Each doc should only see its own activity
-    let timeline1 = activity::get_activity(&db.pool, "Task", "TASK-001", 10)
-        .await
-        .unwrap();
+    let timeline1 = activity::get_activity(
+        &mut db.pool.acquire().await.unwrap(),
+        "Task",
+        "TASK-001",
+        10,
+    )
+    .await
+    .unwrap();
     assert_eq!(timeline1.len(), 1);
 
-    let timeline2 = activity::get_activity(&db.pool, "Task", "TASK-002", 10)
-        .await
-        .unwrap();
+    let timeline2 = activity::get_activity(
+        &mut db.pool.acquire().await.unwrap(),
+        "Task",
+        "TASK-002",
+        10,
+    )
+    .await
+    .unwrap();
     assert_eq!(timeline2.len(), 1);
 }
 
@@ -207,7 +237,7 @@ async fn test_activity_limit() {
 
     for i in 1..=5 {
         activity::log_activity(
-            &db.pool,
+            &mut db.pool.acquire().await.unwrap(),
             "Task",
             "TASK-LIMIT",
             &format!("Action {}", i),
@@ -219,8 +249,13 @@ async fn test_activity_limit() {
     }
 
     // Limit to 3
-    let timeline = activity::get_activity(&db.pool, "Task", "TASK-LIMIT", 3)
-        .await
-        .unwrap();
+    let timeline = activity::get_activity(
+        &mut db.pool.acquire().await.unwrap(),
+        "Task",
+        "TASK-LIMIT",
+        3,
+    )
+    .await
+    .unwrap();
     assert_eq!(timeline.len(), 3);
 }

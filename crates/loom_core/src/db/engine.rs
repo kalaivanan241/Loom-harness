@@ -1,5 +1,5 @@
 use serde_json::Value;
-use sqlx::PgPool;
+use sqlx::PgConnection;
 
 use crate::doctype::meta::doctype_table_name;
 use crate::error::LoomResult;
@@ -10,7 +10,7 @@ use crate::ident::{check_identifier, quote_ident};
 ///
 /// Get a single field value from a document matching filters.
 pub async fn get_value(
-    pool: &PgPool,
+    conn: &mut PgConnection,
     doctype: &str,
     filters: &Value,
     fieldname: &str,
@@ -50,13 +50,13 @@ pub async fn get_value(
         query = query.bind(val);
     }
 
-    let result = query.fetch_optional(pool).await?;
+    let result = query.fetch_optional(&mut *conn).await?;
     Ok(result)
 }
 
 /// Set a field value on a document.
 pub async fn set_value(
-    pool: &PgPool,
+    conn: &mut PgConnection,
     doctype: &str,
     name: &str,
     field: &str,
@@ -78,14 +78,14 @@ pub async fn set_value(
     sqlx::query(&sql)
         .bind(&val_str)
         .bind(name)
-        .execute(pool)
+        .execute(&mut *conn)
         .await?;
 
     Ok(())
 }
 
 /// Check if a document exists matching filters.
-pub async fn exists(pool: &PgPool, doctype: &str, filters: &Value) -> LoomResult<bool> {
+pub async fn exists(conn: &mut PgConnection, doctype: &str, filters: &Value) -> LoomResult<bool> {
     let table = doctype_table_name(doctype);
     let mut sql = format!("SELECT EXISTS (SELECT 1 FROM {}", quote_ident(&table));
     let mut bind_values: Vec<String> = Vec::new();
@@ -113,12 +113,16 @@ pub async fn exists(pool: &PgPool, doctype: &str, filters: &Value) -> LoomResult
         query = query.bind(val);
     }
 
-    let result = query.fetch_one(pool).await?;
+    let result = query.fetch_one(&mut *conn).await?;
     Ok(result)
 }
 
 /// Get count of documents matching filters.
-pub async fn count(pool: &PgPool, doctype: &str, filters: Option<&Value>) -> LoomResult<i64> {
+pub async fn count(
+    conn: &mut PgConnection,
+    doctype: &str,
+    filters: Option<&Value>,
+) -> LoomResult<i64> {
     let table = doctype_table_name(doctype);
     let mut sql = format!("SELECT COUNT(*) FROM {}", quote_ident(&table));
     let mut bind_values: Vec<String> = Vec::new();
@@ -146,6 +150,6 @@ pub async fn count(pool: &PgPool, doctype: &str, filters: Option<&Value>) -> Loo
         query = query.bind(val);
     }
 
-    let result = query.fetch_one(pool).await?;
+    let result = query.fetch_one(&mut *conn).await?;
     Ok(result)
 }

@@ -178,7 +178,7 @@ async fn crud_rejects_unknown_columns() {
     skip_without_db!();
     let meta = test_doctype("Unknown Col");
     let (db, _registry) = TestDb::with_doctypes(vec![meta.clone()]).await;
-    let conn = &db.pool;
+    let conn = &mut *db.pool.acquire().await.unwrap();
     let err = crud::get_list(
         conn,
         &meta,
@@ -242,7 +242,7 @@ async fn null_and_empty_values_are_stored_as_null() {
 
     // Filtering on null finds it.
     let rows = crud::get_list(
-        &db.pool,
+        &mut db.pool.acquire().await.unwrap(),
         &meta,
         Some(&json!({ "description": null })),
         None,

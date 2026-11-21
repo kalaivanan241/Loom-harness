@@ -132,9 +132,13 @@ async fn test_get_parent_has_no_inline_children() {
     let parent_id = inserted.get("id").and_then(|v| v.as_str()).unwrap();
 
     // get_doc returns the parent row; children are in a separate table
-    let fetched = crud::get_doc(ctx.pool(), &parent_meta, parent_id)
-        .await
-        .unwrap();
+    let fetched = crud::get_doc(
+        &mut ctx.pool().acquire().await.unwrap(),
+        &parent_meta,
+        parent_id,
+    )
+    .await
+    .unwrap();
 
     assert_eq!(
         fetched.get("title").and_then(|v| v.as_str()).unwrap(),
@@ -247,7 +251,12 @@ async fn test_delete_cascades_to_children() {
         .unwrap();
 
     // Verify parent is gone
-    let parent_result = crud::get_doc(ctx.pool(), &parent_meta, parent_id).await;
+    let parent_result = crud::get_doc(
+        &mut ctx.pool().acquire().await.unwrap(),
+        &parent_meta,
+        parent_id,
+    )
+    .await;
     assert!(parent_result.is_err());
 
     // Verify children are also gone

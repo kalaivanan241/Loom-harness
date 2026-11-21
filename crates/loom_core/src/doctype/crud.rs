@@ -1,5 +1,5 @@
 use serde_json::Value;
-use sqlx::PgPool;
+use sqlx::PgConnection;
 
 use super::meta::{FieldType, Meta, STANDARD_FIELDS};
 use crate::error::{LoomError, LoomResult};
@@ -8,7 +8,7 @@ use crate::ident::{check_column, quote_ident};
 /// Insert a new document into the database using parameterized queries.
 /// Automatically generates `id` based on the DocType's naming rule if not already set.
 pub async fn insert_doc(
-    pool: &PgPool,
+    conn: &mut PgConnection,
     meta: &Meta,
     doc: &mut Value,
     user: &str,
@@ -19,7 +19,7 @@ pub async fn insert_doc(
         .and_then(|v| v.as_str())
         .is_some_and(|s| !s.is_empty());
     if !has_id {
-        let name = super::naming::resolve_name(meta, doc, pool).await?;
+        let name = super::naming::resolve_name(meta, doc, conn).await?;
         if let Some(obj) = doc.as_object_mut() {
             obj.insert("id".to_string(), Value::String(name));
         }
@@ -77,12 +77,12 @@ pub async fn insert_doc(
         query = query.bind(val);
     }
 
-    let row = query.fetch_one(pool).await?;
+    let row = query.fetch_one(&mut *conn).await?;
     Ok(row)
 }
 
 /// Fetch a single document by name.
-pub async fn get_doc(pool: &PgPool, meta: &Meta, name: &str) -> LoomResult<Value> {
+pub async fn get_doc(conn: &mut PgConnection, meta: &Meta, name: &str) -> LoomResult<Value> {
     let table = meta.table_name();
     let sql = format!(
         "SELECT row_to_json(t.*) FROM {} t WHERE t.id = $1",
@@ -91,7 +91,7 @@ pub async fn get_doc(pool: &PgPool, meta: &Meta, name: &str) -> LoomResult<Value
 
     let row: Option<Value> = sqlx::query_scalar(&sql)
         .bind(name)
-        .fetch_optional(pool)
+        .fetch_optional(&mut *conn)
         .await?;
 
     row.ok_or_else(|| LoomError::NotFound {
@@ -103,7 +103,7 @@ pub async fn get_doc(pool: &PgPool, meta: &Meta, name: &str) -> LoomResult<Value
 /// Fetch a list of documents with optional filters, fields, ordering, pagination, and search.
 #[allow(clippy::too_many_arguments)] // replaced by ListArgs in the transaction refactor
 pub async fn get_list(
-    pool: &PgPool,
+    conn: &mut PgConnection,
     meta: &Meta,
     filters: Option<&Value>,
     fields: Option<&[&str]>,
@@ -216,13 +216,13 @@ pub async fn get_list(
         query = query.bind(val);
     }
 
-    let rows = query.fetch_all(pool).await?;
+    let rows = query.fetch_all(&mut *conn).await?;
     Ok(rows)
 }
 
 /// Update an existing document.
 pub async fn update_doc(
-    pool: &PgPool,
+    conn: &mut PgConnection,
     meta: &Meta,
     name: &str,
     doc: &mut Value,
@@ -257,7 +257,7 @@ pub async fn update_doc(
     }
 
     if set_clauses.is_empty() {
-        return get_doc(pool, meta, name).await;
+        return get_doc(conn, meta, name).await;
     }
 
     let qt = quote_ident(&table);
@@ -275,7 +275,7 @@ pub async fn update_doc(
     }
     query = query.bind(name);
 
-    let row = query.fetch_optional(pool).await?;
+    let row = query.fetch_optional(&mut *conn).await?;
     row.ok_or_else(|| LoomError::NotFound {
         doctype: meta.name.clone(),
         name: name.to_string(),
@@ -283,11 +283,11 @@ pub async fn update_doc(
 }
 
 /// Delete a document by name.
-pub async fn delete_doc(pool: &PgPool, meta: &Meta, name: &str) -> LoomResult<()> {
+pub async fn delete_doc(conn: &mut PgConnection, meta: &Meta, name: &str) -> LoomResult<()> {
     let table = meta.table_name();
     let sql = format!("DELETE FROM {} WHERE id = $1", quote_ident(&table));
 
-    let result = sqlx::query(&sql).bind(name).execute(pool).await?;
+    let result = sqlx::query(&sql).bind(name).execute(&mut *conn).await?;
 
     if result.rows_affected() == 0 {
         return Err(LoomError::NotFound {
@@ -300,7 +300,11 @@ pub async fn delete_doc(pool: &PgPool, meta: &Meta, name: &str) -> LoomResult<()
 }
 
 /// Get the count of documents matching filters.
-pub async fn get_count(pool: &PgPool, meta: &Meta, filters: Option<&Value>) -> LoomResult<i64> {
+pub async fn get_count(
+    conn: &mut PgConnection,
+    meta: &Meta,
+    filters: Option<&Value>,
+) -> LoomResult<i64> {
     let table = meta.table_name();
     let mut sql = format!("SELECT COUNT(*) FROM {}", quote_ident(&table));
     let mut bind_values: Vec<Option<String>> = Vec::new();
@@ -319,13 +323,13 @@ pub async fn get_count(pool: &PgPool, meta: &Meta, filters: Option<&Value>) -> L
         query = query.bind(val);
     }
 
-    let count = query.fetch_one(pool).await?;
+    let count = query.fetch_one(&mut *conn).await?;
     Ok(count)
 }
 
 /// Check if a document exists.
-pub async fn exists(pool: &PgPool, meta: &Meta, filters: &Value) -> LoomResult<bool> {
-    let count = get_count(pool, meta, Some(filters)).await?;
+pub async fn exists(conn: &mut PgConnection, meta: &Meta, filters: &Value) -> LoomResult<bool> {
+    let count = get_count(conn, meta, Some(filters)).await?;
     Ok(count > 0)
 }
 
@@ -545,7 +549,11 @@ pub fn value_to_sql_param(meta: &Meta, key: &str, value: &Value) -> LoomResult<O
 /// Auto-populate fields that have `fetch_from` set.
 /// e.g., `fetch_from: "employee.employee_name"` → when `employee` Link is set,
 /// fetch `employee_name` from the linked Employee doc and set it on this doc.
-pub async fn apply_fetch_from(pool: &PgPool, meta: &Meta, doc: &mut Value) -> LoomResult<()> {
+pub async fn apply_fetch_from(
+    conn: &mut PgConnection,
+    meta: &Meta,
+    doc: &mut Value,
+) -> LoomResult<()> {
     // Collect fetch_from fields: (target_fieldname, link_fieldname, source_fieldname)
     let fetch_fields: Vec<(&str, String, String)> = meta
         .fields
@@ -599,7 +607,7 @@ pub async fn apply_fetch_from(pool: &PgPool, meta: &Meta, doc: &mut Value) -> Lo
             );
             sqlx::query_scalar::<_, Value>(&sql)
                 .bind(&link_value)
-                .fetch_optional(pool)
+                .fetch_optional(&mut *conn)
                 .await
                 .unwrap_or(None)
         } else {
@@ -699,7 +707,11 @@ fn evaluate_simple_condition(expr: &str, doc: &Value) -> bool {
 }
 
 /// Validate that all Link field values reference existing documents.
-pub async fn validate_link_fields(pool: &PgPool, meta: &Meta, doc: &Value) -> LoomResult<()> {
+pub async fn validate_link_fields(
+    conn: &mut PgConnection,
+    meta: &Meta,
+    doc: &Value,
+) -> LoomResult<()> {
     for field in meta.fields.iter() {
         if field.fieldtype != FieldType::Link {
             continue;
@@ -720,7 +732,7 @@ pub async fn validate_link_fields(pool: &PgPool, meta: &Meta, doc: &Value) -> Lo
             quote_ident(&target_table)
         ))
         .bind(value)
-        .fetch_one(pool)
+        .fetch_one(&mut *conn)
         .await
         .unwrap_or(false);
 

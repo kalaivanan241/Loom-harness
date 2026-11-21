@@ -130,7 +130,7 @@ async fn test_prompt_naming_missing_id_fails() {
 
     // resolve_name with no id should fail for Prompt naming
     let doc = json!({ "title": "No ID Provided" });
-    let result = resolve_name(&meta, &doc, &db.pool).await;
+    let result = resolve_name(&meta, &doc, &mut db.pool.acquire().await.unwrap()).await;
     assert!(
         result.is_err(),
         "prompt naming without id should return an error"

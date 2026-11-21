@@ -227,9 +227,10 @@ async fn test_activity_logged_on_insert() {
         .unwrap();
     let id = result.get("id").and_then(|v| v.as_str()).unwrap();
 
-    let timeline = activity::get_activity(&db.pool, &meta.name, id, 10)
-        .await
-        .unwrap();
+    let timeline =
+        activity::get_activity(&mut db.pool.acquire().await.unwrap(), &meta.name, id, 10)
+            .await
+            .unwrap();
     assert!(!timeline.is_empty());
     assert_eq!(
         timeline[0].get("action").and_then(|v| v.as_str()).unwrap(),
@@ -255,9 +256,10 @@ async fn test_activity_logged_on_update() {
         .await
         .unwrap();
 
-    let timeline = activity::get_activity(&db.pool, &meta.name, id, 10)
-        .await
-        .unwrap();
+    let timeline =
+        activity::get_activity(&mut db.pool.acquire().await.unwrap(), &meta.name, id, 10)
+            .await
+            .unwrap();
     assert!(timeline.len() >= 2);
 
     // Most recent should be "Updated"

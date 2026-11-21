@@ -163,8 +163,12 @@ fn register_db_read_api(engine: &mut Engine, pool: Arc<PgPool>, registry: Arc<Do
                 let filters_val: serde_json::Value =
                     rhai::serde::from_dynamic(&filters).unwrap_or(serde_json::Value::Null);
                 block_on(async move {
+                    let Ok(mut conn) = pool.acquire().await else {
+                        tracing::error!("script DB helper: no database connection");
+                        return Dynamic::UNIT;
+                    };
                     match crate::db::engine::get_value(
-                        pool.as_ref(),
+                        &mut conn,
                         &doctype,
                         &filters_val,
                         &fieldname,
@@ -192,6 +196,10 @@ fn register_db_read_api(engine: &mut Engine, pool: Arc<PgPool>, registry: Arc<Do
                 let opts: serde_json::Value = rhai::serde::from_dynamic(&options)
                     .unwrap_or(serde_json::Value::Object(Default::default()));
                 block_on(async move {
+                    let Ok(mut conn) = pool.acquire().await else {
+                        tracing::error!("script DB helper: no database connection");
+                        return Dynamic::from(Vec::<Dynamic>::new());
+                    };
                     let meta = match registry.get_meta(&doctype).await {
                         Ok(m) => m,
                         Err(e) => {
@@ -213,7 +221,7 @@ fn register_db_read_api(engine: &mut Engine, pool: Arc<PgPool>, registry: Arc<Do
                         .as_ref()
                         .map(|v| v.iter().map(|s| s.as_str()).collect());
                     match crate::doctype::crud::get_list(
-                        pool.as_ref(),
+                        &mut conn,
                         &meta,
                         filters,
                         field_refs.as_deref(),
@@ -250,7 +258,11 @@ fn register_db_read_api(engine: &mut Engine, pool: Arc<PgPool>, registry: Arc<Do
                 let filters_val: serde_json::Value =
                     rhai::serde::from_dynamic(&filters).unwrap_or(serde_json::Value::Null);
                 block_on(async move {
-                    crate::db::engine::exists(pool.as_ref(), &doctype, &filters_val)
+                    let Ok(mut conn) = pool.acquire().await else {
+                        tracing::error!("script DB helper: no database connection");
+                        return false;
+                    };
+                    crate::db::engine::exists(&mut conn, &doctype, &filters_val)
                         .await
                         .unwrap_or(false)
                 })
@@ -269,7 +281,11 @@ fn register_db_read_api(engine: &mut Engine, pool: Arc<PgPool>, registry: Arc<Do
                 let filters_val: serde_json::Value =
                     rhai::serde::from_dynamic(&filters).unwrap_or(serde_json::Value::Null);
                 block_on(async move {
-                    crate::db::engine::count(pool.as_ref(), &doctype, Some(&filters_val))
+                    let Ok(mut conn) = pool.acquire().await else {
+                        tracing::error!("script DB helper: no database connection");
+                        return 0;
+                    };
+                    crate::db::engine::count(&mut conn, &doctype, Some(&filters_val))
                         .await
                         .unwrap_or(0)
                 })
@@ -350,9 +366,12 @@ fn register_db_write_api(
                 let val: serde_json::Value =
                     rhai::serde::from_dynamic(&value).unwrap_or(serde_json::Value::Null);
                 block_on(async move {
+                    let Ok(mut conn) = pool.acquire().await else {
+                        tracing::error!("script DB helper: no database connection");
+                        return;
+                    };
                     if let Err(e) =
-                        crate::db::engine::set_value(pool.as_ref(), &doctype, &name, &field, &val)
-                            .await
+                        crate::db::engine::set_value(&mut conn, &doctype, &name, &field, &val).await
                     {
                         tracing::error!("loom_db_set_value error: {}", e);
                     }
@@ -413,6 +432,10 @@ fn register_db_write_api(
             let mut doc_val: serde_json::Value =
                 rhai::serde::from_dynamic(&doc).unwrap_or(serde_json::Value::Null);
             block_on(async move {
+                let Ok(mut conn) = pool.acquire().await else {
+                    tracing::error!("script DB helper: no database connection");
+                    return Dynamic::UNIT;
+                };
                 let doctype = doc_val
                     .get("doctype")
                     .and_then(|v| v.as_str())
@@ -438,8 +461,7 @@ fn register_db_write_api(
                     .unwrap_or("")
                     .is_empty()
                 {
-                    match crate::doctype::naming::resolve_name(&meta, &doc_val, pool.as_ref()).await
-                    {
+                    match crate::doctype::naming::resolve_name(&meta, &doc_val, &mut conn).await {
                         Ok(name) => {
                             if let Some(o) = doc_val.as_object_mut() {
                                 o.insert("id".to_string(), serde_json::Value::String(name));
@@ -451,8 +473,7 @@ fn register_db_write_api(
                         }
                     }
                 }
-                match crate::doctype::crud::insert_doc(pool.as_ref(), &meta, &mut doc_val, &user)
-                    .await
+                match crate::doctype::crud::insert_doc(&mut conn, &meta, &mut doc_val, &user).await
                 {
                     Ok(result) => rhai::serde::to_dynamic(&result).unwrap_or(Dynamic::UNIT),
                     Err(e) => {

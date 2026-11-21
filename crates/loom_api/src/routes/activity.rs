@@ -37,14 +37,15 @@ pub async fn get_activity(
     }
 
     let limit = params.limit.unwrap_or(50);
-    let timeline = activity::get_activity(ctx.pool(), &doctype, &name, limit)
-        .await
-        .map_err(|e| {
-            (
-                StatusCode::INTERNAL_SERVER_ERROR,
-                Json(json!({"error": e.to_string()})),
-            )
-        })?;
+    let timeline =
+        activity::get_activity(&mut *super::conn(ctx.pool()).await?, &doctype, &name, limit)
+            .await
+            .map_err(|e| {
+                (
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                    Json(json!({"error": e.to_string()})),
+                )
+            })?;
 
     Ok(Json(json!({ "data": timeline })))
 }
@@ -73,14 +74,20 @@ pub async fn add_comment(
             .map_err(|e| (StatusCode::FORBIDDEN, Json(json!({"error": e.to_string()}))))?;
     }
 
-    activity::add_comment(ctx.pool(), &doctype, &name, &ctx.user, &body.content)
-        .await
-        .map_err(|e| {
-            (
-                StatusCode::INTERNAL_SERVER_ERROR,
-                Json(json!({"error": e.to_string()})),
-            )
-        })?;
+    activity::add_comment(
+        &mut *super::conn(ctx.pool()).await?,
+        &doctype,
+        &name,
+        &ctx.user,
+        &body.content,
+    )
+    .await
+    .map_err(|e| {
+        (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            Json(json!({"error": e.to_string()})),
+        )
+    })?;
 
     Ok(Json(json!({ "message": "Comment added" })))
 }

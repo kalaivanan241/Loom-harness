@@ -1,11 +1,11 @@
 use serde_json::Value;
-use sqlx::PgPool;
+use sqlx::PgConnection;
 
 use crate::error::{LoomError, LoomResult};
 
 /// Log a document activity event.
 pub async fn log_activity(
-    pool: &PgPool,
+    conn: &mut PgConnection,
     doctype: &str,
     docname: &str,
     action: &str,
@@ -21,7 +21,7 @@ pub async fn log_activity(
     .bind(action)
     .bind(user)
     .bind(data)
-    .execute(pool)
+    .execute(&mut *conn)
     .await
     .map_err(|e| LoomError::Internal(format!("Failed to log activity: {}", e)))?;
     Ok(())
@@ -40,7 +40,7 @@ type ActivityRow = (
 
 /// Get activity timeline for a document, ordered newest first.
 pub async fn get_activity(
-    pool: &PgPool,
+    conn: &mut PgConnection,
     doctype: &str,
     docname: &str,
     limit: i64,
@@ -55,7 +55,7 @@ pub async fn get_activity(
     .bind(doctype)
     .bind(docname)
     .bind(limit)
-    .fetch_all(pool)
+    .fetch_all(&mut *conn)
     .await
     .map_err(|e| LoomError::Internal(format!("Failed to get activity: {}", e)))?;
 
@@ -81,14 +81,14 @@ pub async fn get_activity(
 
 /// Add a comment to a document's activity timeline.
 pub async fn add_comment(
-    pool: &PgPool,
+    conn: &mut PgConnection,
     doctype: &str,
     docname: &str,
     user: &str,
     content: &str,
 ) -> LoomResult<()> {
     log_activity(
-        pool,
+        conn,
         doctype,
         docname,
         "Commented",

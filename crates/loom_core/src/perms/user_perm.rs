@@ -1,5 +1,5 @@
 use serde::{Deserialize, Serialize};
-use sqlx::PgPool;
+use sqlx::PgConnection;
 
 use crate::doctype::meta::{FieldType, Meta};
 use crate::error::LoomResult;
@@ -22,13 +22,16 @@ pub struct UserPermission {
 }
 
 /// Load all User Permissions for a given user from the `__user_permission` table.
-pub async fn get_user_permissions(pool: &PgPool, user: &str) -> LoomResult<Vec<UserPermission>> {
+pub async fn get_user_permissions(
+    conn: &mut PgConnection,
+    user: &str,
+) -> LoomResult<Vec<UserPermission>> {
     let rows: Vec<(String, String, String, Option<String>, bool)> = sqlx::query_as(
         "SELECT user_email, allow, for_value, applicable_for, is_default \
          FROM \"__user_permission\" WHERE user_email = $1",
     )
     .bind(user)
-    .fetch_all(pool)
+    .fetch_all(&mut *conn)
     .await
     .unwrap_or_default();
 

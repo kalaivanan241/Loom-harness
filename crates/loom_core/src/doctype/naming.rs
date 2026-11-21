@@ -1,4 +1,4 @@
-use sqlx::PgPool;
+use sqlx::PgConnection;
 
 use super::meta::{Meta, NamingRule};
 use crate::error::{LoomError, LoomResult};
@@ -112,7 +112,7 @@ pub fn hash_name(input: &str) -> String {
 pub async fn resolve_name(
     meta: &Meta,
     doc: &serde_json::Value,
-    pool: &PgPool,
+    conn: &mut PgConnection,
 ) -> LoomResult<String> {
     // If doc already has an id set (and naming isn't autoincrement), use it
     if meta.naming_rule != NamingRule::Autoincrement {
@@ -127,10 +127,10 @@ pub async fn resolve_name(
 
     // If the name contains ##### sequences, resolve them via the series counter
     if name.contains('#') {
-        resolve_series(pool, &name).await
+        resolve_series(conn, &name).await
     } else if name.is_empty() && meta.naming_rule == NamingRule::Autoincrement {
         // For autoincrement, use a DB sequence-based approach
-        resolve_autoincrement(pool, &meta.table_name()).await
+        resolve_autoincrement(conn, &meta.table_name()).await
     } else {
         Ok(name)
     }
@@ -138,7 +138,7 @@ pub async fn resolve_name(
 
 /// Atomically increment a counter in the `__naming_series` table and return the
 /// resolved name with the ##### pattern replaced by the counter value.
-async fn resolve_series(pool: &PgPool, pattern: &str) -> LoomResult<String> {
+async fn resolve_series(conn: &mut PgConnection, pattern: &str) -> LoomResult<String> {
     // Count the number of # characters to determine padding width
     let hash_count = pattern.chars().filter(|c| *c == '#').count();
     if hash_count == 0 {
@@ -155,7 +155,7 @@ async fn resolve_series(pool: &PgPool, pattern: &str) -> LoomResult<String> {
          RETURNING current",
     )
     .bind(prefix)
-    .fetch_one(pool)
+    .fetch_one(&mut *conn)
     .await?;
 
     // Replace the ##### sequence with the zero-padded counter
@@ -167,14 +167,14 @@ async fn resolve_series(pool: &PgPool, pattern: &str) -> LoomResult<String> {
 }
 
 /// Generate an autoincrement name using a DB-level approach.
-async fn resolve_autoincrement(pool: &PgPool, table_name: &str) -> LoomResult<String> {
+async fn resolve_autoincrement(conn: &mut PgConnection, table_name: &str) -> LoomResult<String> {
     let current: i64 = sqlx::query_scalar(
         "INSERT INTO \"__naming_series\" (name, current) VALUES ($1, 1) \
          ON CONFLICT (name) DO UPDATE SET current = \"__naming_series\".current + 1 \
          RETURNING current",
     )
     .bind(table_name)
-    .fetch_one(pool)
+    .fetch_one(&mut *conn)
     .await?;
 
     Ok(current.to_string())

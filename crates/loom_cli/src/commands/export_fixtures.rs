@@ -127,7 +127,17 @@ async fn export_one(
 ) -> anyhow::Result<()> {
     let meta = registry.get_meta(doctype).await?;
 
-    let docs = crud::get_list(pool, &meta, filters, None, None, Some(10000), None, None).await?;
+    let docs = crud::get_list(
+        &mut *pool.acquire().await?,
+        &meta,
+        filters,
+        None,
+        None,
+        Some(10000),
+        None,
+        None,
+    )
+    .await?;
 
     if docs.is_empty() {
         println!("  {} — no records match", doctype);

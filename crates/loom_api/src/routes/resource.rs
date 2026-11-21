@@ -218,9 +218,13 @@ async fn create_doctype(
         "permissions_json": serde_json::to_value(&new_meta.permissions).unwrap(),
     });
     // Use CRUD to insert the row into tabDocType
-    let _ =
-        loom_core::doctype::crud::insert_doc(ctx.pool(), &doctype_meta, &mut tab_doc, &ctx.user)
-            .await;
+    let _ = loom_core::doctype::crud::insert_doc(
+        &mut *super::conn(ctx.pool()).await?,
+        &doctype_meta,
+        &mut tab_doc,
+        &ctx.user,
+    )
+    .await;
 
     // Auto-export JSON to app directory (developer mode only)
     if super::doctype::is_developer_mode() {
