@@ -169,3 +169,25 @@ pub async fn load_registry(pool: &PgPool) -> anyhow::Result<Arc<DocTypeRegistry>
     registry.load_from_database(pool).await?;
     Ok(Arc::new(registry))
 }
+
+/// Keep the registry current: when a changeset is applied or rolled back
+/// (anywhere on the site), reload the DocTypes from the database.
+pub fn spawn_meta_listener(pool: PgPool, registry: Arc<DocTypeRegistry>) {
+    tokio::spawn(async move {
+        loop {
+            match sqlx::postgres::PgListener::connect_with(&pool).await {
+                Ok(mut listener) => {
+                    if listener.listen("loom_meta_changed").await.is_ok() {
+                        while listener.recv().await.is_ok() {
+                            if let Err(e) = registry.load_from_database(&pool).await {
+                                tracing::error!("reloading DocTypes failed: {}", e);
+                            }
+                        }
+                    }
+                }
+                Err(e) => tracing::warn!("meta listener: {}", e),
+            }
+            tokio::time::sleep(std::time::Duration::from_secs(5)).await;
+        }
+    });
+}

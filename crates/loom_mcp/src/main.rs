@@ -37,6 +37,7 @@ async fn main() -> anyhow::Result<()> {
     let (user, roles) = loom_mcp::authenticate(&pool, &args.token).await?;
     tracing::info!("loom-mcp acting as {}", user);
     let registry = loom_mcp::load_registry(&pool).await?;
+    loom_mcp::spawn_meta_listener(pool.clone(), registry.clone());
     let ctx = loom_core::RequestContext::new(user, roles, "default".into(), pool, registry);
     let server = loom_mcp::LoomMcp::new(ctx, loom_core::script::ScriptLimits::default());
     let running = server.serve(rmcp::transport::stdio()).await?;
