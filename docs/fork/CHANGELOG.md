@@ -3,28 +3,88 @@
 All changes on top of upstream Loom (`08d59c2`, AGPL-3.0, by Shridar
 Patil). Newest phase first.
 
-## Phase 3 — AI building layer (in progress)
+## Phase 4 — docs, example, benchmarks, security review
 
-Done:
-- `Meta.protected` and JSON Schemas (schemars) for DocType metadata.
-- Migrations plan their SQL before running it (used for previews).
-- Changesets (`loom_core::changeset`, core `Changeset` DocType): typed
-  operations, validation, diff + SQL preview, destructive-change flags,
-  script tests on a rolled-back transaction, approve (tests must pass) →
-  apply in one transaction with snapshot → rollback. 4 integration tests.
-- Tool layer (`loom_core::ai`): 13 schema-validated tools acting as the
-  calling user.
+### Security (see `SECURITY.md` for the full review)
+- Passwords: Argon2id; old salted-SHA-256 hashes still verify and are
+  upgraded at the next login.
+- Password fields are write-only: never returned by reads or lists, not
+  queryable, masked in the activity log. The User form's `new_password` is
+  hashed into `password_hash` (it used to be stored in plain text).
+- API secrets stored as hashes; new `loom api-key create|list|revoke`.
+- `/ws` requires authentication and the site's origin; document events
+  only reach users who can read the DocType.
+- No permissive CORS (configurable `allowed_origins`); cookie-authenticated
+  writes from other origins are refused.
+- `/uploads` requires a session; files are served with `nosniff`, a sandbox
+  CSP, and as attachments unless they are images, PDF or media. Upload size
+  is configurable (`max_upload_mb`, default 25).
+- Activity timeline and comments check the document, not just the DocType.
+- Sign-in throttling per account, timing-safe failures, "disabled" only
+  shown after a correct password; sign-up off unless `allow_signup`.
+- `Secure` session cookie over HTTPS; server scripts hidden from
+  non-managers in the customization API.
 
-Left:
-- Tests for the tool layer.
-- Changeset API routes and registry reload on `loom_meta_changed`.
-- Assistant: LLM provider trait, Anthropic Messages API (streaming),
-  agent loop with token/tool-call/cost limits, versioned prompts in
-  `crates/loom_api/prompts/`, session logging, replay provider, mocked
-  end-to-end gym test.
-- `crates/loom_mcp` (rmcp server over the same tools) + Claude Desktop config.
-- Chat panel and changeset card in the frontend.
-- Phase 4 (docs, `examples/gym`, benchmarks, security review).
+### Performance (see `BENCHMARKS.md`)
+- Every DocType table is indexed on `modified`; child tables on
+  `(parent, parentfield, idx)`. Existing sites get the indexes at migrate.
+- Child rows are written with multi-row `INSERT`s.
+- Grouped aggregates group on the column, not on a JSON value.
+- At 100k rows the first list page went from 19 to 1 ms; saving a
+  document with 500 child rows from 187 to 67 ms.
+- `cargo bench -p loom_tests --bench perf` (lists over 100k rows, a
+  document with 500 child rows, over the HTTP API as a non-admin user).
+
+### Apps on disk
+- `loom export-app <app>` writes an installed app (manifest, workspace,
+  dashboard, DocTypes, scripts and their tests) as an installable app.
+- Fix: `hooks.toml` dropped every non-string dashboard key, so widget
+  filters and aggregates were lost on install.
+- `examples/gym`: the gym app built by the assistant and exported; a test
+  regenerates it from the recorded transcript and fails if it drifts.
+
+### Docs
+- New: `concepts/changesets.md` (lifecycle, operations, tests, API),
+  `guides/ai-assistant.md` (configuration, limits, auto-apply, events),
+  `guides/mcp.md` (Claude Desktop and Claude Code setup), CLI reference
+  for `api-key` and `export-app`; transactions, money and the script API
+  and limits were documented in Phase 1 (`concepts/`).
+
+## Phase 3 — AI building layer
+
+- **Changesets** (`loom_core::changeset`, core `Changeset` DocType): typed
+  operations (create/update/delete DocType, add/update/remove field,
+  permissions, scripts with tests, workspace, dashboard), validation
+  against the site with earlier operations applied, diff and SQL preview,
+  destructive-change flags, script tests in a rolled-back transaction,
+  approve (tests must pass) → apply in one transaction with a snapshot →
+  rollback. Core and `protected` DocTypes cannot be changed. Other server
+  processes reload on `NOTIFY loom_meta_changed`.
+- **Tools** (`loom_core::ai`): 13 tools with JSON Schemas generated from
+  their Rust input types (schemars) and structured errors, acting as the
+  calling user; only System Managers can propose.
+- **Assistant** (`loom_api::assistant`): `LlmProvider` trait with an
+  Anthropic Messages API provider (streaming) and a replay provider; agent
+  loop with tool-call, token, cost and turn limits from site config;
+  versioned system prompt (`crates/loom_api/prompts/`); every session and
+  message logged with usage; SSE API; developer-mode auto-apply (needs the
+  site setting and developer mode, refuses failing or destructive
+  changesets).
+- **MCP** (`crates/loom_mcp`, official `rmcp` SDK): `loom-mcp` serves the
+  same tools over stdio, authenticated with a per-user API token; reloads
+  DocTypes when changesets are applied elsewhere.
+- **Desk**: assistant panel (streaming steps, persistent conversations),
+  changeset review card and page (diff, SQL, tests, run tests, edit,
+  approve, apply with destructive confirmation, open the new app, roll
+  back).
+- `apply_defaults`: field defaults are applied before hooks on insert.
+- Relative date tokens in filters (`@today`, `@month_start`, `@today-30`…)
+  so dashboards stay current.
+
+### Tests
+- `changeset`, `ai_tools`, `assistant_gym` (the gym prompt end to end over
+  HTTP with a replayed model), `mcp_gym` (the same through a real MCP
+  client), Playwright `assistant.spec.ts` (the same in the browser).
 
 ## Phase 2 — React + shadcn/ui frontend
 

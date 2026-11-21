@@ -4,6 +4,11 @@ Metadata-driven application framework in Rust, inspired by [Frappe](https://frap
 
 **No end user needs a Rust toolchain.** Apps are built using JSON DocType definitions, embedded Rhai scripts, and optional WASM plugins.
 
+> **About this fork.** This is a fork of [shridarpatil/loom](https://github.com/shridarpatil/loom) (AGPL-3.0, by Shridar Patil). It adds:
+> a transactional, permission-checked core with exact money handling; a React + shadcn/ui desk (the original Vue desk is kept in `frontend-vue/`);
+> an AI app builder that proposes reviewable [changesets](docs/concepts/changesets.md), available in the desk and over [MCP](docs/guides/mcp.md);
+> and a [security review](docs/fork/SECURITY.md). See the [fork changelog](docs/fork/CHANGELOG.md) and [`examples/gym`](examples/gym/README.md).
+
 ## Features
 
 - **DocType Engine**

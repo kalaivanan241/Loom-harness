@@ -55,6 +55,7 @@ nav:
     - Rhai Scripting: concepts/scripting.md
     - Transactions: concepts/transactions.md
     - Money: concepts/money.md
+    - Changesets: concepts/changesets.md
     - Background Queue: concepts/queue.md
     - Realtime: concepts/realtime.md
     - Apps: concepts/apps.md
@@ -68,3 +69,11 @@ nav:
     - Child Tables: guides/child-tables.md
     - Workflows: guides/workflows.md
     - fetch_from & depends_on: guides/fetch-from.md
+    - AI app builder: guides/ai-assistant.md
+    - MCP (Claude Desktop, Claude Code): guides/mcp.md
+  - This fork:
+    - Changelog: fork/CHANGELOG.md
+    - Security review: fork/SECURITY.md
+    - Benchmarks: fork/BENCHMARKS.md
+    - Frontend parity: fork/FRONTEND_PARITY.md
+    - SQL audit: fork/SQL_AUDIT.md

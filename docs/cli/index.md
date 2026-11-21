@@ -162,3 +162,34 @@ loom export-fixtures --doctype "Leave Type" --app loom_hr
 ```
 
 Output is written to `apps/{app}/fixtures/{doctype}.json`.
+
+## `loom api-key`
+
+Create, list or revoke per-user API tokens. A token authenticates the HTTP
+API (`Authorization: token key:secret`) and [`loom-mcp`](../guides/mcp.md),
+and acts with that user's permissions. Only a hash of the secret is stored;
+it is printed once.
+
+```bash
+loom api-key create you@example.com --site mysite
+loom api-key list --site mysite
+loom api-key revoke 3f2a9c81b0d4e57 --site mysite
+```
+
+## `loom export-app`
+
+Write an installed app — typically one built through an approved
+[changeset](../concepts/changesets.md) — to files: `loom_app.toml`,
+`hooks.toml` (workspace and dashboard), and for each DocType its JSON, its
+Rhai script and the script's tests. The result installs on another site
+like any app.
+
+```bash
+loom export-app gym --out apps/gym --site mysite
+```
+
+| Option | Description |
+|--------|-------------|
+| `--out` | Directory to write (default `apps/<app>`) |
+| `--site` | Site name |
+| `--db-url` | Database URL (overrides site config) |

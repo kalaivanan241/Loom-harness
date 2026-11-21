@@ -38,6 +38,10 @@ open http://localhost:8000
 - **Dashboard Widgets** — Number cards, shortcuts, and charts (bar, line, donut) on workspaces
 - **Context-Aware Sidebar** — Sidebar adapts to the current app, showing relevant modules and shortcuts
 - **App System** — Install 3rd party apps without a compiler
+- **AI App Builder** — Describe an app in plain language; the assistant proposes DocTypes, permissions, scripts with tests, a workspace and a dashboard as a [changeset](concepts/changesets.md) you review and approve ([guide](guides/ai-assistant.md))
+- **MCP Server** — The same tools for Claude Desktop, Claude Code and other MCP clients ([guide](guides/mcp.md))
+- **Exact Money** — Currency fields are decimals end to end, with per-field precision and rounding ([details](concepts/money.md))
+- **One Transaction per Operation** — Documents, child rows, hooks and the writes they make commit or roll back together ([details](concepts/transactions.md))
 
 ## Architecture
 
