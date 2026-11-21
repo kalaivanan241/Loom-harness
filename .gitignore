@@ -4,7 +4,9 @@
 
 # Frontend
 /frontend/node_modules
+/frontend-vue/node_modules
 /frontend/dist
+/frontend-vue/dist
 
 # Sites (per-site data, not framework)
 sites/*/site_config.json
