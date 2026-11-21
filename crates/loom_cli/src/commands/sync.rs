@@ -182,64 +182,13 @@ pub async fn refresh_app_configs(pool: &PgPool, apps_dir: &Path) -> anyhow::Resu
             continue;
         }
 
-        let toml_path = path.join("loom_app.toml");
-        if !toml_path.exists() {
+        // Every key of workspace items and dashboard widgets is kept
+        // (filters, aggregates, …), not only string values.
+        let Some(app) = loom_core::app_files::read_app_config(&path)? else {
             continue;
-        }
-
-        let content = std::fs::read_to_string(&toml_path)?;
-        let parsed: toml::Value = content.parse()?;
-        let app_section = match parsed.get("app") {
-            Some(a) => a,
-            None => continue,
         };
-
-        let name = app_section
-            .get("name")
-            .and_then(|v| v.as_str())
-            .unwrap_or("")
-            .to_string();
-        if name.is_empty() {
-            continue;
-        }
-
-        let hooks_path = path.join("hooks.toml");
-        let (workspace, dashboard) = if hooks_path.exists() {
-            let hooks_content = std::fs::read_to_string(&hooks_path).unwrap_or_default();
-            let hooks: toml::Value = hooks_content
-                .parse()
-                .unwrap_or(toml::Value::Table(Default::default()));
-            (
-                parse_toml_array(&hooks, "workspace", &["label", "route", "icon", "display"]),
-                parse_toml_array(
-                    &hooks,
-                    "dashboard",
-                    &[
-                        "type",
-                        "label",
-                        "doctype",
-                        "route",
-                        "color",
-                        "chart_type",
-                        "field",
-                        "span",
-                        "direction",
-                    ],
-                ),
-            )
-        } else {
-            (vec![], vec![])
-        };
-
-        apps.push(serde_json::json!({
-            "name": name,
-            "title": app_section.get("title").and_then(|v| v.as_str()).unwrap_or(&name),
-            "icon": app_section.get("icon").and_then(|v| v.as_str()),
-            "color": app_section.get("color").and_then(|v| v.as_str()),
-            "modules": app_section.get("modules").and_then(|v| v.as_array()),
-            "workspace": workspace,
-            "dashboard": dashboard,
-        }));
+        let name = app["name"].as_str().unwrap_or("").to_string();
+        apps.push(app);
 
         tracing::info!("Refreshed config for '{}'", name);
     }
@@ -358,33 +307,6 @@ pub async fn reload_client_scripts(pool: &PgPool, apps_dir: &Path) -> anyhow::Re
         }
     }
     Ok(())
-}
-
-fn parse_toml_array(hooks: &toml::Value, key: &str, fields: &[&str]) -> Vec<serde_json::Value> {
-    hooks
-        .get(key)
-        .and_then(|v| v.as_array())
-        .map(|arr| {
-            arr.iter()
-                .filter_map(|item| {
-                    let table = item.as_table()?;
-                    let mut obj = serde_json::Map::new();
-                    for &field in fields {
-                        if let Some(val) = table.get(field) {
-                            if let Some(s) = val.as_str() {
-                                obj.insert(field.to_string(), serde_json::json!(s));
-                            }
-                        }
-                    }
-                    if obj.is_empty() {
-                        None
-                    } else {
-                        Some(serde_json::Value::Object(obj))
-                    }
-                })
-                .collect()
-        })
-        .unwrap_or_default()
 }
 
 fn to_title_case(s: &str) -> String {

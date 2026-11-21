@@ -1,5 +1,6 @@
 pub mod api_key;
 pub mod console;
+pub mod export_app;
 pub mod export_fixtures;
 pub mod get_app;
 pub mod install_app;

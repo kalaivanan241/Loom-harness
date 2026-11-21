@@ -44,6 +44,9 @@ enum Command {
     /// Export document records as fixture JSON files
     ExportFixtures(commands::export_fixtures::ExportFixturesArgs),
 
+    /// Export an installed app (DocTypes, scripts, workspace, dashboard) to files
+    ExportApp(commands::export_app::ExportAppArgs),
+
     /// Create, list or revoke per-user API tokens (for the API and loom-mcp)
     ApiKey(commands::api_key::ApiKeyArgs),
 }
@@ -74,5 +77,6 @@ async fn main() -> anyhow::Result<()> {
         Command::Worker(args) => commands::worker::run(args).await,
         Command::ExportFixtures(args) => commands::export_fixtures::run(args).await,
         Command::ApiKey(args) => commands::api_key::run(args).await,
+        Command::ExportApp(args) => commands::export_app::run(args).await,
     }
 }

@@ -214,6 +214,7 @@ fn collect_metas_recursive(dir: &std::path::Path) -> LoomResult<Vec<Meta>> {
                 stack.push(path);
             } else if path.extension().is_some_and(|ext| ext == "json")
                 && !path.to_string_lossy().ends_with(".customize.json")
+                && !path.to_string_lossy().ends_with(".tests.json")
             {
                 match Meta::from_json_file(&path) {
                     Ok(meta) => {
