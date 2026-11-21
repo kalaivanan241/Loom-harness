@@ -2,6 +2,7 @@ pub mod context;
 pub mod db;
 pub mod doctype;
 pub mod error;
+pub mod ident;
 pub mod perms;
 pub mod script;
 pub mod wasm;
