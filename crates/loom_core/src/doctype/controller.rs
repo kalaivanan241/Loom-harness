@@ -146,6 +146,28 @@ pub async fn insert_in(
     insert_unchecked_fields(conn, ctx, meta, doc, hooks).await
 }
 
+/// Fill in field defaults the caller left out, so hooks and validation see
+/// the document as it will be stored (not only the database column).
+fn apply_defaults(meta: &Meta, doc: &mut Value) {
+    let Some(obj) = doc.as_object_mut() else {
+        return;
+    };
+    for f in meta.data_fields() {
+        let Some(default) = &f.default else { continue };
+        if default.is_null() || f.fieldtype.is_table() {
+            continue;
+        }
+        let missing = match obj.get(&f.fieldname) {
+            None | Some(Value::Null) => true,
+            Some(Value::String(s)) => s.is_empty(),
+            _ => false,
+        };
+        if missing {
+            obj.insert(f.fieldname.clone(), default.clone());
+        }
+    }
+}
+
 /// Fields the server owns on a new document. A caller may not choose its
 /// owner, creation time, docstatus or the document it amends.
 fn sanitize_new_doc(meta: &Meta, doc: &mut Value) -> LoomResult<()> {
@@ -184,6 +206,8 @@ async fn insert_unchecked_fields(
         let write_levels = allowed_permlevels(meta, PermType::Write, &ctx.roles);
         check_write_permlevels(doc, meta, &write_levels)?;
     }
+
+    apply_defaults(meta, doc);
 
     // Generate name (the series counter row stays locked until commit)
     let name = resolve_name(meta, doc, conn).await?;
