@@ -28,7 +28,7 @@ Metadata-driven application framework in Rust, inspired by [Frappe](https://frap
   Audit trail on every document — tracks who changed what with before/after values. Comments support.
 
 - **Dynamic Admin UI**
-  Vue 3 frontend with dynamic forms, list views, DocType builder, role permission manager, workspace, and customization.
+  React frontend (TanStack Router/Query/Form/Table, shadcn/ui) with metadata-driven forms and lists, DocType builder, role permission manager, workspaces with dashboards, and customization.
 
 ## Quick Start
 
@@ -49,7 +49,7 @@ Go to `http://localhost:8000` and login with `Administrator` / `admin`
 
 # Build
 cargo build --release
-cd frontend && npm install && npx vite build && cd ..
+cd frontend && npm ci && npm run build && cd ..
 
 # Setup
 createdb loom_dev
