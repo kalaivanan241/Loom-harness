@@ -134,8 +134,8 @@ pub async fn signup(
 
     // Check if user exists (check both User table and __user)
     let check_sql = format!(
-        "SELECT EXISTS (SELECT 1 FROM \"{}\" WHERE id = $1 OR email = $1)",
-        user_table
+        "SELECT EXISTS (SELECT 1 FROM {} WHERE id = $1 OR email = $1)",
+        loom_core::ident::quote_ident(&user_table)
     );
     let exists_tab: bool = sqlx::query_scalar(&check_sql)
         .bind(&body.email)
@@ -165,10 +165,9 @@ pub async fn signup(
 
     // Insert into User DocType table
     let insert_sql = format!(
-        "INSERT INTO \"{}\" (id, email, full_name, password_hash, enabled, roles_json, owner, creation, modified, modified_by, docstatus) \
-         VALUES ($1, $2, $3, $4, 'true', '[\"All\"]', $1, $5::TIMESTAMP, $5::TIMESTAMP, $1, 0)",
-        user_table
-    );
+        "INSERT INTO {} (id, email, full_name, password_hash, enabled, roles_json, owner, creation, modified, modified_by, docstatus) \
+         VALUES ($1, $2, $3, $4, 'true', '[\"All\"]', $1, $5::TIMESTAMP, $5::TIMESTAMP, $1, 0)", loom_core::ident::quote_ident(&user_table)
+);
     sqlx::query(&insert_sql)
         .bind(&body.email)
         .bind(&body.email)
@@ -209,9 +208,8 @@ async fn lookup_user(
 
     // Try User DocType table (gracefully handle if table doesn't exist yet)
     let select_sql = format!(
-        "SELECT id, email, full_name, password_hash, roles_json FROM \"{}\" WHERE id = $1 OR email = $1",
-        user_table
-    );
+        "SELECT id, email, full_name, password_hash, roles_json FROM {} WHERE id = $1 OR email = $1", loom_core::ident::quote_ident(&user_table)
+);
     let row: Option<UserRow> = sqlx::query_as(&select_sql)
         .bind(email)
         .fetch_optional(pool)
@@ -221,7 +219,10 @@ async fn lookup_user(
     if let Some((id, _email_col, full_name, password_hash, roles_json)) = row {
         let password_hash = password_hash.unwrap_or_default();
         let full_name = full_name.unwrap_or_default();
-        let enabled_sql = format!("SELECT enabled::TEXT FROM \"{}\" WHERE id = $1", user_table);
+        let enabled_sql = format!(
+            "SELECT enabled::TEXT FROM {} WHERE id = $1",
+            loom_core::ident::quote_ident(&user_table)
+        );
         let enabled_val: Option<String> = sqlx::query_scalar(&enabled_sql)
             .bind(&id)
             .fetch_optional(pool)
