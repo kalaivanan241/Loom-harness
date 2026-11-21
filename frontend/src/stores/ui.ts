@@ -10,12 +10,15 @@ interface UiState {
   sidebarCollapsed: boolean;
   commandOpen: boolean;
   assistantOpen: boolean;
+  /** The assistant conversation shown in the panel. */
+  assistantSession: string | null;
   /** Form routes with unsaved changes, keyed by `doctype/name`. */
   dirty: Record<string, true>;
   setTheme: (theme: ThemeMode) => void;
   toggleSidebar: () => void;
   setCommandOpen: (open: boolean) => void;
   setAssistantOpen: (open: boolean) => void;
+  setAssistantSession: (id: string | null) => void;
   setDirty: (key: string, dirty: boolean) => void;
 }
 
@@ -26,11 +29,13 @@ export const useUi = create<UiState>()(
       sidebarCollapsed: false,
       commandOpen: false,
       assistantOpen: false,
+      assistantSession: null,
       dirty: {},
       setTheme: (theme) => set({ theme }),
       toggleSidebar: () => set((s) => ({ sidebarCollapsed: !s.sidebarCollapsed })),
       setCommandOpen: (commandOpen) => set({ commandOpen }),
       setAssistantOpen: (assistantOpen) => set({ assistantOpen }),
+      setAssistantSession: (assistantSession) => set({ assistantSession }),
       setDirty: (key, isDirty) =>
         set((s) => {
           if (isDirty === Boolean(s.dirty[key])) return s;
@@ -42,7 +47,7 @@ export const useUi = create<UiState>()(
     }),
     {
       name: "loom-ui",
-      partialize: (s) => ({ theme: s.theme, sidebarCollapsed: s.sidebarCollapsed }),
+      partialize: (s) => ({ theme: s.theme, sidebarCollapsed: s.sidebarCollapsed, assistantSession: s.assistantSession }),
     },
   ),
 );

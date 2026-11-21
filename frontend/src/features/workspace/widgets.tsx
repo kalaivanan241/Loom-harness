@@ -31,7 +31,7 @@ export function NumberWidget({ widget }: { widget: DashboardWidget }) {
     <div>
       {widget.doctype ? (
         <Link to="/app/$doctype" params={{ doctype: widget.doctype }} className="block text-2xl font-bold tracking-tight tabular-nums hover:text-primary" style={{ color: widget.color }}>
-          {isPending ? <Skeleton className="h-8 w-16" /> : error ? "—" : groupDigits(String(value ?? "0").replace(/\.0+$/, ""))}
+          {isPending ? <Skeleton className="h-8 w-16" /> : error ? "—" : groupDigits(String(value ?? "0").replace(/(\.\d*?)0+$/, "$1").replace(/\.$/, ""))}
         </Link>
       ) : (
         <span className="text-2xl font-bold">—</span>

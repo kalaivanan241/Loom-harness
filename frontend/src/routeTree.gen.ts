@@ -16,6 +16,7 @@ import { Route as AppIndexRouteImport } from './routes/app/index'
 import { Route as AppReportBuilderRouteImport } from './routes/app/report-builder'
 import { Route as AppDoctypeIndexRouteImport } from './routes/app/$doctype/index'
 import { Route as AppDoctypeNameRouteImport } from './routes/app/$doctype/$name'
+import { Route as AppChangesetNameRouteImport } from './routes/app/Changeset/$name'
 import { Route as AppDocTypeDoctypeRouteImport } from './routes/app/DocType/$doctype'
 import { Route as AppDocTypeNewRouteImport } from './routes/app/DocType/new'
 import { Route as AppCustomizeFormDoctypeRouteImport } from './routes/app/customize-form/$doctype'
@@ -57,6 +58,11 @@ const AppDoctypeNameRoute = AppDoctypeNameRouteImport.update({
   path: '/$doctype/$name',
   getParentRoute: () => AppRoute,
 } as any)
+const AppChangesetNameRoute = AppChangesetNameRouteImport.update({
+  id: '/Changeset/$name',
+  path: '/Changeset/$name',
+  getParentRoute: () => AppRoute,
+} as any)
 const AppDocTypeDoctypeRoute = AppDocTypeDoctypeRouteImport.update({
   id: '/DocType/$doctype',
   path: '/DocType/$doctype',
@@ -92,6 +98,7 @@ export interface FileRoutesByFullPath {
   '/app/report-builder': typeof AppReportBuilderRoute
   '/app/': typeof AppIndexRoute
   '/app/$doctype/$name': typeof AppDoctypeNameRoute
+  '/app/Changeset/$name': typeof AppChangesetNameRoute
   '/app/DocType/$doctype': typeof AppDocTypeDoctypeRoute
   '/app/DocType/new': typeof AppDocTypeNewRoute
   '/app/customize-form/$doctype': typeof AppCustomizeFormDoctypeRoute
@@ -105,6 +112,7 @@ export interface FileRoutesByTo {
   '/app/report-builder': typeof AppReportBuilderRoute
   '/app': typeof AppIndexRoute
   '/app/$doctype/$name': typeof AppDoctypeNameRoute
+  '/app/Changeset/$name': typeof AppChangesetNameRoute
   '/app/DocType/$doctype': typeof AppDocTypeDoctypeRoute
   '/app/DocType/new': typeof AppDocTypeNewRoute
   '/app/customize-form/$doctype': typeof AppCustomizeFormDoctypeRoute
@@ -120,6 +128,7 @@ export interface FileRoutesById {
   '/app/report-builder': typeof AppReportBuilderRoute
   '/app/': typeof AppIndexRoute
   '/app/$doctype/$name': typeof AppDoctypeNameRoute
+  '/app/Changeset/$name': typeof AppChangesetNameRoute
   '/app/DocType/$doctype': typeof AppDocTypeDoctypeRoute
   '/app/DocType/new': typeof AppDocTypeNewRoute
   '/app/customize-form/$doctype': typeof AppCustomizeFormDoctypeRoute
@@ -136,6 +145,7 @@ export interface FileRouteTypes {
     | '/app/report-builder'
     | '/app/'
     | '/app/$doctype/$name'
+    | '/app/Changeset/$name'
     | '/app/DocType/$doctype'
     | '/app/DocType/new'
     | '/app/customize-form/$doctype'
@@ -149,6 +159,7 @@ export interface FileRouteTypes {
     | '/app/report-builder'
     | '/app'
     | '/app/$doctype/$name'
+    | '/app/Changeset/$name'
     | '/app/DocType/$doctype'
     | '/app/DocType/new'
     | '/app/customize-form/$doctype'
@@ -163,6 +174,7 @@ export interface FileRouteTypes {
     | '/app/report-builder'
     | '/app/'
     | '/app/$doctype/$name'
+    | '/app/Changeset/$name'
     | '/app/DocType/$doctype'
     | '/app/DocType/new'
     | '/app/customize-form/$doctype'
@@ -228,6 +240,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AppDoctypeNameRouteImport
       parentRoute: typeof AppRoute
     }
+    '/app/Changeset/$name': {
+      id: '/app/Changeset/$name'
+      path: '/Changeset/$name'
+      fullPath: '/app/Changeset/$name'
+      preLoaderRoute: typeof AppChangesetNameRouteImport
+      parentRoute: typeof AppRoute
+    }
     '/app/DocType/$doctype': {
       id: '/app/DocType/$doctype'
       path: '/DocType/$doctype'
@@ -270,6 +289,7 @@ interface AppRouteChildren {
   AppReportBuilderRoute: typeof AppReportBuilderRoute
   AppIndexRoute: typeof AppIndexRoute
   AppDoctypeNameRoute: typeof AppDoctypeNameRoute
+  AppChangesetNameRoute: typeof AppChangesetNameRoute
   AppDocTypeDoctypeRoute: typeof AppDocTypeDoctypeRoute
   AppDocTypeNewRoute: typeof AppDocTypeNewRoute
   AppCustomizeFormDoctypeRoute: typeof AppCustomizeFormDoctypeRoute
@@ -282,6 +302,7 @@ const AppRouteChildren: AppRouteChildren = {
   AppReportBuilderRoute: AppReportBuilderRoute,
   AppIndexRoute: AppIndexRoute,
   AppDoctypeNameRoute: AppDoctypeNameRoute,
+  AppChangesetNameRoute: AppChangesetNameRoute,
   AppDocTypeDoctypeRoute: AppDocTypeDoctypeRoute,
   AppDocTypeNewRoute: AppDocTypeNewRoute,
   AppCustomizeFormDoctypeRoute: AppCustomizeFormDoctypeRoute,

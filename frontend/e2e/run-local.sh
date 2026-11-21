@@ -18,8 +18,12 @@ export DATABASE_URL="$pg/loom_e2e"
 (cd "$repo" && cargo build -q -p loom_cli)
 (cd "$repo/frontend" && npm run -s build)
 
-mkdir -p "$site/apps"
+mkdir -p "$site/apps" "$site/sites/e2e"
 cp -r "$here/demo-app" "$site/apps/demo"
+# The assistant replays the recorded gym transcript (no model calls).
+cat > "$site/sites/e2e/site_config.json" <<JSON
+{ "assistant": { "provider": "replay", "transcript": "$repo/crates/loom_tests/fixtures/gym_transcript.json" } }
+JSON
 ln -s "$repo/core_doctypes" "$site/core_doctypes"
 cd "$site"
 "$repo/target/debug/loom_cli" install-app demo >/dev/null
