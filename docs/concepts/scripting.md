@@ -63,11 +63,31 @@ fn on_trash(doc) {
 
 **Delete:** `on_trash` → DB DELETE
 
+**Amend:** copies the cancelled document, then runs the Insert hooks on the new draft
+
+Every operation, including all its hooks, runs in **one database
+transaction**. If any hook throws — even `after_save`, after the rows are
+written — everything the operation did is rolled back, including documents
+the script itself inserted or changed. See [Transactions](transactions.md).
+
+Hooks always receive the whole document: on update the request is merged
+onto the stored document first, and every child table is present (an empty
+list when there are no rows).
+
 ## Loom API
 
 Available in all scripts:
 
 ### Database
+
+Database functions act **as the user who triggered the script**. Role
+permissions, field-level permissions (`permlevel`) and row-level user
+permissions apply exactly as they do for the REST API: a document the user
+cannot read raises an error, and fields they cannot see are missing from
+the result. Writes go through the full document lifecycle (hooks,
+validation, submitted-document rules) inside the current transaction.
+
+Errors raise script errors, so the hook fails and the operation rolls back.
 
 ```rhai
 let doc = loom_db_get_doc("Employee", "EMP-001");
@@ -83,7 +103,9 @@ let employees = loom_db_get_all("Employee", #{
 
 loom_db_set_value("Employee", "EMP-001", "status", "Inactive");
 
-loom_db_add_value("Leave Allocation", "LA-001", "used_leaves", 1.0);
+// Atomic increment of a number field (no hooks run; permission and
+// docstatus checks still apply)
+loom_db_add_value("Leave Allocation", "LA-001", "used_leaves", 1);
 
 let exists = loom_db_exists("Employee", #{ email: "john@example.com" });
 
@@ -96,10 +118,57 @@ let new_doc = loom_db_insert(#{
 });
 
 loom_db_delete("Todo", "TODO-123");
-
-// Read-only raw SQL
-let results = loom_db_sql("SELECT id, title FROM \"tabTodo\" WHERE status = $1", ["Open"]);
 ```
+
+#### Writing what the user cannot
+
+A hook sometimes has to write a record the user has no permission for (a
+ledger entry, an audit row). Pass `ignore_permissions` as a last argument:
+
+```rhai
+loom_db_insert(#{ doctype: "GL Entry", account: "Sales", credit: doc.grand_total },
+               #{ ignore_permissions: true });
+loom_db_set_value("Stock Bin", bin, "reserved", qty, #{ ignore_permissions: true });
+```
+
+This is only honoured for scripts shipped in an app's files. Scripts stored
+in the database — written in Customize Form or proposed by the assistant —
+always run with the user's permissions and get an error instead.
+
+#### Raw SQL
+
+`loom_db_sql(query, params)` is **disabled by default**. A site can enable it
+for app-file scripts with `"allow_script_sql": true` in `site_config.json`;
+it is never available to scripts stored in the database. When enabled it
+runs on its own read-only transaction with a 2-second statement timeout,
+cannot see the current operation's uncommitted changes, and refuses
+queries that mention system tables (`__*`) or contain `;`. Prefer
+`loom_db_get_all`, which applies permissions.
+
+### Money (Currency fields)
+
+Currency fields reach scripts as exact `Decimal` values, not floats:
+
+```rhai
+fn before_save(doc) {
+    let total = decimal(0);
+    for line in doc.items {
+        total += line.rate * line.qty;          // Decimal × integer is exact
+    }
+    doc.grand_total = round_money(total, 2);    // half-up
+    doc.check = decimal("0.1") + decimal("0.2") == decimal("0.3");  // true
+    doc
+}
+```
+
+| Function | Result |
+|---|---|
+| `decimal("12.30")`, `decimal(12)`, `decimal(0.1)` | a `Decimal` (a float goes through its shortest text form, so `decimal(0.1)` is exactly 0.1) |
+| `round_money(d, places)` | half-up rounding ("commercial") |
+| `round_money_even(d, places)` | half-even rounding ("banker's") |
+
+A Decimal written back to a Currency field is rounded to that field's
+precision and rounding mode when it is saved. See [Money](money.md).
 
 ### Session
 
@@ -251,15 +320,21 @@ Client scripts are synced from `.client.js` files to the database by `loom migra
 
 ## Sandbox Limits
 
-Scripts run in a sandboxed environment:
+Scripts run on a background thread pool, never on the server's async
+workers, so a slow script does not stall other requests. Each run is
+limited:
 
-| Limit | Value |
-|-------|-------|
-| Max expression depth | 64 |
-| Max call stack depth | 32 |
-| Max operations | 100,000 |
-| Max string size | 1 MB |
-| Max array size | 10,000 |
-| Max map size | 10,000 |
-| No filesystem access | — |
-| No network access | — |
+| Limit | Default | `site_config.json` key |
+|-------|---------|------------------------|
+| Operations | 1,000,000 | `script_max_operations` |
+| Wall clock (including database time) | 5 s | `script_timeout_ms` |
+| Database calls per run | 100 | `script_max_db_calls` |
+| Nesting (a hook saving a document whose hook saves another…) | 8 levels | — |
+| Max expression depth | 64 | — |
+| Max call stack depth | 32 | — |
+| Max string size | 1 MB | — |
+| Max array / map size | 10,000 | — |
+| Raw SQL | off | `allow_script_sql` (app-file scripts only) |
+| Filesystem / network access | none | — |
+
+Rhai has no heap limit; the size limits above bound memory indirectly.

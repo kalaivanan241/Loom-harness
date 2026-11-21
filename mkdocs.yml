@@ -53,6 +53,8 @@ nav:
     - DocTypes: concepts/doctypes.md
     - Permissions: concepts/permissions.md
     - Rhai Scripting: concepts/scripting.md
+    - Transactions: concepts/transactions.md
+    - Money: concepts/money.md
     - Background Queue: concepts/queue.md
     - Realtime: concepts/realtime.md
     - Apps: concepts/apps.md

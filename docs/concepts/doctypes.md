@@ -32,7 +32,7 @@ A DocType is a data model definition. When you create a DocType, Loom automatica
 | Select | VARCHAR(140) | Dropdown with options |
 | Int | BIGINT | Integer |
 | Float | DOUBLE PRECISION | Decimal number |
-| Currency | NUMERIC(18,6) | Money |
+| Currency | NUMERIC(18,6) | Money: exact decimal, a string in the API ([Money](money.md)) |
 | Check | BOOLEAN | Yes/No |
 | Date | DATE | Date |
 | Datetime | TIMESTAMP | Date and time |
