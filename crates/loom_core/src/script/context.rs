@@ -83,10 +83,6 @@ fn to_json(d: &Dynamic) -> Value {
     super::convert::dynamic_to_json(d)
 }
 
-fn to_dynamic(v: Value) -> Dynamic {
-    super::convert::json_to_dynamic(&v)
-}
-
 // =========================================================================
 // Session
 // =========================================================================
@@ -113,7 +109,7 @@ fn register_db_read_api(engine: &mut Engine, client: &DbClient, _who: &ScriptIde
                 doctype: doctype.into(),
                 name: name.into(),
             })
-            .map(to_dynamic)
+            .map(|r| r.into_dynamic())
         },
     );
 
@@ -126,7 +122,7 @@ fn register_db_read_api(engine: &mut Engine, client: &DbClient, _who: &ScriptIde
                 filters: to_json(&filters),
                 fieldname: fieldname.into(),
             })
-            .map(to_dynamic)
+            .map(|r| r.into_dynamic())
         },
     );
 
@@ -138,7 +134,7 @@ fn register_db_read_api(engine: &mut Engine, client: &DbClient, _who: &ScriptIde
                 doctype: doctype.into(),
                 options: to_json(&options),
             })
-            .map(to_dynamic)
+            .map(|r| r.into_dynamic())
         },
     );
 
@@ -150,7 +146,7 @@ fn register_db_read_api(engine: &mut Engine, client: &DbClient, _who: &ScriptIde
                 doctype: doctype.into(),
                 filters: to_json(&filters),
             })
-            .map(|v| v.as_bool().unwrap_or(false))
+            .map(|r| r.value.as_bool().unwrap_or(false))
         },
     );
 
@@ -162,7 +158,7 @@ fn register_db_read_api(engine: &mut Engine, client: &DbClient, _who: &ScriptIde
                 doctype: doctype.into(),
                 filters: to_json(&filters),
             })
-            .map(|v| v.as_i64().unwrap_or(0))
+            .map(|r| r.value.as_i64().unwrap_or(0))
         },
     );
 
@@ -174,7 +170,7 @@ fn register_db_read_api(engine: &mut Engine, client: &DbClient, _who: &ScriptIde
                 query: query.into(),
                 params: to_json(&params),
             })
-            .map(to_dynamic)
+            .map(|r| r.into_dynamic())
         },
     );
 }
@@ -248,7 +244,7 @@ fn register_db_write_api(engine: &mut Engine, client: &DbClient) {
             doc: to_json(&doc),
             options: to_json(&options),
         })
-        .map(to_dynamic)
+        .map(|r| r.into_dynamic())
     };
     let f = insert.clone();
     engine.register_fn("loom_db_insert", move |doc: Dynamic| f(doc, Dynamic::UNIT));
@@ -283,7 +279,7 @@ fn register_permission_api(engine: &mut Engine, client: &DbClient) {
                 doctype: doctype.into(),
                 ptype: ptype.into(),
             })
-            .map(|v| v.as_bool().unwrap_or(false))
+            .map(|r| r.value.as_bool().unwrap_or(false))
         },
     );
 
@@ -296,6 +292,7 @@ fn register_permission_api(engine: &mut Engine, client: &DbClient) {
                     doctype: doctype.into(),
                     ptype: ptype.into(),
                 })?
+                .value
                 .as_bool()
                 .unwrap_or(false);
             if allowed {

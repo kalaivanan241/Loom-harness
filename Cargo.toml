@@ -33,7 +33,10 @@ serde_json = "1"
 toml = "0.8"
 
 # Scripting
-rhai = { version = "1", features = ["sync", "serde"] }
+rhai = { version = "1", features = ["sync", "serde", "decimal"] }
+
+# Exact decimals for Currency fields (MIT)
+rust_decimal = { version = "1.36", features = ["maths"] }
 
 # WASM
 wasmtime = "27"

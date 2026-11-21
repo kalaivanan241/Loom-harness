@@ -204,6 +204,7 @@ mod tests {
             fields: vec![],
             permissions: vec![],
             workflow: None,
+            ..Meta::default()
         };
         let doc = json!({});
         let name = generate_name(&meta, &doc).unwrap();
@@ -229,6 +230,7 @@ mod tests {
             fields: vec![],
             permissions: vec![],
             workflow: None,
+            ..Meta::default()
         };
         let doc = json!({"id": "my-custom-name"});
         let name = generate_name(&meta, &doc).unwrap();

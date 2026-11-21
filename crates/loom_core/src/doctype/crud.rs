@@ -56,11 +56,11 @@ pub async fn insert_doc(
 
     let qt = quote_ident(&table);
     let sql = format!(
-        "INSERT INTO {} ({}) VALUES ({}) RETURNING row_to_json({}.*)",
+        "INSERT INTO {} ({}) VALUES ({}) RETURNING {}",
         qt,
         columns.join(", "),
         placeholders.join(", "),
-        qt
+        row_json_sql(meta, &qt, None)
     );
 
     tracing::debug!("INSERT SQL: {}", sql);
@@ -70,7 +70,8 @@ pub async fn insert_doc(
         query = query.bind(val);
     }
 
-    let row = query.fetch_one(&mut *conn).await?;
+    let mut row = query.fetch_one(&mut *conn).await?;
+    normalize_row(meta, &mut row);
     Ok(row)
 }
 
@@ -98,7 +99,8 @@ async fn fetch_doc(
 ) -> LoomResult<Value> {
     let table = meta.table_name();
     let sql = format!(
-        "SELECT row_to_json(t.*) FROM {} t WHERE t.id = $1{}",
+        "SELECT {} FROM {} t WHERE t.id = $1{}",
+        row_json_sql(meta, "t", None),
         quote_ident(&table),
         if for_update { " FOR UPDATE" } else { "" }
     );
@@ -108,7 +110,11 @@ async fn fetch_doc(
         .fetch_optional(&mut *conn)
         .await?;
 
-    row.ok_or_else(|| LoomError::NotFound {
+    row.map(|mut r| {
+        normalize_row(meta, &mut r);
+        r
+    })
+    .ok_or_else(|| LoomError::NotFound {
         doctype: meta.name.clone(),
         name: name.to_string(),
     })
@@ -159,7 +165,8 @@ pub async fn get_list(
     };
 
     let mut sql = format!(
-        "SELECT row_to_json(t) FROM (SELECT {} FROM {}",
+        "SELECT {} FROM (SELECT {} FROM {}",
+        row_json_sql(meta, "t", fields),
         select_cols,
         quote_ident(&table)
     );
@@ -252,6 +259,7 @@ pub async fn get_list(
     // Sites created before child rows moved to their own tables still have a
     // stale text column per Table field; never return it.
     for row in &mut rows {
+        normalize_row(meta, row);
         if let Some(obj) = row.as_object_mut() {
             for f in meta.fields.iter().filter(|f| f.fieldtype.is_table()) {
                 obj.remove(&f.fieldname);
@@ -298,11 +306,11 @@ pub async fn update_doc(
 
     let qt = quote_ident(&table);
     let sql = format!(
-        "UPDATE {} SET {} WHERE id = ${} RETURNING row_to_json({}.*)",
+        "UPDATE {} SET {} WHERE id = ${} RETURNING {}",
         qt,
         set_clauses.join(", "),
         idx,
-        qt
+        row_json_sql(meta, &qt, None)
     );
 
     let mut query = sqlx::query_scalar::<_, Value>(&sql);
@@ -312,7 +320,11 @@ pub async fn update_doc(
     query = query.bind(name);
 
     let row = query.fetch_optional(&mut *conn).await?;
-    row.ok_or_else(|| LoomError::NotFound {
+    row.map(|mut r| {
+        normalize_row(meta, &mut r);
+        r
+    })
+    .ok_or_else(|| LoomError::NotFound {
         doctype: meta.name.clone(),
         name: name.to_string(),
     })
@@ -530,6 +542,64 @@ fn validate_required_fields(meta: &Meta, doc: &Value) -> LoomResult<()> {
     Ok(())
 }
 
+/// SQL that renders `t.*` as JSON with every number as exact text, for rows
+/// whose DocType is not at hand.
+const EXACT_ROW_JSON: &str =
+    "(SELECT jsonb_object_agg(e.key, CASE WHEN jsonb_typeof(e.value) = 'number' \
+     THEN to_jsonb(e.value #>> '{}') ELSE e.value END) FROM jsonb_each(to_jsonb(t.*)) e)";
+
+/// SQL expression for one row of `alias` as JSON, with Currency columns as
+/// exact text (`row_to_json` would emit them as JSON numbers, which a JSON
+/// parser reads as binary floats). `selected` limits it to the columns of a
+/// sub-select.
+pub fn row_json_sql(meta: &Meta, alias: &str, selected: Option<&[&str]>) -> String {
+    let currency: Vec<&str> = meta
+        .fields
+        .iter()
+        .filter(|f| f.fieldtype == FieldType::Currency)
+        .map(|f| f.fieldname.as_str())
+        .filter(|name| selected.map_or(true, |s| s.is_empty() || s.contains(name)))
+        .collect();
+    if currency.is_empty() {
+        return format!("to_jsonb({}.*)", alias);
+    }
+    // jsonb_build_object takes at most 100 arguments: 50 pairs per call.
+    let overrides: Vec<String> = currency
+        .chunks(50)
+        .map(|chunk| {
+            let pairs: Vec<String> = chunk
+                .iter()
+                .map(|name| {
+                    format!(
+                        "'{}', {}.{}::text",
+                        name.replace('\'', "''"),
+                        alias,
+                        quote_ident(name)
+                    )
+                })
+                .collect();
+            format!("jsonb_build_object({})", pairs.join(", "))
+        })
+        .collect();
+    format!("(to_jsonb({}.*) || {})", alias, overrides.join(" || "))
+}
+
+/// Render the Currency fields of a row read from the database with exactly
+/// their precision (`"12.500000"` → `"12.50"`).
+pub fn normalize_row(meta: &Meta, row: &mut Value) {
+    if let Some(obj) = row.as_object_mut() {
+        for field in meta
+            .fields
+            .iter()
+            .filter(|f| f.fieldtype == FieldType::Currency)
+        {
+            if let Some(v) = obj.get_mut(&field.fieldname) {
+                *v = crate::money::normalize_output(meta, field, v);
+            }
+        }
+    }
+}
+
 /// Render a JSON value as text for a LIKE pattern or a text column.
 fn value_to_text(value: &Value) -> String {
     match value {
@@ -546,6 +616,12 @@ fn value_to_text(value: &Value) -> String {
 pub fn value_to_sql_param(meta: &Meta, key: &str, value: &Value) -> LoomResult<Option<String>> {
     if value.is_null() {
         return Ok(None);
+    }
+    if let Some(field) = meta
+        .get_field(key)
+        .filter(|f| f.fieldtype == FieldType::Currency)
+    {
+        return crate::money::normalize_input(meta, field, value);
     }
     let fieldtype = meta.get_field(key).map(|f| &f.fieldtype);
     let is_text = match fieldtype {
@@ -637,8 +713,11 @@ pub async fn apply_fetch_from(
 
         let linked_doc = if let Some(dt) = target_doctype {
             let table = super::meta::doctype_table_name(dt);
+            // The target's metadata is not at hand, so read every number as
+            // exact text and convert it for the receiving field below.
             let sql = format!(
-                "SELECT row_to_json(t.*) FROM {} t WHERE t.id = $1",
+                "SELECT {} FROM {} t WHERE t.id = $1",
+                EXACT_ROW_JSON,
                 quote_ident(&table)
             );
             sqlx::query_scalar::<_, Value>(&sql)
@@ -658,6 +737,20 @@ pub async fn apply_fetch_from(
         for (target_field, link_field, source_field) in &fetch_fields {
             if let Some(Some(linked_doc)) = link_docs.get(link_field) {
                 let value = linked_doc.get(source_field).cloned().unwrap_or(Value::Null);
+                let value = match meta.get_field(target_field).map(|f| &f.fieldtype) {
+                    Some(FieldType::Int) => value
+                        .as_str()
+                        .and_then(|s| s.parse::<i64>().ok())
+                        .map(Value::from)
+                        .unwrap_or(value),
+                    Some(FieldType::Float | FieldType::Percent) => value
+                        .as_str()
+                        .and_then(|s| s.parse::<f64>().ok())
+                        .and_then(serde_json::Number::from_f64)
+                        .map(Value::Number)
+                        .unwrap_or(value),
+                    _ => value,
+                };
                 obj.insert(target_field.to_string(), value);
             } else {
                 // Link is empty — clear the fetched field

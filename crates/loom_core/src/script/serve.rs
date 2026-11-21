@@ -3,13 +3,44 @@
 use serde_json::{json, Value};
 use sqlx::PgConnection;
 
-use super::runtime::{DbRequest, ScriptEnv};
+use std::sync::Arc;
+
+use super::convert::CurrencyMap;
+use super::runtime::{DbRequest, Reply, ScriptEnv};
 use crate::doctype::crud::{self, ListArgs};
 use crate::error::{LoomError, LoomResult};
 use crate::ident::quote_ident;
 
-/// Serve one request made by a script.
+/// Serve one request made by a script. Documents in the reply carry their
+/// DocType's Currency map so scripts receive Currency fields as `Decimal`.
 pub async fn serve(
+    conn: &mut PgConnection,
+    env: &ScriptEnv<'_>,
+    req: DbRequest,
+) -> LoomResult<Reply> {
+    let doc_type = match &req {
+        DbRequest::GetDoc { doctype, .. } | DbRequest::GetAll { doctype, .. } => {
+            Some(doctype.clone())
+        }
+        DbRequest::Insert { doc, .. } => {
+            doc.get("doctype").and_then(Value::as_str).map(String::from)
+        }
+        _ => None,
+    };
+    let value = serve_value(conn, env, req).await?;
+    let currency = match doc_type {
+        Some(dt) => match env.ctx.registry.get_meta(&dt).await {
+            Ok(meta) => Some(Arc::new(
+                CurrencyMap::for_meta(&meta, &env.ctx.registry).await,
+            )),
+            Err(_) => None,
+        },
+        None => None,
+    };
+    Ok(Reply { value, currency })
+}
+
+async fn serve_value(
     conn: &mut PgConnection,
     env: &ScriptEnv<'_>,
     req: DbRequest,

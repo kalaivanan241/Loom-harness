@@ -32,6 +32,7 @@ use tokio::sync::{mpsc, oneshot};
 use crate::context::RequestContext;
 use crate::doctype::controller::HookRunner;
 use crate::error::{LoomError, LoomResult};
+use crate::script::convert::CurrencyMap;
 
 /// Where a script's source came from, which decides what it may do.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -134,9 +135,34 @@ pub enum DbRequest {
     },
 }
 
+/// The answer to a [`DbRequest`]: a JSON value and, when it is a document
+/// or a list of documents, which keys are Currency (so the script receives
+/// them as `Decimal`).
+#[derive(Debug, Clone, Default)]
+pub struct Reply {
+    pub value: Value,
+    pub currency: Option<Arc<CurrencyMap>>,
+}
+
+impl Reply {
+    pub fn plain(value: Value) -> Self {
+        Self {
+            value,
+            currency: None,
+        }
+    }
+
+    pub fn into_dynamic(self) -> Dynamic {
+        match &self.currency {
+            Some(map) => super::convert::doc_to_dynamic(&self.value, map),
+            None => super::convert::json_to_dynamic(&self.value),
+        }
+    }
+}
+
 struct DbCall {
     req: DbRequest,
-    reply: oneshot::Sender<Result<Value, String>>,
+    reply: oneshot::Sender<Result<Reply, String>>,
 }
 
 /// The script-side handle for making database requests.
@@ -148,7 +174,7 @@ pub struct DbClient {
 impl DbClient {
     /// Send a request and wait for the reply. Only call this from the
     /// script's blocking thread.
-    pub fn call(&self, req: DbRequest) -> Result<Value, Box<EvalAltResult>> {
+    pub fn call(&self, req: DbRequest) -> Result<Reply, Box<EvalAltResult>> {
         let (reply, rx) = oneshot::channel();
         self.tx
             .send(DbCall { req, reply })

@@ -169,6 +169,13 @@ async fn insert_unchecked_fields(
     }
 
     crud::apply_fetch_from(conn, meta, doc).await?;
+    // Hooks always see every child table, empty or not.
+    if let Some(obj) = doc.as_object_mut() {
+        for field in meta.fields.iter().filter(|f| f.fieldtype.is_table()) {
+            obj.entry(field.fieldname.clone())
+                .or_insert_with(|| Value::Array(vec![]));
+        }
+    }
 
     run(hooks, HookEvent::BeforeInsert, meta, doc, ctx, conn).await?;
     run(hooks, HookEvent::Validate, meta, doc, ctx, conn).await?;

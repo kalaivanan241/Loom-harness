@@ -21,11 +21,10 @@ function onInput(event: Event) {
 
   if (fieldtype === "Int") {
     emit("update:modelValue", target.value ? parseInt(target.value) : null);
-  } else if (
-    fieldtype === "Float" ||
-    fieldtype === "Currency" ||
-    fieldtype === "Percent"
-  ) {
+  } else if (fieldtype === "Currency") {
+    // Currency is a decimal string end to end; parseFloat would round it.
+    emit("update:modelValue", target.value ? target.value : null);
+  } else if (fieldtype === "Float" || fieldtype === "Percent") {
     emit("update:modelValue", target.value ? parseFloat(target.value) : null);
   } else if (fieldtype === "Check") {
     emit("update:modelValue", (target as HTMLInputElement).checked ? 1 : 0);

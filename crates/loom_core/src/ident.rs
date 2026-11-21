@@ -239,6 +239,21 @@ pub fn validate_meta(meta: &Meta) -> LoomResult<()> {
         }
     }
 
+    for field in &meta.fields {
+        if field.fieldtype == crate::doctype::meta::FieldType::Currency
+            && field
+                .precision
+                .is_some_and(|p| u32::from(p) > crate::money::MAX_PRECISION)
+        {
+            return Err(LoomError::Validation(format!(
+                "{}: precision of '{}' is at most {} for Currency fields",
+                meta.name,
+                field.fieldname,
+                crate::money::MAX_PRECISION
+            )));
+        }
+    }
+
     let column_ok = |f: &str| is_column(meta, f);
     if let Some(tf) = &meta.title_field {
         if !tf.is_empty() && !column_ok(tf) {

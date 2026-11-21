@@ -8,6 +8,7 @@ use tokio::sync::RwLock;
 
 use crate::context::RequestContext;
 use crate::error::{LoomError, LoomResult};
+use crate::script::convert::CurrencyMap;
 use crate::script::runtime::limited_engine;
 use crate::script::{
     register_db_api, run_with_db, ScriptCache, ScriptEnv, ScriptIdentity, ScriptLimits, ScriptTrust,
@@ -197,7 +198,12 @@ impl HookRunner for RhaiHookRunner {
             return Ok(()); // Function not defined, skip
         }
 
-        let doc_dynamic = crate::script::convert::json_to_dynamic(doc);
+        // Currency fields reach the script as Decimal.
+        let currency = match ctx.registry.get_meta(doctype).await {
+            Ok(meta) => CurrencyMap::for_meta(&meta, &ctx.registry).await,
+            Err(_) => CurrencyMap::default(),
+        };
+        let doc_dynamic = crate::script::convert::doc_to_dynamic(doc, &currency);
         let who = ScriptIdentity {
             user: ctx.user.clone(),
             roles: ctx.roles.clone(),

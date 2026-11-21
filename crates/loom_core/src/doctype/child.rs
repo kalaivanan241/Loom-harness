@@ -204,9 +204,10 @@ pub async fn load_children(
             continue;
         };
         let sql = format!(
-            "SELECT row_to_json(t.*) FROM {} t \
+            "SELECT {} FROM {} t \
              WHERE t.parent = $1 AND t.parentfield = $2 AND t.parenttype = $3 \
              ORDER BY t.idx",
+            crate::doctype::crud::row_json_sql(&child_meta, "t", None),
             quote_ident(&child_meta.table_name())
         );
         let mut rows: Vec<Value> = sqlx::query_scalar(&sql)
@@ -215,8 +216,9 @@ pub async fn load_children(
             .bind(&parent_meta.name)
             .fetch_all(&mut *conn)
             .await?;
-        if has_table_fields(&child_meta) {
-            for row in &mut rows {
+        for row in &mut rows {
+            crate::doctype::crud::normalize_row(&child_meta, row);
+            if has_table_fields(&child_meta) {
                 Box::pin(load_children(conn, &child_meta, row, registry)).await?;
             }
         }

@@ -84,7 +84,9 @@ function updateNestedTable(rowIdx: number, fieldname: string, value: unknown) {
 function parseCellValue(event: Event, field: DocFieldMeta): unknown {
   const target = event.target as HTMLInputElement;
   if (field.fieldtype === "Int") return target.value ? parseInt(target.value) : null;
-  if (field.fieldtype === "Float" || field.fieldtype === "Currency" || field.fieldtype === "Percent") return target.value ? parseFloat(target.value) : null;
+  // Currency is a decimal string end to end; parseFloat would round it.
+  if (field.fieldtype === "Currency") return target.value ? target.value : null;
+  if (field.fieldtype === "Float" || field.fieldtype === "Percent") return target.value ? parseFloat(target.value) : null;
   if (field.fieldtype === "Check") return target.checked ? 1 : 0;
   return target.value;
 }

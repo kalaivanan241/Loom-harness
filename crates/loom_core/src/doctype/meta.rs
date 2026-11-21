@@ -39,6 +39,11 @@ pub struct Meta {
     /// Optional workflow state machine for submittable documents.
     #[serde(default)]
     pub workflow: Option<super::workflow::Workflow>,
+
+    /// Default rounding for this DocType's Currency fields (a field's own
+    /// `rounding` wins). `None` means half-up. See `crate::money`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rounding: Option<crate::money::Rounding>,
 }
 
 /// Metadata for a single field within a DocType.
@@ -101,9 +106,14 @@ pub struct DocFieldMeta {
     #[serde(default)]
     pub length: Option<u32>,
 
-    /// Precision for Float/Currency fields
+    /// Precision for Float/Currency fields. Currency defaults to 2 and is
+    /// capped at 6 (the column scale).
     #[serde(default)]
     pub precision: Option<u8>,
+
+    /// Rounding mode for a Currency field; falls back to `Meta.rounding`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rounding: Option<crate::money::Rounding>,
 
     /// Whether the field may still be changed after the document is
     /// submitted (e.g. a "remarks" or "payment status" field).
@@ -439,6 +449,7 @@ impl Default for DocFieldMeta {
             permlevel: 0,
             length: None,
             precision: None,
+            rounding: None,
             allow_on_submit: false,
         }
     }
