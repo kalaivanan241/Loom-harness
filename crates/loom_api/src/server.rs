@@ -70,6 +70,10 @@ pub fn build_router(state: AppState, frontend_dir: Option<String>) -> Router {
             "/api/resource/:doctype/:name/cancel",
             post(resource::cancel_doc),
         )
+        .route(
+            "/api/resource/:doctype/:name/amend",
+            post(resource::amend_doc),
+        )
         // DocType meta
         .route("/api/doctype/:name", get(doctype::get_meta))
         .route("/api/doctype/:name/export", post(doctype::export_meta))

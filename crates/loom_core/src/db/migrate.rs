@@ -449,6 +449,10 @@ async fn create_table(conn: &mut PgConnection, meta: &Meta) -> LoomResult<()> {
         columns.push(format!("{} {}", quote_ident(name), sql_type));
     }
 
+    for (name, sql_type) in meta.implicit_columns() {
+        columns.push(format!("{} {}", quote_ident(name), sql_type));
+    }
+
     // DocType-specific fields
     for field in meta.data_fields() {
         let sql_type = field.fieldtype.sql_type();
@@ -511,6 +515,18 @@ async fn create_table(conn: &mut PgConnection, meta: &Meta) -> LoomResult<()> {
 async fn alter_table(conn: &mut PgConnection, meta: &Meta) -> LoomResult<()> {
     let table = meta.table_name();
     let existing_columns = get_existing_columns(conn, &table).await?;
+
+    for (name, sql_type) in meta.implicit_columns() {
+        if !existing_columns.iter().any(|c| c == name) {
+            let sql = format!(
+                "ALTER TABLE {} ADD COLUMN {} {}",
+                quote_ident(&table),
+                quote_ident(name),
+                sql_type
+            );
+            sqlx::query(&sql).execute(&mut *conn).await?;
+        }
+    }
 
     for field in meta.data_fields() {
         let sql_type = field.fieldtype.sql_type();

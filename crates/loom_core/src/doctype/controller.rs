@@ -118,6 +118,45 @@ pub async fn insert_in(
     hooks: &dyn HookRunner,
 ) -> LoomResult<Value> {
     if !ctx.ignore_permissions() {
+        sanitize_new_doc(meta, doc)?;
+    }
+    insert_unchecked_fields(conn, ctx, meta, doc, hooks).await
+}
+
+/// Fields the server owns on a new document. A caller may not choose its
+/// owner, creation time, docstatus or the document it amends.
+fn sanitize_new_doc(meta: &Meta, doc: &mut Value) -> LoomResult<()> {
+    let Some(obj) = doc.as_object_mut() else {
+        return Err(LoomError::Validation(
+            "Document must be a JSON object".into(),
+        ));
+    };
+    if obj.get("docstatus").and_then(|v| v.as_i64()).unwrap_or(0) != 0 {
+        return Err(LoomError::Validation(format!(
+            "{}: a new document must be a draft; submit it after saving",
+            meta.name
+        )));
+    }
+    for key in [
+        "owner",
+        "creation",
+        "modified",
+        "modified_by",
+        "amended_from",
+    ] {
+        obj.remove(key);
+    }
+    Ok(())
+}
+
+async fn insert_unchecked_fields(
+    conn: &mut PgConnection,
+    ctx: &RequestContext,
+    meta: &Meta,
+    doc: &mut Value,
+    hooks: &dyn HookRunner,
+) -> LoomResult<Value> {
+    if !ctx.ignore_permissions() {
         check_permission(meta, None, PermType::Create, &ctx.user, &ctx.roles)?;
         let write_levels = allowed_permlevels(meta, PermType::Write, &ctx.roles);
         check_write_permlevels(doc, meta, &write_levels)?;
@@ -361,6 +400,7 @@ pub async fn update_in(
     }
 
     child::load_children(conn, meta, &mut existing, &ctx.registry).await?;
+    check_update_allowed(meta, &existing, doc)?;
 
     // Build change details: field name, old value, new value
     let changed_details: Vec<Value> = doc
@@ -421,6 +461,63 @@ pub async fn update_in(
     Ok(result)
 }
 
+/// Bookkeeping keys a client may send back unchanged with any document.
+const BOOKKEEPING_KEYS: &[&str] = &[
+    "id",
+    "name",
+    "owner",
+    "creation",
+    "modified",
+    "modified_by",
+    "docstatus",
+    "idx",
+    "parent",
+    "parentfield",
+    "parenttype",
+    "amended_from",
+    "workflow_state",
+];
+
+/// Docstatus rules for an update: drafts can change freely; submitted
+/// documents only in `allow_on_submit` fields; cancelled documents never.
+/// The docstatus itself only changes through submit and cancel.
+fn check_update_allowed(meta: &Meta, existing: &Value, incoming: &Value) -> LoomResult<()> {
+    let docstatus = docstatus_of(existing);
+    if let Some(new_status) = incoming.get("docstatus").and_then(|v| v.as_i64()) {
+        if new_status != docstatus {
+            return Err(LoomError::Validation(format!(
+                "{}: docstatus changes only through submit, cancel and amend",
+                meta.name
+            )));
+        }
+    }
+    match docstatus {
+        0 => Ok(()),
+        1 => {
+            let Some(obj) = incoming.as_object() else {
+                return Ok(());
+            };
+            for (key, value) in obj {
+                if BOOKKEEPING_KEYS.contains(&key.as_str()) {
+                    continue;
+                }
+                let allowed = meta.get_field(key).is_some_and(|f| f.allow_on_submit);
+                if !allowed && existing.get(key) != Some(value) {
+                    return Err(LoomError::Validation(format!(
+                        "{}: '{}' cannot be changed after the document is submitted",
+                        meta.name, key
+                    )));
+                }
+            }
+            Ok(())
+        }
+        _ => Err(LoomError::Validation(format!(
+            "{}: a cancelled document cannot be changed; amend it instead",
+            meta.name
+        ))),
+    }
+}
+
 // ---------------------------------------------------------------------------
 // Delete
 // ---------------------------------------------------------------------------
@@ -450,6 +547,12 @@ pub async fn delete_in(
     let mut doc = crud::get_doc_for_update(conn, meta, name).await?;
     if !ctx.ignore_permissions() {
         check_permission(meta, Some(&doc), PermType::Delete, &ctx.user, &ctx.roles)?;
+    }
+    if docstatus_of(&doc) == 1 {
+        return Err(LoomError::Validation(format!(
+            "{} {} is submitted; cancel it before deleting",
+            meta.name, name
+        )));
     }
 
     child::load_children(conn, meta, &mut doc, &ctx.registry).await?;
@@ -648,4 +751,134 @@ pub async fn cancel_in(
 
     strip_for_reader(ctx, meta, &mut result);
     Ok(result)
+}
+
+// ---------------------------------------------------------------------------
+// Amend
+// ---------------------------------------------------------------------------
+
+/// Amend a cancelled document in its own transaction.
+pub async fn amend(
+    ctx: &RequestContext,
+    meta: &Meta,
+    name: &str,
+    hooks: &dyn HookRunner,
+) -> LoomResult<Value> {
+    let mut tx = ctx.pool().begin().await?;
+    let result = amend_in(&mut tx, ctx, meta, name, hooks).await?;
+    tx.commit().await?;
+    Ok(result)
+}
+
+/// Amend a cancelled document on `conn`: copy it (with its child rows) into
+/// a new draft named `{original}-1`, `-2`, ... whose `amended_from` points
+/// at the cancelled document. The new draft goes through the normal insert
+/// lifecycle.
+pub async fn amend_in(
+    conn: &mut PgConnection,
+    ctx: &RequestContext,
+    meta: &Meta,
+    name: &str,
+    hooks: &dyn HookRunner,
+) -> LoomResult<Value> {
+    ensure_submittable(meta)?;
+    let mut original = crud::get_doc_for_update(conn, meta, name).await?;
+    if !ctx.ignore_permissions() {
+        check_permission(
+            meta,
+            Some(&original),
+            PermType::Amend,
+            &ctx.user,
+            &ctx.roles,
+        )?;
+    }
+    if docstatus_of(&original) != 2 {
+        return Err(LoomError::Validation(format!(
+            "Cannot amend {}: only cancelled documents can be amended",
+            name
+        )));
+    }
+    child::load_children(conn, meta, &mut original, &ctx.registry).await?;
+
+    // Amending an amendment continues the original's numbering.
+    let base = match original.get("amended_from").and_then(|v| v.as_str()) {
+        Some(from) if !from.is_empty() => name
+            .rsplit_once('-')
+            .filter(|(_, n)| n.chars().all(|c| c.is_ascii_digit()))
+            .map(|(b, _)| b.to_string())
+            .unwrap_or_else(|| name.to_string()),
+        _ => name.to_string(),
+    };
+    let mut n = 1;
+    let new_name = loop {
+        let candidate = format!("{}-{}", base, n);
+        if matches!(
+            crud::get_doc(conn, meta, &candidate).await,
+            Err(LoomError::NotFound { .. })
+        ) {
+            break candidate;
+        }
+        n += 1;
+    };
+
+    let mut draft = original.clone();
+    if let Some(obj) = draft.as_object_mut() {
+        for key in [
+            "owner",
+            "creation",
+            "modified",
+            "modified_by",
+            "workflow_state",
+        ] {
+            obj.remove(key);
+        }
+        obj.insert("id".into(), Value::String(new_name));
+        obj.insert("docstatus".into(), Value::from(0));
+        obj.insert("amended_from".into(), Value::String(name.to_string()));
+    }
+    clear_child_identity(meta, &mut draft, &ctx.registry).await?;
+
+    if !ctx.ignore_permissions() {
+        check_permission(meta, None, PermType::Create, &ctx.user, &ctx.roles)?;
+    }
+    let result = insert_unchecked_fields(conn, ctx, meta, &mut draft, hooks).await?;
+
+    activity::log_activity(
+        conn,
+        &meta.name,
+        name,
+        "Amended",
+        &ctx.user,
+        &serde_json::json!({ "amended_to": result.get("id") }),
+    )
+    .await?;
+    Ok(result)
+}
+
+/// Drop ids and parent links from copied child rows so they are inserted as
+/// new rows of the new parent.
+async fn clear_child_identity(
+    meta: &Meta,
+    doc: &mut Value,
+    registry: &crate::doctype::DocTypeRegistry,
+) -> LoomResult<()> {
+    for field in meta.fields.iter().filter(|f| f.fieldtype.is_table()) {
+        let child_meta = match field.options.as_deref() {
+            Some(dt) if !dt.is_empty() => registry.get_meta(dt).await.ok(),
+            _ => None,
+        };
+        if let Some(rows) = doc.get_mut(&field.fieldname).and_then(|v| v.as_array_mut()) {
+            for row in rows {
+                if let Some(obj) = row.as_object_mut() {
+                    for key in ["id", "parent", "creation", "modified", "owner", "docstatus"] {
+                        obj.remove(key);
+                    }
+                }
+                if let Some(cm) = &child_meta {
+                    Box::pin(clear_child_identity(cm, row, registry)).await?;
+                }
+            }
+        }
+    }
+    Ok(())
 }

@@ -409,6 +409,30 @@ pub async fn cancel_doc(
     Ok(Json(json!({ "data": doc })))
 }
 
+/// POST /api/resource/:doctype/:name/amend — copy a cancelled document into a new draft
+pub async fn amend_doc(
+    State(state): State<AppState>,
+    Extension(ctx): Extension<RequestContext>,
+    Path((doctype, name)): Path<(String, String)>,
+) -> Result<(StatusCode, Json<Value>), (StatusCode, Json<Value>)> {
+    let meta = state
+        .cache
+        .get_effective_meta(&state.registry, &state.pool, &doctype)
+        .await
+        .map_err(|e| (StatusCode::NOT_FOUND, Json(json!({"error": e.to_string()}))))?;
+
+    let doc = controller::amend(&ctx, &meta, &name, state.hook_runner.as_ref())
+        .await
+        .map_err(|e| error_response(&e))?;
+
+    let new_name = doc.get("id").and_then(|v| v.as_str()).unwrap_or("");
+    state
+        .realtime
+        .publish_doc_update(&doctype, new_name, "created");
+
+    Ok((StatusCode::CREATED, Json(json!({ "data": doc }))))
+}
+
 /// POST /api/resource/:doctype/export-fixtures — export records as fixture JSON
 #[derive(Debug, Deserialize)]
 pub struct ExportFixtureParams {

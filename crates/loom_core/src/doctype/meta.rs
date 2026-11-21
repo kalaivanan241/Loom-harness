@@ -104,6 +104,11 @@ pub struct DocFieldMeta {
     /// Precision for Float/Currency fields
     #[serde(default)]
     pub precision: Option<u8>,
+
+    /// Whether the field may still be changed after the document is
+    /// submitted (e.g. a "remarks" or "payment status" field).
+    #[serde(default)]
+    pub allow_on_submit: bool,
 }
 
 /// Permission rule for a DocType.
@@ -373,6 +378,20 @@ impl Meta {
         doctype_table_name(&self.name)
     }
 
+    /// Columns Loom adds for features of the DocType, when the DocType does
+    /// not declare them as fields: `amended_from` for submittable DocTypes
+    /// and `workflow_state` for DocTypes with a workflow.
+    pub fn implicit_columns(&self) -> Vec<(&'static str, &'static str)> {
+        let mut cols = Vec::new();
+        if self.is_submittable && self.get_field("amended_from").is_none() {
+            cols.push(("amended_from", "VARCHAR(140)"));
+        }
+        if self.workflow.is_some() && self.get_field("workflow_state").is_none() {
+            cols.push(("workflow_state", "VARCHAR(140)"));
+        }
+        cols
+    }
+
     /// Get all fields that have database columns (excludes layout fields).
     pub fn data_fields(&self) -> impl Iterator<Item = &DocFieldMeta> {
         self.fields.iter().filter(|f| f.fieldtype.has_column())
@@ -420,6 +439,7 @@ impl Default for DocFieldMeta {
             permlevel: 0,
             length: None,
             precision: None,
+            allow_on_submit: false,
         }
     }
 }

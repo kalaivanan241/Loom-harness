@@ -1,7 +1,7 @@
 use serde_json::Value;
 use sqlx::PgConnection;
 
-use super::meta::{FieldType, Meta, STANDARD_FIELDS};
+use super::meta::{FieldType, Meta};
 use crate::error::{LoomError, LoomResult};
 use crate::ident::{check_column, quote_ident};
 
@@ -39,14 +39,7 @@ pub async fn insert_doc(
     let mut idx = 1;
 
     for (key, value) in obj {
-        let is_standard = STANDARD_FIELDS
-            .iter()
-            .any(|(name, _)| *name == key.as_str());
-        let is_meta_field = meta
-            .get_field(key)
-            .is_some_and(|f| f.fieldtype.has_column());
-
-        if is_standard || is_meta_field {
+        if crate::ident::is_column(meta, key) {
             let cast = sql_cast_for_key(key, meta);
             columns.push(quote_ident(key));
             placeholders.push(format!("${}{}", idx, cast));
@@ -291,12 +284,7 @@ pub async fn update_doc(
         if key == "id" || key == "creation" || key == "owner" {
             continue; // Don't update immutable fields
         }
-        let is_standard = STANDARD_FIELDS.iter().any(|(n, _)| *n == key.as_str());
-        let is_meta_field = meta
-            .get_field(key)
-            .is_some_and(|f| f.fieldtype.has_column());
-
-        if is_standard || is_meta_field {
+        if crate::ident::is_column(meta, key) {
             let cast = sql_cast_for_key(key, meta);
             set_clauses.push(format!("{} = ${}{}", quote_ident(key), idx, cast));
             bind_values.push(value_to_sql_param(meta, key, value)?);
