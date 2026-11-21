@@ -60,6 +60,8 @@ pub struct Assistant {
     /// Apply passing changesets automatically — only honoured when the site
     /// is in developer mode.
     pub auto_apply_in_developer_mode: bool,
+    /// Whether the site runs in developer mode (from site_config.json).
+    pub developer_mode: bool,
     /// Why the assistant is off, when it is.
     pub disabled_reason: Option<String>,
 }
@@ -82,8 +84,15 @@ impl Assistant {
             provider: None,
             limits: SessionLimits::default(),
             auto_apply_in_developer_mode: false,
+            developer_mode: false,
             disabled_reason: Some(reason.into()),
         }
+    }
+
+    /// Whether passing changesets are applied without review: only when the
+    /// site setting allows it *and* the site is in developer mode.
+    pub fn auto_apply(&self) -> bool {
+        self.auto_apply_in_developer_mode && self.developer_mode
     }
 
     pub fn with_provider(provider: Arc<dyn LlmProvider>, limits: SessionLimits) -> Self {
@@ -91,6 +100,7 @@ impl Assistant {
             provider: Some(provider),
             limits,
             auto_apply_in_developer_mode: false,
+            developer_mode: false,
             disabled_reason: None,
         }
     }
@@ -171,6 +181,7 @@ impl AssistantSettings {
                 provider: Some(p),
                 limits,
                 auto_apply_in_developer_mode: self.auto_apply_in_developer_mode.unwrap_or(false),
+                developer_mode: false,
                 disabled_reason: None,
             },
             Err(reason) => Assistant {

@@ -131,10 +131,27 @@ pub async fn send_message(
     let (tx, rx) = unbounded_channel::<AgentEvent>();
     tokio::spawn(async move {
         let limits = state.hook_runner.limits();
-        if let Err(message) =
-            agent::run(&state.assistant, &ctx, &id, body.content, limits, &tx).await
-        {
-            let _ = tx.send(AgentEvent::Error { message });
+        match agent::run(&state.assistant, &ctx, &id, body.content, limits, &tx).await {
+            Ok(()) if state.assistant.auto_apply() && ctx.has_role("System Manager") => {
+                match auto_apply(&state, &ctx, &id).await {
+                    Ok(Some((cs, route))) => {
+                        let _ = tx.send(AgentEvent::Applied {
+                            changeset: cs,
+                            route,
+                        });
+                    }
+                    Ok(None) => {}
+                    Err(message) => {
+                        let _ = tx.send(AgentEvent::Error {
+                            message: format!("auto-apply skipped: {}", message),
+                        });
+                    }
+                }
+            }
+            Ok(()) => {}
+            Err(message) => {
+                let _ = tx.send(AgentEvent::Error { message });
+            }
         }
         let _ = tx.send(AgentEvent::Done);
     });
@@ -142,4 +159,51 @@ pub async fn send_message(
         Ok(Event::default().data(serde_json::to_string(&e).unwrap_or_else(|_| "{}".into())))
     });
     Ok(Sse::new(stream).keep_alive(KeepAlive::default()))
+}
+
+/// Developer-mode auto-apply: run the session draft's tests, then approve
+/// and apply it if they pass and nothing is destructive.
+async fn auto_apply(
+    state: &AppState,
+    ctx: &RequestContext,
+    session: &str,
+) -> Result<Option<(String, Option<String>)>, String> {
+    use loom_core::changeset;
+    let name: Option<String> = sqlx::query_scalar(
+        "SELECT id FROM \"changeset\" WHERE session = $1 AND status = 'Draft' ORDER BY creation DESC LIMIT 1",
+    )
+    .bind(session)
+    .fetch_optional(&state.pool)
+    .await
+    .map_err(|e| e.to_string())?;
+    let Some(name) = name else { return Ok(None) };
+    let mut conn = state.pool.acquire().await.map_err(|e| e.to_string())?;
+    let (cs, _) = changeset::run_tests(&mut conn, ctx, &name, state.hook_runner.limits())
+        .await
+        .map_err(|e| e.to_string())?;
+    let has_tests = cs
+        .operations
+        .iter()
+        .any(|o| matches!(o, changeset::ChangesetOp::SetScript { .. }));
+    if has_tests && !cs.tests_passed {
+        return Err("the script tests did not pass".into());
+    }
+    if cs.destructive {
+        return Err("the changeset is destructive and needs a human review".into());
+    }
+    drop(conn);
+    let mut tx = state.pool.begin().await.map_err(|e| e.to_string())?;
+    changeset::approve(&mut tx, ctx, &name)
+        .await
+        .map_err(|e| e.to_string())?;
+    let (cs, resolved) = changeset::apply(&mut tx, ctx, &name, false, false)
+        .await
+        .map_err(|e| e.to_string())?;
+    tx.commit().await.map_err(|e| e.to_string())?;
+    super::changeset::after_change(state, &resolved.doctypes).await;
+    let route = cs.operations.iter().find_map(|o| match o {
+        changeset::ChangesetOp::SetWorkspace { app } => Some(format!("/app/{}", app.name)),
+        _ => None,
+    });
+    Ok(Some((name, route)))
 }

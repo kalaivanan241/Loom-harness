@@ -209,12 +209,16 @@ pub async fn run(args: ServeArgs) -> anyhow::Result<()> {
         hook_runner,
         realtime: RealtimeHub::new(),
         cache: AppCache::new(),
-        assistant: Arc::new(
-            crate::site_config::load_site_config(args.site.as_deref())
-                .and_then(|c| c.assistant)
+        assistant: Arc::new({
+            let config = crate::site_config::load_site_config(args.site.as_deref());
+            let mut a = config
+                .as_ref()
+                .and_then(|c| c.assistant.clone())
                 .unwrap_or_default()
-                .build(),
-        ),
+                .build();
+            a.developer_mode = config.and_then(|c| c.developer_mode).unwrap_or(false);
+            a
+        }),
     };
     if let Some(reason) = &state.assistant.disabled_reason {
         tracing::info!("Assistant disabled: {}", reason);

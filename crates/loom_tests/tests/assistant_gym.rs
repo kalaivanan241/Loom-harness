@@ -37,6 +37,10 @@ struct Site {
 }
 
 async fn empty_site() -> Site {
+    empty_site_with(|_| {}).await
+}
+
+async fn empty_site_with(configure: impl FnOnce(&mut Assistant)) -> Site {
     let (db, registry) =
         TestDb::with_doctypes(vec![Meta::doctype_meta(), changeset::changeset_meta()]).await;
     let provider = Arc::new(transcript());
@@ -49,10 +53,11 @@ async fn empty_site() -> Site {
         )),
         realtime: RealtimeHub::new(),
         cache: AppCache::new(),
-        assistant: Arc::new(Assistant::with_provider(
-            provider.clone(),
-            SessionLimits::default(),
-        )),
+        assistant: Arc::new({
+            let mut a = Assistant::with_provider(provider.clone(), SessionLimits::default());
+            configure(&mut a);
+            a
+        }),
     };
     Site {
         app: build_router(state, None),
@@ -395,6 +400,34 @@ async fn gym_app_from_a_prompt() {
     )
     .await;
     assert_eq!(status, StatusCode::FORBIDDEN);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn auto_apply_only_in_developer_mode() {
+    skip_without_db!();
+    // The setting alone does nothing outside developer mode.
+    let site = empty_site_with(|a| a.auto_apply_in_developer_mode = true).await;
+    let admin = login(&site.app, "Administrator", "admin").await;
+    let (_, s) = call(&site.app, &admin, "POST", "/api/assistant/sessions", None).await;
+    let events = send(&site.app, &admin, s["data"]["id"].as_str().unwrap(), PROMPT).await;
+    assert!(!events.iter().any(|e| e["type"] == "applied"));
+    assert!(site.registry.get_meta("Gym Member").await.is_err());
+
+    // Setting + developer mode: applied without review, with a link to the app.
+    let site = empty_site_with(|a| {
+        a.auto_apply_in_developer_mode = true;
+        a.developer_mode = true;
+    })
+    .await;
+    let admin = login(&site.app, "Administrator", "admin").await;
+    let (_, s) = call(&site.app, &admin, "POST", "/api/assistant/sessions", None).await;
+    let events = send(&site.app, &admin, s["data"]["id"].as_str().unwrap(), PROMPT).await;
+    let applied = events
+        .iter()
+        .find(|e| e["type"] == "applied")
+        .expect("applied event");
+    assert_eq!(applied["route"], "/app/gym");
+    assert!(site.registry.get_meta("Gym Member").await.is_ok());
 }
 
 fn urlencode(s: &str) -> String {
