@@ -415,22 +415,54 @@ pub async fn migrate_doctype(pool: &PgPool, meta: &Meta) -> LoomResult<()> {
 /// Migrate one DocType's table on `conn`. Postgres DDL is transactional, so
 /// inside a transaction a failed migration leaves the schema unchanged.
 pub async fn migrate_doctype_in(conn: &mut PgConnection, meta: &Meta) -> LoomResult<()> {
-    let table = meta.table_name();
-
-    if !table_exists(conn, &table).await? {
-        create_table(conn, meta).await?;
-        tracing::info!("Created table '{}'", table);
-    } else {
-        alter_table(conn, meta).await?;
+    for sql in plan_doctype_in(conn, meta).await? {
+        tracing::debug!("migrate {}: {}", meta.name, sql);
+        sqlx::query(&sql).execute(&mut *conn).await.map_err(|e| {
+            LoomError::Internal(format!(
+                "Migration of '{}' failed: {} ({})",
+                meta.name, e, sql
+            ))
+        })?;
     }
-
     Ok(())
+}
+
+/// The statements `migrate_doctype_in` would run for `meta` against the
+/// current schema: `CREATE TABLE` (and indexes) for a new DocType, `ALTER
+/// TABLE ... ADD COLUMN` for new fields. Never drops anything.
+pub async fn plan_doctype_in(conn: &mut PgConnection, meta: &Meta) -> LoomResult<Vec<String>> {
+    let table = meta.table_name();
+    if table_exists(conn, &table).await? {
+        let existing = get_existing_columns(conn, &table).await?;
+        Ok(alter_table_sql(meta, &existing))
+    } else {
+        Ok(create_table_sql(meta))
+    }
+}
+
+/// `DROP TABLE` for a DocType (destructive).
+pub fn drop_table_sql(meta: &Meta) -> String {
+    format!("DROP TABLE IF EXISTS {}", quote_ident(&meta.table_name()))
+}
+
+/// `ALTER TABLE ... DROP COLUMN` for one field (destructive).
+pub fn drop_column_sql(meta: &Meta, fieldname: &str) -> String {
+    format!(
+        "ALTER TABLE {} DROP COLUMN IF EXISTS {}",
+        quote_ident(&meta.table_name()),
+        quote_ident(fieldname)
+    )
+}
+
+/// Columns of a DocType's table as they exist in the database.
+pub async fn table_columns(conn: &mut PgConnection, meta: &Meta) -> LoomResult<Vec<String>> {
+    get_existing_columns(conn, &meta.table_name()).await
 }
 
 /// Check if a table exists in the database.
 async fn table_exists(conn: &mut PgConnection, table_name: &str) -> LoomResult<bool> {
     let exists: bool = sqlx::query_scalar(
-        "SELECT EXISTS (SELECT FROM information_schema.tables WHERE table_name = $1)",
+        "SELECT EXISTS (SELECT FROM information_schema.tables WHERE table_name = $1 AND table_schema = current_schema())",
     )
     .bind(table_name)
     .fetch_one(&mut *conn)
@@ -439,8 +471,34 @@ async fn table_exists(conn: &mut PgConnection, table_name: &str) -> LoomResult<b
     Ok(exists)
 }
 
-/// Create a new table for a DocType.
-async fn create_table(conn: &mut PgConnection, meta: &Meta) -> LoomResult<()> {
+fn column_def(field: &crate::doctype::meta::DocFieldMeta, with_constraints: bool) -> String {
+    let mut col_def = format!(
+        "{} {}",
+        quote_ident(&field.fieldname),
+        field.fieldtype.sql_type()
+    );
+    if with_constraints && field.unique {
+        col_def.push_str(" UNIQUE");
+    }
+    if let Some(ref default) = field.default {
+        match default {
+            serde_json::Value::String(s) => {
+                col_def.push_str(&format!(" DEFAULT '{}'", s.replace('\'', "''")));
+            }
+            serde_json::Value::Number(n) => {
+                col_def.push_str(&format!(" DEFAULT {}", n));
+            }
+            serde_json::Value::Bool(b) => {
+                col_def.push_str(&format!(" DEFAULT {}", b));
+            }
+            _ => {}
+        }
+    }
+    col_def
+}
+
+/// Statements that create a new table for a DocType.
+fn create_table_sql(meta: &Meta) -> Vec<String> {
     let table = meta.table_name();
     let mut columns = Vec::new();
 
@@ -448,111 +506,64 @@ async fn create_table(conn: &mut PgConnection, meta: &Meta) -> LoomResult<()> {
     for (name, sql_type) in STANDARD_FIELDS {
         columns.push(format!("{} {}", quote_ident(name), sql_type));
     }
-
     for (name, sql_type) in meta.implicit_columns() {
         columns.push(format!("{} {}", quote_ident(name), sql_type));
     }
-
     // DocType-specific fields
     for field in meta.data_fields() {
-        let sql_type = field.fieldtype.sql_type();
-        if sql_type.is_empty() {
+        if field.fieldtype.sql_type().is_empty() {
             continue;
         }
-
-        let mut col_def = format!("{} {}", quote_ident(&field.fieldname), sql_type);
-
-        if field.unique {
-            col_def.push_str(" UNIQUE");
-        }
-
-        if let Some(ref default) = field.default {
-            match default {
-                serde_json::Value::String(s) => {
-                    col_def.push_str(&format!(" DEFAULT '{}'", s.replace('\'', "''")));
-                }
-                serde_json::Value::Number(n) => {
-                    col_def.push_str(&format!(" DEFAULT {}", n));
-                }
-                serde_json::Value::Bool(b) => {
-                    col_def.push_str(&format!(" DEFAULT {}", b));
-                }
-                _ => {}
-            }
-        }
-
-        columns.push(col_def);
+        columns.push(column_def(field, true));
     }
 
-    let sql = format!(
+    let mut out = vec![format!(
         "CREATE TABLE {} ({})",
         quote_ident(&table),
         columns.join(", ")
-    );
-    tracing::debug!("CREATE TABLE SQL: {}", sql);
+    )];
 
-    sqlx::query(&sql)
-        .execute(&mut *conn)
-        .await
-        .map_err(|e| LoomError::Internal(format!("Failed to create table '{}': {}", table, e)))?;
-
-    // Create indexes on standard filter fields
-    for field in meta.fields.iter().filter(|f| f.in_standard_filter) {
-        let idx_name = format!("idx_{}_{}", table, field.fieldname);
-        let idx_sql = format!(
+    // Indexes on standard filter fields
+    for field in meta
+        .fields
+        .iter()
+        .filter(|f| f.in_standard_filter && f.fieldtype.has_column())
+    {
+        out.push(format!(
             "CREATE INDEX IF NOT EXISTS {} ON {} ({})",
-            quote_ident(&idx_name),
+            quote_ident(&format!("idx_{}_{}", table, field.fieldname)),
             quote_ident(&table),
             quote_ident(&field.fieldname)
-        );
-        sqlx::query(&idx_sql).execute(&mut *conn).await?;
+        ));
     }
-
-    Ok(())
+    out
 }
 
-/// Alter an existing table to add missing columns.
-async fn alter_table(conn: &mut PgConnection, meta: &Meta) -> LoomResult<()> {
-    let table = meta.table_name();
-    let existing_columns = get_existing_columns(conn, &table).await?;
-
+/// Statements that add the columns missing from an existing table.
+fn alter_table_sql(meta: &Meta, existing_columns: &[String]) -> Vec<String> {
+    let table = quote_ident(&meta.table_name());
+    let mut out = Vec::new();
     for (name, sql_type) in meta.implicit_columns() {
         if !existing_columns.iter().any(|c| c == name) {
-            let sql = format!(
+            out.push(format!(
                 "ALTER TABLE {} ADD COLUMN {} {}",
-                quote_ident(&table),
+                table,
                 quote_ident(name),
                 sql_type
-            );
-            sqlx::query(&sql).execute(&mut *conn).await?;
+            ));
         }
     }
-
     for field in meta.data_fields() {
-        let sql_type = field.fieldtype.sql_type();
-        if sql_type.is_empty() {
+        if field.fieldtype.sql_type().is_empty() || existing_columns.contains(&field.fieldname) {
             continue;
         }
-
-        if !existing_columns.contains(&field.fieldname) {
-            let sql = format!(
-                "ALTER TABLE {} ADD COLUMN {} {}",
-                quote_ident(&table),
-                quote_ident(&field.fieldname),
-                sql_type
-            );
-            tracing::info!("Adding column '{}' to table '{}'", field.fieldname, table);
-
-            sqlx::query(&sql).execute(&mut *conn).await.map_err(|e| {
-                LoomError::Internal(format!(
-                    "Failed to add column '{}' to '{}': {}",
-                    field.fieldname, table, e
-                ))
-            })?;
-        }
+        out.push(format!(
+            "ALTER TABLE {} ADD COLUMN {}",
+            table,
+            column_def(field, false)
+        ));
     }
-
-    Ok(())
+    out
 }
 
 /// Get existing column names for a table.
