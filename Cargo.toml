@@ -35,6 +35,10 @@ toml = "0.8"
 # Scripting
 rhai = { version = "1", features = ["sync", "serde", "decimal"] }
 
+# JSON Schemas for AI tool inputs (MIT)
+schemars = { version = "1", features = ["chrono04"] }
+jsonschema = { version = "0.62", default-features = false }
+
 # TypeScript bindings for the frontend (MIT)
 ts-rs = { version = "12", features = ["serde-json-impl"] }
 

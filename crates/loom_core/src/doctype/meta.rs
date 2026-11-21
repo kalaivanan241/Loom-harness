@@ -1,7 +1,7 @@
 use serde::{Deserialize, Serialize};
 
 /// Complete metadata for a DocType — the central data model definition.
-#[derive(Debug, Clone, Serialize, Deserialize, Default, ts_rs::TS)]
+#[derive(Debug, Clone, Serialize, Deserialize, Default, ts_rs::TS, schemars::JsonSchema)]
 #[ts(export)]
 pub struct Meta {
     pub name: String,
@@ -45,10 +45,15 @@ pub struct Meta {
     /// `rounding` wins). `None` means half-up. See `crate::money`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub rounding: Option<crate::money::Rounding>,
+
+    /// Protected DocTypes cannot be changed through changesets (and so not
+    /// by the AI assistant): core DocTypes and, later, ledgers.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub protected: bool,
 }
 
 /// Metadata for a single field within a DocType.
-#[derive(Debug, Clone, Serialize, Deserialize, ts_rs::TS)]
+#[derive(Debug, Clone, Serialize, Deserialize, ts_rs::TS, schemars::JsonSchema)]
 #[ts(export)]
 pub struct DocFieldMeta {
     pub fieldname: String,
@@ -124,7 +129,7 @@ pub struct DocFieldMeta {
 }
 
 /// Permission rule for a DocType.
-#[derive(Debug, Clone, Serialize, Deserialize, Default, ts_rs::TS)]
+#[derive(Debug, Clone, Serialize, Deserialize, Default, ts_rs::TS, schemars::JsonSchema)]
 #[ts(export)]
 pub struct DocPermMeta {
     pub role: String,
@@ -159,7 +164,7 @@ pub struct DocPermMeta {
 }
 
 /// All supported field types.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ts_rs::TS)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ts_rs::TS, schemars::JsonSchema)]
 #[ts(export)]
 pub enum FieldType {
     Data,
@@ -245,7 +250,9 @@ impl FieldType {
 }
 
 /// Rules for generating the `id` (primary key) of a document.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, ts_rs::TS)]
+#[derive(
+    Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, ts_rs::TS, schemars::JsonSchema,
+)]
 #[serde(rename_all = "snake_case")]
 #[ts(export)]
 pub enum NamingRule {
@@ -281,6 +288,7 @@ impl Meta {
             name: "DocType".to_string(),
             module: "Core".to_string(),
             naming_rule: NamingRule::Prompt,
+            protected: true,
             fields: vec![
                 DocFieldMeta {
                     fieldname: "module".to_string(),

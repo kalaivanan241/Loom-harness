@@ -31,7 +31,18 @@ pub const MAX_PRECISION: u32 = 6;
 const MAX_INTEGER_DIGITS: u32 = 12;
 
 /// How a value is rounded to the field's precision.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, ts_rs::TS)]
+#[derive(
+    Debug,
+    Clone,
+    Copy,
+    Default,
+    PartialEq,
+    Eq,
+    Serialize,
+    Deserialize,
+    ts_rs::TS,
+    schemars::JsonSchema,
+)]
 #[serde(rename_all = "snake_case")]
 #[ts(export)]
 pub enum Rounding {

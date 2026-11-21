@@ -3,7 +3,10 @@
   "module": "Core",
   "naming_rule": "prompt",
   "title_field": "full_name",
-  "search_fields": ["full_name", "email"],
+  "search_fields": [
+    "full_name",
+    "email"
+  ],
   "sort_field": "creation",
   "sort_order": "desc",
   "fields": [
@@ -76,5 +79,6 @@
       "write": true,
       "create": true
     }
-  ]
+  ],
+  "protected": true
 }

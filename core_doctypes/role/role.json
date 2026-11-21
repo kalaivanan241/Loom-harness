@@ -49,5 +49,6 @@
       "write": true,
       "create": true
     }
-  ]
+  ],
+  "protected": true
 }

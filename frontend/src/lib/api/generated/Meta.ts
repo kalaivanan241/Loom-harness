@@ -17,4 +17,9 @@ workflow: Workflow | null,
  * Default rounding for this DocType's Currency fields (a field's own
  * `rounding` wins). `None` means half-up. See `crate::money`.
  */
-rounding?: Rounding | null, };
+rounding?: Rounding | null, 
+/**
+ * Protected DocTypes cannot be changed through changesets (and so not
+ * by the AI assistant): core DocTypes and, later, ledgers.
+ */
+protected?: boolean, };

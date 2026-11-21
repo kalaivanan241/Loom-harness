@@ -3,7 +3,7 @@ use serde::{Deserialize, Serialize};
 use crate::error::{LoomError, LoomResult};
 
 /// A workflow defines state transitions for a submittable document.
-#[derive(Debug, Clone, Serialize, Deserialize, ts_rs::TS)]
+#[derive(Debug, Clone, Serialize, Deserialize, ts_rs::TS, schemars::JsonSchema)]
 #[ts(export)]
 pub struct Workflow {
     pub name: String,
@@ -13,7 +13,7 @@ pub struct Workflow {
     pub is_active: bool,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize, ts_rs::TS)]
+#[derive(Debug, Clone, Serialize, Deserialize, ts_rs::TS, schemars::JsonSchema)]
 #[ts(export)]
 pub struct WorkflowState {
     pub state: String,
@@ -22,7 +22,7 @@ pub struct WorkflowState {
     pub allow_edit: Option<String>, // Role that can edit in this state
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize, ts_rs::TS)]
+#[derive(Debug, Clone, Serialize, Deserialize, ts_rs::TS, schemars::JsonSchema)]
 #[ts(export)]
 pub struct WorkflowTransition {
     pub state: String,      // From state
