@@ -1,0 +1,27 @@
+[package]
+name = "loom_mcp"
+version = "0.1.0"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+description = "MCP server exposing Loom's app-building tools"
+
+[[bin]]
+name = "loom-mcp"
+path = "src/main.rs"
+
+[dependencies]
+loom_core.workspace = true
+rmcp = { version = "3.11", default-features = false, features = ["server", "transport-io"] }
+tokio.workspace = true
+sqlx.workspace = true
+serde_json.workspace = true
+tracing.workspace = true
+tracing-subscriber.workspace = true
+anyhow.workspace = true
+clap = { workspace = true, features = ["env"] }
+
+[dev-dependencies]
+rmcp = { version = "3.11", default-features = false, features = ["server", "client", "transport-io", "transport-async-rw"] }
+loom_tests = { path = "../loom_tests" }
+serde_json.workspace = true

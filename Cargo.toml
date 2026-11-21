@@ -7,6 +7,7 @@ members = [
     "crates/loom_print",
     "crates/loom_cli",
     "crates/loom_tests",
+    "crates/loom_mcp",
 ]
 
 [workspace.package]
