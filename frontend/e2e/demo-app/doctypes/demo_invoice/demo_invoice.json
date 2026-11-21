@@ -1,0 +1,14 @@
+{
+  "name": "Demo Invoice", "module": "Demo", "is_submittable": true, "naming_rule": "series", "autoname": "INV-#####",
+  "fields": [
+    { "fieldname": "customer", "label": "Customer", "fieldtype": "Link", "options": "Demo Customer", "reqd": true, "in_list_view": true, "in_standard_filter": true },
+    { "fieldname": "invoice_date", "label": "Date", "fieldtype": "Date", "in_list_view": true },
+    { "fieldname": "cb_1", "fieldtype": "ColumnBreak" },
+    { "fieldname": "status", "label": "Payment", "fieldtype": "Select", "options": "Unpaid\nPaid", "default": "Unpaid", "allow_on_submit": true, "in_list_view": true },
+    { "fieldname": "remarks", "label": "Remarks", "fieldtype": "SmallText", "allow_on_submit": true },
+    { "fieldname": "sb_items", "label": "Items", "fieldtype": "SectionBreak" },
+    { "fieldname": "items", "label": "Items", "fieldtype": "Table", "options": "Demo Invoice Item" },
+    { "fieldname": "grand_total", "label": "Grand Total", "fieldtype": "Currency", "read_only": true, "in_list_view": true }
+  ],
+  "permissions": [ { "role": "System Manager", "read": true, "write": true, "create": true, "delete": true, "submit": true, "cancel": true, "amend": true } ]
+}

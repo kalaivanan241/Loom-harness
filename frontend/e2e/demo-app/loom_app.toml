@@ -1,0 +1,8 @@
+[app]
+name = "demo"
+version = "0.1.0"
+title = "Demo"
+description = "Demo app for UI testing"
+icon = "document"
+color = "#6366F1"
+modules = ["Demo"]

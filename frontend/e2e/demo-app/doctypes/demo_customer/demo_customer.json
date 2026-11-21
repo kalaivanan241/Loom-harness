@@ -1,0 +1,10 @@
+{
+  "name": "Demo Customer", "module": "Demo", "naming_rule": "by_fieldname", "autoname": "customer_name",
+  "title_field": "customer_name",
+  "fields": [
+    { "fieldname": "customer_name", "label": "Customer Name", "fieldtype": "Data", "reqd": true, "in_list_view": true },
+    { "fieldname": "email", "label": "Email", "fieldtype": "Data", "in_list_view": true },
+    { "fieldname": "status", "label": "Status", "fieldtype": "Select", "options": "Active\nInactive", "default": "Active", "in_list_view": true, "in_standard_filter": true }
+  ],
+  "permissions": [ { "role": "System Manager", "read": true, "write": true, "create": true, "delete": true } ]
+}

@@ -1,0 +1,9 @@
+{
+  "name": "Demo Invoice Item", "module": "Demo", "is_child_table": true, "naming_rule": "hash",
+  "fields": [
+    { "fieldname": "item", "label": "Item", "fieldtype": "Data", "reqd": true, "in_list_view": true },
+    { "fieldname": "qty", "label": "Qty", "fieldtype": "Int", "default": 1, "in_list_view": true },
+    { "fieldname": "rate", "label": "Rate", "fieldtype": "Currency", "in_list_view": true },
+    { "fieldname": "amount", "label": "Amount", "fieldtype": "Currency", "read_only": true, "in_list_view": true }
+  ]
+}
