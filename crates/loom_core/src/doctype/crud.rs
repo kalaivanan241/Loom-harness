@@ -484,7 +484,7 @@ fn parse_filters_into(
         for (key, value) in obj {
             check_column(meta, key)?;
             let col = quote_ident(key);
-            match value_to_sql_param(meta, key, value)? {
+            match filter_param(meta, key, value)? {
                 None => where_clauses.push(format!("{} IS NULL", col)),
                 param => {
                     bind_values.push(param);
@@ -548,7 +548,7 @@ fn parse_filters_into(
                 }
                 let mut placeholders = Vec::with_capacity(vals.len());
                 for v in vals {
-                    bind_values.push(value_to_sql_param(meta, field, v)?);
+                    bind_values.push(filter_param(meta, field, v)?);
                     placeholders.push(format!("${}{}", bind_values.len(), cast));
                 }
                 where_clauses.push(format!(
@@ -562,9 +562,9 @@ fn parse_filters_into(
                 let range = value.as_array().filter(|r| r.len() == 2).ok_or_else(|| {
                     LoomError::Validation(format!("Filter '{}' between needs [low, high]", field))
                 })?;
-                bind_values.push(value_to_sql_param(meta, field, &range[0])?);
+                bind_values.push(filter_param(meta, field, &range[0])?);
                 let lo = bind_values.len();
-                bind_values.push(value_to_sql_param(meta, field, &range[1])?);
+                bind_values.push(filter_param(meta, field, &range[1])?);
                 let hi = bind_values.len();
                 where_clauses.push(format!(
                     "{} BETWEEN ${}{} AND ${}{}",
@@ -581,7 +581,7 @@ fn parse_filters_into(
                 ));
             }
             _ => {
-                bind_values.push(value_to_sql_param(meta, field, value)?);
+                bind_values.push(filter_param(meta, field, value)?);
                 where_clauses.push(format!(
                     "{} {} ${}{}",
                     col,
@@ -676,6 +676,59 @@ pub fn normalize_row(meta: &Meta, row: &mut Value) {
             }
         }
     }
+}
+
+/// Relative dates usable as filter values on Date/Datetime fields, so a
+/// saved filter (a dashboard's "this month") keeps meaning the same thing:
+/// `@today`, `@yesterday`, `@tomorrow`, `@week_start`, `@month_start`,
+/// `@month_end`, `@year_start`, `@year_end`, and `@today-30` / `@today+7`
+/// (days).
+pub fn resolve_date_token(token: &str, today: chrono::NaiveDate) -> Option<String> {
+    use chrono::{Datelike, Duration, NaiveDate};
+    let t = token.strip_prefix('@')?;
+    let d = match t {
+        "today" => today,
+        "yesterday" => today - Duration::days(1),
+        "tomorrow" => today + Duration::days(1),
+        "week_start" => today - Duration::days(today.weekday().num_days_from_monday() as i64),
+        "month_start" => today.with_day(1)?,
+        "month_end" => {
+            let (y, m) = if today.month() == 12 {
+                (today.year() + 1, 1)
+            } else {
+                (today.year(), today.month() + 1)
+            };
+            NaiveDate::from_ymd_opt(y, m, 1)? - Duration::days(1)
+        }
+        "year_start" => NaiveDate::from_ymd_opt(today.year(), 1, 1)?,
+        "year_end" => NaiveDate::from_ymd_opt(today.year(), 12, 31)?,
+        _ => {
+            let rest = t.strip_prefix("today")?;
+            let days: i64 = rest.parse().ok()?;
+            today + Duration::days(days)
+        }
+    };
+    Some(d.format("%Y-%m-%d").to_string())
+}
+
+fn is_date_column(meta: &Meta, key: &str) -> bool {
+    matches!(key, "creation" | "modified")
+        || meta
+            .get_field(key)
+            .is_some_and(|f| matches!(f.fieldtype, FieldType::Date | FieldType::Datetime))
+}
+
+/// Filter values: like `value_to_sql_param`, plus relative date tokens on
+/// date columns.
+fn filter_param(meta: &Meta, key: &str, value: &Value) -> LoomResult<Option<String>> {
+    if let Some(token) = value.as_str().filter(|s| s.starts_with('@')) {
+        if is_date_column(meta, key) {
+            return resolve_date_token(token, chrono::Local::now().date_naive())
+                .map(Some)
+                .ok_or_else(|| LoomError::Validation(format!("Unknown date '{}'", token)));
+        }
+    }
+    value_to_sql_param(meta, key, value)
 }
 
 /// Render a JSON value as text for a LIKE pattern or a text column.
@@ -1012,4 +1065,29 @@ pub fn build_order_by(meta: &Meta, input: &str) -> LoomResult<String> {
         return Ok("\"modified\" DESC".to_string());
     }
     Ok(parts.join(", "))
+}
+
+#[cfg(test)]
+mod date_token_tests {
+    use super::resolve_date_token;
+    use chrono::NaiveDate;
+
+    #[test]
+    fn tokens() {
+        let d = NaiveDate::from_ymd_opt(2026, 2, 18).unwrap(); // a Wednesday
+        let r = |t: &str| resolve_date_token(t, d);
+        assert_eq!(r("@today").as_deref(), Some("2026-02-18"));
+        assert_eq!(r("@month_start").as_deref(), Some("2026-02-01"));
+        assert_eq!(r("@month_end").as_deref(), Some("2026-02-28"));
+        assert_eq!(r("@week_start").as_deref(), Some("2026-02-16"));
+        assert_eq!(r("@year_end").as_deref(), Some("2026-12-31"));
+        assert_eq!(r("@today-30").as_deref(), Some("2026-01-19"));
+        assert_eq!(r("@today+7").as_deref(), Some("2026-02-25"));
+        assert_eq!(r("@someday"), None);
+        let dec = NaiveDate::from_ymd_opt(2026, 12, 5).unwrap();
+        assert_eq!(
+            resolve_date_token("@month_end", dec).as_deref(),
+            Some("2026-12-31")
+        );
+    }
 }
