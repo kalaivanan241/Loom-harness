@@ -199,6 +199,20 @@ pub async fn migrate_system_tables(pool: &PgPool) -> LoomResult<()> {
     .await
     .ok();
 
+    // __test_data: records created by the assistant as sample/test data
+    sqlx::query(
+        "CREATE TABLE IF NOT EXISTS \"__test_data\" (
+            doctype VARCHAR(140) NOT NULL,
+            docname VARCHAR(140) NOT NULL,
+            created_by VARCHAR(140) NOT NULL,
+            created TIMESTAMP DEFAULT NOW(),
+            PRIMARY KEY (doctype, docname)
+        )",
+    )
+    .execute(pool)
+    .await
+    .map_err(|e| LoomError::Internal(format!("Failed to create __test_data table: {}", e)))?;
+
     // __activity: stores document activity / audit trail
     sqlx::query(
         "CREATE TABLE IF NOT EXISTS \"__activity\" (
