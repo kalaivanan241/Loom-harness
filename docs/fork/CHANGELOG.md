@@ -3,6 +3,29 @@
 All changes on top of upstream Loom (`08d59c2`, AGPL-3.0, by Shridar
 Patil). Newest phase first.
 
+## Phase 3 — AI building layer (in progress)
+
+Done:
+- `Meta.protected` and JSON Schemas (schemars) for DocType metadata.
+- Migrations plan their SQL before running it (used for previews).
+- Changesets (`loom_core::changeset`, core `Changeset` DocType): typed
+  operations, validation, diff + SQL preview, destructive-change flags,
+  script tests on a rolled-back transaction, approve (tests must pass) →
+  apply in one transaction with snapshot → rollback. 4 integration tests.
+- Tool layer (`loom_core::ai`): 13 schema-validated tools acting as the
+  calling user.
+
+Left:
+- Tests for the tool layer.
+- Changeset API routes and registry reload on `loom_meta_changed`.
+- Assistant: LLM provider trait, Anthropic Messages API (streaming),
+  agent loop with token/tool-call/cost limits, versioned prompts in
+  `crates/loom_api/prompts/`, session logging, replay provider, mocked
+  end-to-end gym test.
+- `crates/loom_mcp` (rmcp server over the same tools) + Claude Desktop config.
+- Chat panel and changeset card in the frontend.
+- Phase 4 (docs, `examples/gym`, benchmarks, security review).
+
 ## Phase 2 — React + shadcn/ui frontend
 
 - New desk in `frontend/`: React 19, Vite, strict TypeScript, Tailwind v4,
