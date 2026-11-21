@@ -74,6 +74,8 @@ pub fn build_router(state: AppState, frontend_dir: Option<String>) -> Router {
             "/api/resource/:doctype/:name/amend",
             post(resource::amend_doc),
         )
+        // Counts and sums for dashboards
+        .route("/api/aggregate/:doctype", get(resource::aggregate))
         // DocType meta
         .route("/api/doctype/:name", get(doctype::get_meta))
         .route("/api/doctype/:name/export", post(doctype::export_meta))

@@ -409,6 +409,80 @@ pub async fn cancel_doc(
     Ok(Json(json!({ "data": doc })))
 }
 
+#[derive(Debug, Deserialize)]
+pub struct AggregateParams {
+    pub filters: Option<String>,
+    pub group_by: Option<String>,
+    /// `count` (default) or `sum`
+    pub aggregate: Option<String>,
+    /// The field to sum
+    pub field: Option<String>,
+}
+
+/// GET /api/aggregate/:doctype — count or sum, optionally grouped.
+///
+/// Without `group_by`: `{"data": {"value": "42"}}`. With it:
+/// `{"data": [{"key": "Open", "value": "12"}, ...]}`. Values are exact
+/// decimal strings.
+pub async fn aggregate(
+    State(state): State<AppState>,
+    Extension(ctx): Extension<RequestContext>,
+    Path(doctype): Path<String>,
+    Query(params): Query<AggregateParams>,
+) -> Result<Json<Value>, (StatusCode, Json<Value>)> {
+    let meta = state
+        .cache
+        .get_effective_meta(&state.registry, &state.pool, &doctype)
+        .await
+        .map_err(|e| (StatusCode::NOT_FOUND, Json(json!({"error": e.to_string()}))))?;
+    let filters: Option<Value> = match params.filters.as_deref() {
+        Some(f) => Some(serde_json::from_str(f).map_err(|_| {
+            (
+                StatusCode::BAD_REQUEST,
+                Json(json!({"error": "filters must be JSON"})),
+            )
+        })?),
+        None => None,
+    };
+    let agg = match params.aggregate.as_deref() {
+        None | Some("count") => loom_core::doctype::crud::Aggregate::Count,
+        Some("sum") => loom_core::doctype::crud::Aggregate::Sum,
+        Some(other) => {
+            return Err((
+                StatusCode::BAD_REQUEST,
+                Json(json!({"error": format!("Unknown aggregate '{}': use count or sum", other)})),
+            ))
+        }
+    };
+    let mut conn = super::conn(&state.pool).await?;
+    let rows = controller::aggregate_in(
+        &mut conn,
+        &ctx,
+        &meta,
+        filters.as_ref(),
+        params.group_by.as_deref(),
+        agg,
+        params.field.as_deref(),
+    )
+    .await
+    .map_err(|e| error_response(&e))?;
+
+    if params.group_by.is_some() {
+        let data: Vec<Value> = rows
+            .into_iter()
+            .map(|(key, value)| json!({ "key": key, "value": value }))
+            .collect();
+        Ok(Json(json!({ "data": data })))
+    } else {
+        let value = rows
+            .into_iter()
+            .next()
+            .map(|(_, v)| v)
+            .unwrap_or_else(|| "0".into());
+        Ok(Json(json!({ "data": { "value": value } })))
+    }
+}
+
 /// POST /api/resource/:doctype/:name/amend — copy a cancelled document into a new draft
 pub async fn amend_doc(
     State(state): State<AppState>,

@@ -337,6 +337,50 @@ pub async fn count_in(
     crud::get_count(conn, meta, effective.as_ref().or(filters)).await
 }
 
+/// Aggregate on `conn` with the same permission rules as [`get_list_in`];
+/// grouping or summing a field the user cannot read is refused.
+pub async fn aggregate_in(
+    conn: &mut PgConnection,
+    ctx: &RequestContext,
+    meta: &Meta,
+    filters: Option<&Value>,
+    group_by: Option<&str>,
+    agg: crud::Aggregate,
+    field: Option<&str>,
+) -> LoomResult<Vec<(Value, String)>> {
+    let mut effective: Option<Value> = None;
+    if !ctx.ignore_permissions() {
+        check_permission(meta, None, PermType::Read, &ctx.user, &ctx.roles)?;
+        let read_levels = allowed_permlevels(meta, PermType::Read, &ctx.roles);
+        for name in [group_by, field].into_iter().flatten() {
+            if let Some(f) = meta.get_field(name) {
+                if !read_levels.contains(&f.permlevel) {
+                    return Err(LoomError::PermissionDenied(format!(
+                        "No read permission for field '{}'",
+                        name
+                    )));
+                }
+            }
+        }
+        effective = restricted_filters(conn, ctx, meta, filters).await?;
+        if crate::perms::requires_owner(meta, PermType::Read, &ctx.user, &ctx.roles) {
+            effective = Some(with_filter(
+                effective.as_ref().or(filters),
+                serde_json::json!(["owner", "=", ctx.user]),
+            ));
+        }
+    }
+    crud::aggregate(
+        conn,
+        meta,
+        effective.as_ref().or(filters),
+        group_by,
+        agg,
+        field,
+    )
+    .await
+}
+
 /// `filters` (object, array or none) plus one more `[field, op, value]`.
 fn with_filter(filters: Option<&Value>, extra: Value) -> Value {
     let mut all: Vec<Value> = match filters {

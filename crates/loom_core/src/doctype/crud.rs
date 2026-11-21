@@ -375,6 +375,84 @@ pub async fn get_count(
     Ok(count)
 }
 
+/// What to compute per group (or over all matching rows).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Aggregate {
+    Count,
+    /// Sum of a number field.
+    Sum,
+}
+
+/// Count or sum documents matching `filters`, optionally grouped by a
+/// column. Values are exact decimal strings. Groups are ordered by value,
+/// largest first, at most 100.
+pub async fn aggregate(
+    conn: &mut PgConnection,
+    meta: &Meta,
+    filters: Option<&Value>,
+    group_by: Option<&str>,
+    agg: Aggregate,
+    field: Option<&str>,
+) -> LoomResult<Vec<(Value, String)>> {
+    let value_expr = match agg {
+        Aggregate::Count => "COUNT(*)".to_string(),
+        Aggregate::Sum => {
+            let field = field.ok_or_else(|| {
+                LoomError::Validation("aggregate=sum needs a field to sum".into())
+            })?;
+            check_column(meta, field)?;
+            let numeric = meta.get_field(field).is_some_and(|f| {
+                matches!(
+                    f.fieldtype,
+                    FieldType::Int | FieldType::Float | FieldType::Currency | FieldType::Percent
+                )
+            });
+            if !numeric {
+                return Err(LoomError::Validation(format!(
+                    "'{}' is not a number field",
+                    field
+                )));
+            }
+            format!("COALESCE(SUM({}), 0)", quote_ident(field))
+        }
+    };
+    let key_expr = match group_by {
+        Some(g) => {
+            check_column(meta, g)?;
+            format!("to_jsonb({})", quote_ident(g))
+        }
+        None => "'null'::jsonb".to_string(),
+    };
+
+    let mut sql = format!(
+        "SELECT {} AS k, ({})::text AS v FROM {}",
+        key_expr,
+        value_expr,
+        quote_ident(&meta.table_name())
+    );
+    let mut bind_values: Vec<Option<String>> = Vec::new();
+    if let Some(filters) = filters {
+        let mut where_clauses = Vec::new();
+        parse_filters_into(filters, meta, &mut bind_values, &mut where_clauses)?;
+        if !where_clauses.is_empty() {
+            sql.push_str(" WHERE ");
+            sql.push_str(&where_clauses.join(" AND "));
+        }
+    }
+    if group_by.is_some() {
+        sql.push_str(&format!(
+            " GROUP BY 1 ORDER BY {} DESC LIMIT 100",
+            value_expr
+        ));
+    }
+
+    let mut query = sqlx::query_as::<_, (Value, String)>(&sql);
+    for val in &bind_values {
+        query = query.bind(val);
+    }
+    Ok(query.fetch_all(&mut *conn).await?)
+}
+
 /// Check if a document exists.
 pub async fn exists(conn: &mut PgConnection, meta: &Meta, filters: &Value) -> LoomResult<bool> {
     let count = get_count(conn, meta, Some(filters)).await?;
