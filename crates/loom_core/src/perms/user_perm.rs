@@ -49,6 +49,50 @@ pub async fn get_user_permissions(
         .collect())
 }
 
+/// Whether a single document is visible under the user's permissions: for
+/// each restricted DocType, the document itself (if it is that DocType) or
+/// every Link field pointing at it must hold an allowed value. Empty links
+/// are allowed.
+pub fn doc_allowed_by_user_perms(
+    meta: &Meta,
+    user_perms: &[UserPermission],
+    doc: &serde_json::Value,
+) -> bool {
+    let mut allowed: std::collections::HashMap<&str, Vec<&str>> = std::collections::HashMap::new();
+    for perm in user_perms {
+        let applies = match &perm.applicable_for {
+            Some(dt) => dt == &meta.name,
+            None => true,
+        };
+        if applies {
+            allowed
+                .entry(perm.allow.as_str())
+                .or_default()
+                .push(perm.for_value.as_str());
+        }
+    }
+    for (restricted, values) in &allowed {
+        if *restricted == meta.name {
+            let id = doc.get("id").and_then(|v| v.as_str()).unwrap_or("");
+            if !values.contains(&id) {
+                return false;
+            }
+            continue;
+        }
+        for field in meta
+            .fields
+            .iter()
+            .filter(|f| f.fieldtype == FieldType::Link && f.options.as_deref() == Some(*restricted))
+        {
+            match doc.get(&field.fieldname).and_then(|v| v.as_str()) {
+                Some(v) if !v.is_empty() && !values.contains(&v) => return false,
+                _ => {}
+            }
+        }
+    }
+    true
+}
+
 /// Build additional WHERE clauses that enforce User Permissions on a get_list query.
 ///
 /// For each Link field in the DocType that points to a restricted DocType,

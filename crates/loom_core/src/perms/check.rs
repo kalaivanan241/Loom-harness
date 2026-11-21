@@ -21,6 +21,12 @@ pub fn has_permission(
     }
 
     for perm in &meta.permissions {
+        // Document-level access comes from level-0 rules; higher levels only
+        // control which fields are visible or writable.
+        if perm.permlevel != 0 {
+            continue;
+        }
+
         // Check if user has this role
         if !user_roles.iter().any(|r| r == &perm.role) {
             continue;
@@ -46,6 +52,24 @@ pub fn has_permission(
     }
 
     false
+}
+
+/// Whether every level-0 rule that gives this user `ptype` is an
+/// `if_owner` rule — i.e. the user may only see their own documents. Lists
+/// then filter on `owner`.
+pub fn requires_owner(meta: &Meta, ptype: PermType, user: &str, user_roles: &[String]) -> bool {
+    if user == "Administrator" || user_roles.iter().any(|r| r == "Administrator") {
+        return false;
+    }
+    let mut granting = meta.permissions.iter().filter(|p| {
+        p.permlevel == 0 && perm_grants(p, ptype) && user_roles.iter().any(|r| r == &p.role)
+    });
+    let mut any = false;
+    let all_owner = granting.all(|p| {
+        any = true;
+        p.if_owner
+    });
+    any && all_owner
 }
 
 /// Check permission and return an error if denied.

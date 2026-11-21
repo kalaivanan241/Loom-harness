@@ -111,7 +111,10 @@ pub async fn run(args: ServeArgs) -> anyhow::Result<()> {
     // so we just pass a placeholder engine for the constructor.
     let engine = Arc::new(create_engine());
     let cache = ScriptCache::new();
-    let hook_runner = Arc::new(RhaiHookRunner::new(engine, cache));
+    let limits = crate::site_config::load_site_config(args.site.as_deref())
+        .map(|c| c.script_limits())
+        .unwrap_or_default();
+    let hook_runner = Arc::new(RhaiHookRunner::new(engine, cache).with_limits(limits));
 
     // Load scripts from database (installed via install-app)
     let db_script_count = hook_runner.load_scripts_from_database(&pool).await?;

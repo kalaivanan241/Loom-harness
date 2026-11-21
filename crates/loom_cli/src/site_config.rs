@@ -10,6 +10,33 @@ pub struct SiteConfig {
     pub db_user: Option<String>,
     pub db_password: Option<String>,
     pub developer_mode: Option<bool>,
+
+    /// Let scripts shipped in app files call `loom_db_sql` (read-only).
+    /// Off by default; never available to scripts stored in the database.
+    pub allow_script_sql: Option<bool>,
+    /// Wall-clock limit per script run, in milliseconds (default 5000).
+    pub script_timeout_ms: Option<u64>,
+    /// Rhai operation limit per script run (default 1,000,000).
+    pub script_max_operations: Option<u64>,
+    /// Database calls per script run (default 100).
+    pub script_max_db_calls: Option<u32>,
+}
+
+impl SiteConfig {
+    /// Script limits from this config, falling back to the defaults.
+    pub fn script_limits(&self) -> loom_core::script::ScriptLimits {
+        let d = loom_core::script::ScriptLimits::default();
+        loom_core::script::ScriptLimits {
+            allow_sql: self.allow_script_sql.unwrap_or(d.allow_sql),
+            timeout: self
+                .script_timeout_ms
+                .map(std::time::Duration::from_millis)
+                .unwrap_or(d.timeout),
+            max_operations: self.script_max_operations.unwrap_or(d.max_operations),
+            max_db_calls: self.script_max_db_calls.unwrap_or(d.max_db_calls),
+            ..d
+        }
+    }
 }
 
 impl SiteConfig {

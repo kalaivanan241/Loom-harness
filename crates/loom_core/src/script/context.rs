@@ -100,7 +100,7 @@ fn register_session_api(engine: &mut Engine, who: &ScriptIdentity) {
 // DB reads
 // =========================================================================
 
-fn register_db_read_api(engine: &mut Engine, client: &DbClient, _who: &ScriptIdentity) {
+fn register_db_read_api(engine: &mut Engine, client: &DbClient, who: &ScriptIdentity) {
     let c = client.clone();
     engine.register_fn(
         "loom_db_get_doc",
@@ -162,17 +162,32 @@ fn register_db_read_api(engine: &mut Engine, client: &DbClient, _who: &ScriptIde
         },
     );
 
-    let c = client.clone();
-    engine.register_fn(
-        "loom_db_sql",
-        move |query: &str, params: Dynamic| -> RhaiResult<Dynamic> {
-            c.call(DbRequest::Sql {
-                query: query.into(),
-                params: to_json(&params),
-            })
-            .map(|r| r.into_dynamic())
-        },
-    );
+    // Raw SQL bypasses permissions, so it is only registered for app-file
+    // scripts on sites that set `allow_script_sql`; everyone else gets an
+    // error explaining what to use instead.
+    if who.trust == ScriptTrust::App && who.allow_sql {
+        let c = client.clone();
+        engine.register_fn(
+            "loom_db_sql",
+            move |query: &str, params: Dynamic| -> RhaiResult<Dynamic> {
+                c.call(DbRequest::Sql {
+                    query: query.into(),
+                    params: to_json(&params),
+                })
+                .map(|r| r.into_dynamic())
+            },
+        );
+    } else {
+        engine.register_fn(
+            "loom_db_sql",
+            |_query: &str, _params: Dynamic| -> RhaiResult<Dynamic> {
+                Err(script_error(
+                    "loom_db_sql is disabled: use loom_db_get_all or loom_db_get_value, \
+                     which apply permissions",
+                ))
+            },
+        );
+    }
 }
 
 // =========================================================================

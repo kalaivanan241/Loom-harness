@@ -74,6 +74,29 @@ async fn run(
     hooks.run_hook(event, &meta.name, doc, ctx, conn).await
 }
 
+/// Check role permission and row-level user permissions for one document.
+async fn check_doc_access(
+    conn: &mut PgConnection,
+    ctx: &RequestContext,
+    meta: &Meta,
+    doc: &Value,
+    ptype: PermType,
+) -> LoomResult<()> {
+    if ctx.ignore_permissions() {
+        return Ok(());
+    }
+    check_permission(meta, Some(doc), ptype, &ctx.user, &ctx.roles)?;
+    let user_perms = crate::perms::get_user_permissions(conn, &ctx.user).await?;
+    if !crate::perms::doc_allowed_by_user_perms(meta, &user_perms, doc) {
+        return Err(LoomError::PermissionDenied(format!(
+            "No {} permission for this {}",
+            ptype.as_str(),
+            meta.name
+        )));
+    }
+    Ok(())
+}
+
 fn strip_for_reader(ctx: &RequestContext, meta: &Meta, doc: &mut Value) {
     if !ctx.ignore_permissions() {
         let read_levels = allowed_permlevels(meta, PermType::Read, &ctx.roles);
@@ -230,10 +253,7 @@ pub async fn get_in(
     name: &str,
 ) -> LoomResult<Value> {
     let mut doc = crud::get_doc(conn, meta, name).await?;
-
-    if !ctx.ignore_permissions() {
-        check_permission(meta, Some(&doc), PermType::Read, &ctx.user, &ctx.roles)?;
-    }
+    check_doc_access(conn, ctx, meta, &doc, PermType::Read).await?;
 
     child::load_children(conn, meta, &mut doc, &ctx.registry).await?;
     strip_for_reader(ctx, meta, &mut doc);
@@ -267,6 +287,17 @@ pub async fn get_list_in(
     } else {
         restricted_filters(conn, ctx, meta, args.filters).await?
     };
+    // Users whose read access is if_owner-only see only their own documents.
+    let merged = if !ctx.ignore_permissions()
+        && crate::perms::requires_owner(meta, PermType::Read, &ctx.user, &ctx.roles)
+    {
+        Some(with_filter(
+            merged.as_ref().or(args.filters),
+            serde_json::json!(["owner", "=", ctx.user]),
+        ))
+    } else {
+        merged
+    };
     let effective = ListArgs {
         filters: merged.as_ref().or(args.filters),
         ..*args
@@ -282,6 +313,42 @@ pub async fn get_list_in(
     }
 
     Ok(docs)
+}
+
+/// Count documents on `conn` with the same permission rules as
+/// [`get_list_in`].
+pub async fn count_in(
+    conn: &mut PgConnection,
+    ctx: &RequestContext,
+    meta: &Meta,
+    filters: Option<&Value>,
+) -> LoomResult<i64> {
+    if ctx.ignore_permissions() {
+        return crud::get_count(conn, meta, filters).await;
+    }
+    check_permission(meta, None, PermType::Read, &ctx.user, &ctx.roles)?;
+    let mut effective = restricted_filters(conn, ctx, meta, filters).await?;
+    if crate::perms::requires_owner(meta, PermType::Read, &ctx.user, &ctx.roles) {
+        effective = Some(with_filter(
+            effective.as_ref().or(filters),
+            serde_json::json!(["owner", "=", ctx.user]),
+        ));
+    }
+    crud::get_count(conn, meta, effective.as_ref().or(filters)).await
+}
+
+/// `filters` (object, array or none) plus one more `[field, op, value]`.
+fn with_filter(filters: Option<&Value>, extra: Value) -> Value {
+    let mut all: Vec<Value> = match filters {
+        Some(Value::Array(a)) => a.clone(),
+        Some(Value::Object(o)) => o
+            .iter()
+            .map(|(k, v)| serde_json::json!([k, "=", v]))
+            .collect(),
+        _ => Vec::new(),
+    };
+    all.push(extra);
+    Value::Array(all)
 }
 
 /// Merge the caller's filters with the user's row-level restrictions.
@@ -394,14 +461,8 @@ pub async fn update_in(
     // same document queue up instead of overwriting each other's child rows.
     let mut existing = crud::get_doc_for_update(conn, meta, name).await?;
 
+    check_doc_access(conn, ctx, meta, &existing, PermType::Write).await?;
     if !ctx.ignore_permissions() {
-        check_permission(
-            meta,
-            Some(&existing),
-            PermType::Write,
-            &ctx.user,
-            &ctx.roles,
-        )?;
         let write_levels = allowed_permlevels(meta, PermType::Write, &ctx.roles);
         check_write_permlevels(doc, meta, &write_levels)?;
     }
@@ -552,9 +613,7 @@ pub async fn delete_in(
     hooks: &dyn HookRunner,
 ) -> LoomResult<()> {
     let mut doc = crud::get_doc_for_update(conn, meta, name).await?;
-    if !ctx.ignore_permissions() {
-        check_permission(meta, Some(&doc), PermType::Delete, &ctx.user, &ctx.roles)?;
-    }
+    check_doc_access(conn, ctx, meta, &doc, PermType::Delete).await?;
     if docstatus_of(&doc) == 1 {
         return Err(LoomError::Validation(format!(
             "{} {} is submitted; cancel it before deleting",
@@ -625,9 +684,7 @@ pub async fn submit_in(
     ensure_submittable(meta)?;
     let mut doc = crud::get_doc_for_update(conn, meta, name).await?;
 
-    if !ctx.ignore_permissions() {
-        check_permission(meta, Some(&doc), PermType::Submit, &ctx.user, &ctx.roles)?;
-    }
+    check_doc_access(conn, ctx, meta, &doc, PermType::Submit).await?;
 
     let docstatus = docstatus_of(&doc);
     if docstatus != 0 {
@@ -709,9 +766,7 @@ pub async fn cancel_in(
     ensure_submittable(meta)?;
     let mut doc = crud::get_doc_for_update(conn, meta, name).await?;
 
-    if !ctx.ignore_permissions() {
-        check_permission(meta, Some(&doc), PermType::Cancel, &ctx.user, &ctx.roles)?;
-    }
+    check_doc_access(conn, ctx, meta, &doc, PermType::Cancel).await?;
 
     let docstatus = docstatus_of(&doc);
     if docstatus != 1 {
@@ -790,15 +845,7 @@ pub async fn amend_in(
 ) -> LoomResult<Value> {
     ensure_submittable(meta)?;
     let mut original = crud::get_doc_for_update(conn, meta, name).await?;
-    if !ctx.ignore_permissions() {
-        check_permission(
-            meta,
-            Some(&original),
-            PermType::Amend,
-            &ctx.user,
-            &ctx.roles,
-        )?;
-    }
+    check_doc_access(conn, ctx, meta, &original, PermType::Amend).await?;
     if docstatus_of(&original) != 2 {
         return Err(LoomError::Validation(format!(
             "Cannot amend {}: only cancelled documents can be amended",
