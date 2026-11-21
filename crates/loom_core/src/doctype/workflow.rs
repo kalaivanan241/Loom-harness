@@ -3,7 +3,8 @@ use serde::{Deserialize, Serialize};
 use crate::error::{LoomError, LoomResult};
 
 /// A workflow defines state transitions for a submittable document.
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize, ts_rs::TS)]
+#[ts(export)]
 pub struct Workflow {
     pub name: String,
     pub document_type: String,
@@ -12,7 +13,8 @@ pub struct Workflow {
     pub is_active: bool,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize, ts_rs::TS)]
+#[ts(export)]
 pub struct WorkflowState {
     pub state: String,
     pub doc_status: u8, // 0, 1, or 2
@@ -20,7 +22,8 @@ pub struct WorkflowState {
     pub allow_edit: Option<String>, // Role that can edit in this state
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize, ts_rs::TS)]
+#[ts(export)]
 pub struct WorkflowTransition {
     pub state: String,      // From state
     pub action: String,     // e.g., "Approve", "Reject"

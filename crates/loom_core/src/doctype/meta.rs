@@ -1,7 +1,8 @@
 use serde::{Deserialize, Serialize};
 
 /// Complete metadata for a DocType — the central data model definition.
-#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+#[derive(Debug, Clone, Serialize, Deserialize, Default, ts_rs::TS)]
+#[ts(export)]
 pub struct Meta {
     pub name: String,
     pub module: String,
@@ -47,7 +48,8 @@ pub struct Meta {
 }
 
 /// Metadata for a single field within a DocType.
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize, ts_rs::TS)]
+#[ts(export)]
 pub struct DocFieldMeta {
     pub fieldname: String,
     #[serde(default)]
@@ -122,7 +124,8 @@ pub struct DocFieldMeta {
 }
 
 /// Permission rule for a DocType.
-#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+#[derive(Debug, Clone, Serialize, Deserialize, Default, ts_rs::TS)]
+#[ts(export)]
 pub struct DocPermMeta {
     pub role: String,
     #[serde(default)]
@@ -156,7 +159,8 @@ pub struct DocPermMeta {
 }
 
 /// All supported field types.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ts_rs::TS)]
+#[ts(export)]
 pub enum FieldType {
     Data,
     Link,
@@ -241,8 +245,9 @@ impl FieldType {
 }
 
 /// Rules for generating the `id` (primary key) of a document.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, ts_rs::TS)]
 #[serde(rename_all = "snake_case")]
+#[ts(export)]
 pub enum NamingRule {
     #[default]
     Autoincrement,

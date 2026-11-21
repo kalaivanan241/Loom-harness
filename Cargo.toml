@@ -35,6 +35,9 @@ toml = "0.8"
 # Scripting
 rhai = { version = "1", features = ["sync", "serde", "decimal"] }
 
+# TypeScript bindings for the frontend (MIT)
+ts-rs = { version = "12", features = ["serde-json-impl"] }
+
 # Exact decimals for Currency fields (MIT)
 rust_decimal = { version = "1.36", features = ["maths"] }
 
