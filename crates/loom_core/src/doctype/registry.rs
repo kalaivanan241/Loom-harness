@@ -21,6 +21,13 @@ impl DocTypeRegistry {
         }
     }
 
+    /// An independent copy (changes to it do not affect this registry).
+    pub async fn deep_clone(&self) -> Self {
+        Self {
+            inner: Arc::new(RwLock::new(self.inner.read().await.clone())),
+        }
+    }
+
     /// Register a DocType in the registry.
     pub async fn register(&self, meta: Meta) {
         let name = meta.name.clone();

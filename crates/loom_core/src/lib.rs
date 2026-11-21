@@ -1,3 +1,4 @@
+pub mod changeset;
 pub mod context;
 pub mod db;
 pub mod doctype;
