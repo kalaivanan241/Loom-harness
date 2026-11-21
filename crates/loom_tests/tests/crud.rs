@@ -211,12 +211,7 @@ async fn test_get_list_basic() {
     let list = crud::get_list(
         &mut db.pool.acquire().await.unwrap(),
         &meta,
-        None,
-        None,
-        None,
-        None,
-        None,
-        None,
+        &loom_core::doctype::crud::ListArgs::default(),
     )
     .await
     .unwrap();
@@ -253,12 +248,10 @@ async fn test_get_list_with_filters() {
     let list = crud::get_list(
         &mut db.pool.acquire().await.unwrap(),
         &meta,
-        Some(&filters),
-        None,
-        None,
-        None,
-        None,
-        None,
+        &loom_core::doctype::crud::ListArgs {
+            filters: Some(&filters),
+            ..Default::default()
+        },
     )
     .await
     .unwrap();
@@ -308,12 +301,10 @@ async fn test_get_list_array_filters() {
     let list = crud::get_list(
         &mut db.pool.acquire().await.unwrap(),
         &meta,
-        Some(&filters),
-        None,
-        None,
-        None,
-        None,
-        None,
+        &loom_core::doctype::crud::ListArgs {
+            filters: Some(&filters),
+            ..Default::default()
+        },
     )
     .await
     .unwrap();
@@ -342,12 +333,11 @@ async fn test_get_list_pagination() {
     let page1 = crud::get_list(
         &mut db.pool.acquire().await.unwrap(),
         &meta,
-        None,
-        None,
-        Some("id ASC"),
-        Some(2),
-        None,
-        None,
+        &loom_core::doctype::crud::ListArgs {
+            order_by: Some("id ASC"),
+            limit: Some(2),
+            ..Default::default()
+        },
     )
     .await
     .unwrap();
@@ -357,12 +347,12 @@ async fn test_get_list_pagination() {
     let page2 = crud::get_list(
         &mut db.pool.acquire().await.unwrap(),
         &meta,
-        None,
-        None,
-        Some("id ASC"),
-        Some(2),
-        Some(2),
-        None,
+        &loom_core::doctype::crud::ListArgs {
+            order_by: Some("id ASC"),
+            limit: Some(2),
+            offset: Some(2),
+            ..Default::default()
+        },
     )
     .await
     .unwrap();
@@ -403,12 +393,10 @@ async fn test_get_list_search() {
     let list = crud::get_list(
         &mut db.pool.acquire().await.unwrap(),
         &meta,
-        None,
-        None,
-        None,
-        None,
-        None,
-        Some("Apple"),
+        &loom_core::doctype::crud::ListArgs {
+            search: Some("Apple"),
+            ..Default::default()
+        },
     )
     .await
     .unwrap();

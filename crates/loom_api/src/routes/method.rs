@@ -1,5 +1,3 @@
-use std::sync::Arc;
-
 use axum::{
     extract::{Extension, Path, State},
     http::StatusCode,
@@ -9,6 +7,8 @@ use rhai::{Dynamic, Scope};
 use serde_json::{json, Value};
 
 use loom_core::context::RequestContext;
+use loom_core::script::runtime::limited_engine;
+use loom_core::script::{register_db_api, run_with_db, ScriptEnv, ScriptIdentity, ScriptTrust};
 
 use crate::server::AppState;
 
@@ -34,6 +34,13 @@ pub async fn call_method(
         }
     };
 
+    if !is_plain_name(&app_name) || !is_plain_name(&method_name) {
+        return Err((
+            StatusCode::BAD_REQUEST,
+            Json(json!({"error": "App and method names may only contain a-z, 0-9 and _"})),
+        ));
+    }
+
     // Look for the script file
     let script_path = format!("apps/{}/api/{}.rhai", app_name, method_name);
     let source = std::fs::read_to_string(&script_path).map_err(|_| {
@@ -43,27 +50,17 @@ pub async fn call_method(
         )
     })?;
 
-    // Create engine with full loom API registered
-    let mut engine = loom_core::script::create_engine();
-    loom_core::script::api::register_loom_api(&mut engine);
-    loom_core::script::register_db_api(
-        &mut engine,
-        Arc::new(state.pool.clone()),
-        state.registry.clone(),
-        ctx.user.clone(),
-        ctx.roles.clone(),
-    );
-
-    let ast = engine.compile(&source).map_err(|e| {
-        (
-            StatusCode::INTERNAL_SERVER_ERROR,
-            Json(json!({"error": format!("Script compile error: {}", e)})),
-        )
-    })?;
+    let ast = loom_core::script::create_engine()
+        .compile(&source)
+        .map_err(|e| {
+            (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                Json(json!({"error": format!("Script compile error: {}", e)})),
+            )
+        })?;
 
     // Check that the script has a `main` function
-    let has_main = ast.iter_functions().any(|f| f.name == "main");
-    if !has_main {
+    if !ast.iter_functions().any(|f| f.name == "main") {
         return Err((
             StatusCode::INTERNAL_SERVER_ERROR,
             Json(json!({"error": "Method script must define a main(params, loom) function"})),
@@ -71,36 +68,67 @@ pub async fn call_method(
     }
 
     // Convert params to Dynamic
-    let params_dynamic = rhai::serde::to_dynamic(&params).map_err(|e| {
+    let params_dynamic = loom_core::script::convert::json_to_dynamic(&params);
+
+    // Method scripts are app files on disk, so they are trusted; they still
+    // run as the calling user, inside one transaction.
+    let limits = state.hook_runner.limits();
+    let env = ScriptEnv {
+        ctx: &ctx,
+        hooks: state.hook_runner.as_ref(),
+        trust: ScriptTrust::App,
+        limits,
+    };
+    let who = ScriptIdentity {
+        user: ctx.user.clone(),
+        roles: ctx.roles.clone(),
+        trust: ScriptTrust::App,
+        allow_sql: limits.allow_sql,
+    };
+
+    let mut tx = state.pool.begin().await.map_err(|e| {
         (
-            StatusCode::BAD_REQUEST,
-            Json(json!({"error": format!("Failed to convert params: {}", e)})),
+            StatusCode::SERVICE_UNAVAILABLE,
+            Json(json!({"error": format!("Database unavailable: {}", e)})),
         )
     })?;
-
-    // Build scope with user context
-    let mut scope = Scope::new();
-    scope.push("__loom_user", ctx.user.clone());
-    scope.push("__loom_roles", ctx.roles.clone());
-
-    let loom_map = Dynamic::from(rhai::Map::new());
-
-    // Execute
-    let result = tokio::task::block_in_place(|| {
-        engine.call_fn::<Dynamic>(&mut scope, &ast, "main", (params_dynamic, loom_map))
-    });
+    let result = run_with_db(&mut tx, &env, move |client, cancelled| {
+        let mut engine = limited_engine(&limits, cancelled);
+        loom_core::script::api::register_loom_api(&mut engine);
+        let mut scope = Scope::new();
+        scope.push("__loom_user", who.user.clone());
+        scope.push("__loom_roles", who.roles.clone());
+        register_db_api(&mut engine, client, who);
+        let loom_map = Dynamic::from(rhai::Map::new());
+        let returned =
+            engine.call_fn::<Dynamic>(&mut scope, &ast, "main", (params_dynamic, loom_map))?;
+        Ok(loom_core::script::convert::dynamic_to_json(&returned))
+    })
+    .await;
 
     match result {
-        Ok(returned) => {
-            let result_val: Value = rhai::serde::from_dynamic(&returned).unwrap_or(Value::Null);
+        Ok(result_val) => {
+            tx.commit().await.map_err(|e| {
+                (
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                    Json(json!({"error": e.to_string()})),
+                )
+            })?;
             Ok(Json(json!({ "message": result_val })))
         }
         Err(e) => {
-            let err_str = e.to_string();
-            Err((
-                StatusCode::INTERNAL_SERVER_ERROR,
-                Json(json!({"error": err_str})),
-            ))
+            let status = match e {
+                loom_core::LoomError::Validation(_) => StatusCode::BAD_REQUEST,
+                loom_core::LoomError::PermissionDenied(_) => StatusCode::FORBIDDEN,
+                _ => StatusCode::INTERNAL_SERVER_ERROR,
+            };
+            Err((status, Json(json!({"error": e.to_string()}))))
         }
     }
+}
+
+fn is_plain_name(s: &str) -> bool {
+    !s.is_empty()
+        && s.chars()
+            .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_')
 }

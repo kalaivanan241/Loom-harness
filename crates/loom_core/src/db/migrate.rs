@@ -1,5 +1,5 @@
 use sha2::{Digest, Sha256};
-use sqlx::PgPool;
+use sqlx::{PgConnection, PgPool};
 
 use crate::doctype::meta::{Meta, STANDARD_FIELDS};
 use crate::error::{LoomError, LoomResult};
@@ -408,32 +408,39 @@ pub async fn seed_admin_to_doctype_table(pool: &PgPool) -> LoomResult<()> {
 /// Auto-migrate database schema to match DocType metadata.
 /// Creates tables if they don't exist, adds missing columns.
 pub async fn migrate_doctype(pool: &PgPool, meta: &Meta) -> LoomResult<()> {
+    let mut conn = pool.acquire().await?;
+    migrate_doctype_in(&mut conn, meta).await
+}
+
+/// Migrate one DocType's table on `conn`. Postgres DDL is transactional, so
+/// inside a transaction a failed migration leaves the schema unchanged.
+pub async fn migrate_doctype_in(conn: &mut PgConnection, meta: &Meta) -> LoomResult<()> {
     let table = meta.table_name();
 
-    if !table_exists(pool, &table).await? {
-        create_table(pool, meta).await?;
+    if !table_exists(conn, &table).await? {
+        create_table(conn, meta).await?;
         tracing::info!("Created table '{}'", table);
     } else {
-        alter_table(pool, meta).await?;
+        alter_table(conn, meta).await?;
     }
 
     Ok(())
 }
 
 /// Check if a table exists in the database.
-async fn table_exists(pool: &PgPool, table_name: &str) -> LoomResult<bool> {
+async fn table_exists(conn: &mut PgConnection, table_name: &str) -> LoomResult<bool> {
     let exists: bool = sqlx::query_scalar(
         "SELECT EXISTS (SELECT FROM information_schema.tables WHERE table_name = $1)",
     )
     .bind(table_name)
-    .fetch_one(pool)
+    .fetch_one(&mut *conn)
     .await?;
 
     Ok(exists)
 }
 
 /// Create a new table for a DocType.
-async fn create_table(pool: &PgPool, meta: &Meta) -> LoomResult<()> {
+async fn create_table(conn: &mut PgConnection, meta: &Meta) -> LoomResult<()> {
     let table = meta.table_name();
     let mut columns = Vec::new();
 
@@ -481,7 +488,7 @@ async fn create_table(pool: &PgPool, meta: &Meta) -> LoomResult<()> {
     tracing::debug!("CREATE TABLE SQL: {}", sql);
 
     sqlx::query(&sql)
-        .execute(pool)
+        .execute(&mut *conn)
         .await
         .map_err(|e| LoomError::Internal(format!("Failed to create table '{}': {}", table, e)))?;
 
@@ -494,16 +501,16 @@ async fn create_table(pool: &PgPool, meta: &Meta) -> LoomResult<()> {
             quote_ident(&table),
             quote_ident(&field.fieldname)
         );
-        sqlx::query(&idx_sql).execute(pool).await.ok();
+        sqlx::query(&idx_sql).execute(&mut *conn).await?;
     }
 
     Ok(())
 }
 
 /// Alter an existing table to add missing columns.
-async fn alter_table(pool: &PgPool, meta: &Meta) -> LoomResult<()> {
+async fn alter_table(conn: &mut PgConnection, meta: &Meta) -> LoomResult<()> {
     let table = meta.table_name();
-    let existing_columns = get_existing_columns(pool, &table).await?;
+    let existing_columns = get_existing_columns(conn, &table).await?;
 
     for field in meta.data_fields() {
         let sql_type = field.fieldtype.sql_type();
@@ -520,7 +527,7 @@ async fn alter_table(pool: &PgPool, meta: &Meta) -> LoomResult<()> {
             );
             tracing::info!("Adding column '{}' to table '{}'", field.fieldname, table);
 
-            sqlx::query(&sql).execute(pool).await.map_err(|e| {
+            sqlx::query(&sql).execute(&mut *conn).await.map_err(|e| {
                 LoomError::Internal(format!(
                     "Failed to add column '{}' to '{}': {}",
                     field.fieldname, table, e
@@ -533,12 +540,15 @@ async fn alter_table(pool: &PgPool, meta: &Meta) -> LoomResult<()> {
 }
 
 /// Get existing column names for a table.
-async fn get_existing_columns(pool: &PgPool, table_name: &str) -> LoomResult<Vec<String>> {
+async fn get_existing_columns(
+    conn: &mut PgConnection,
+    table_name: &str,
+) -> LoomResult<Vec<String>> {
     let columns: Vec<String> = sqlx::query_scalar(
         "SELECT column_name::TEXT FROM information_schema.columns WHERE table_name = $1",
     )
     .bind(table_name)
-    .fetch_all(pool)
+    .fetch_all(&mut *conn)
     .await?;
 
     Ok(columns)

@@ -43,3 +43,15 @@ pub(crate) async fn conn(
         )
     })
 }
+
+/// Begin a transaction, mapping failure to a 503.
+pub(crate) async fn begin(
+    pool: &sqlx::PgPool,
+) -> Result<sqlx::Transaction<'static, sqlx::Postgres>, (StatusCode, Json<Value>)> {
+    pool.begin().await.map_err(|e| {
+        (
+            StatusCode::SERVICE_UNAVAILABLE,
+            Json(json!({ "error": format!("Database unavailable: {}", e) })),
+        )
+    })
+}

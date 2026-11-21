@@ -3,28 +3,37 @@ use std::sync::Arc;
 
 use rhai::{Dynamic, Engine, Scope};
 use serde_json::Value;
-use sqlx::PgPool;
+use sqlx::PgConnection;
 use tokio::sync::RwLock;
 
 use crate::context::RequestContext;
-use crate::doctype::DocTypeRegistry;
 use crate::error::{LoomError, LoomResult};
-use crate::script::ScriptCache;
+use crate::script::runtime::limited_engine;
+use crate::script::{
+    register_db_api, run_with_db, ScriptCache, ScriptEnv, ScriptIdentity, ScriptLimits, ScriptTrust,
+};
 
 use super::controller::HookRunner;
 use super::hooks::HookEvent;
 
+#[derive(Debug, Clone)]
+struct LoadedScript {
+    source: String,
+    trust: ScriptTrust,
+}
+
 /// Rhai-based hook runner that executes DocType scripts during document lifecycle events.
 pub struct RhaiHookRunner {
     cache: ScriptCache,
-    /// Map of doctype name → script source code
-    scripts: Arc<RwLock<HashMap<String, String>>>,
+    /// Map of doctype name → script source and where it came from
+    scripts: Arc<RwLock<HashMap<String, LoadedScript>>>,
+    limits: ScriptLimits,
 }
 
 impl std::fmt::Debug for RhaiHookRunner {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("RhaiHookRunner")
-            .field("scripts_count", &"<async>")
+            .field("limits", &self.limits)
             .finish()
     }
 }
@@ -34,35 +43,39 @@ impl RhaiHookRunner {
         Self {
             cache,
             scripts: Arc::new(RwLock::new(HashMap::new())),
+            limits: ScriptLimits::default(),
         }
     }
 
-    /// Build a fresh Rhai engine with the full loom API registered for the given context.
-    fn build_engine(
-        pool: &PgPool,
-        registry: &Arc<DocTypeRegistry>,
-        user: &str,
-        roles: &[String],
-    ) -> Engine {
-        let mut engine = crate::script::create_engine();
-        crate::script::api::register_loom_api(&mut engine);
-        crate::script::register_db_api(
-            &mut engine,
-            Arc::new(pool.clone()),
-            registry.clone(),
-            user.to_string(),
-            roles.to_vec(),
-        );
-        engine
+    /// Replace the resource limits applied to every hook run.
+    pub fn with_limits(mut self, limits: ScriptLimits) -> Self {
+        self.limits = limits;
+        self
     }
 
-    /// Register a script for a DocType.
+    pub fn limits(&self) -> ScriptLimits {
+        self.limits
+    }
+
+    /// Register a script for a DocType from an app's files (trusted).
     pub async fn load_script(&self, doctype: &str, source: String) {
-        tracing::debug!("Loading script for DocType '{}'", doctype);
+        self.load_script_with_trust(doctype, source, ScriptTrust::App)
+            .await
+    }
+
+    /// Register a script stored in the site's database (Customize Form, or
+    /// proposed by the assistant). It always runs with the user's permissions.
+    pub async fn load_site_script(&self, doctype: &str, source: String) {
+        self.load_script_with_trust(doctype, source, ScriptTrust::Site)
+            .await
+    }
+
+    async fn load_script_with_trust(&self, doctype: &str, source: String, trust: ScriptTrust) {
+        tracing::debug!("Loading {:?} script for DocType '{}'", trust, doctype);
         self.scripts
             .write()
             .await
-            .insert(doctype.to_string(), source);
+            .insert(doctype.to_string(), LoadedScript { source, trust });
         // Invalidate cached AST so it gets recompiled
         self.cache.invalidate(doctype).await;
     }
@@ -88,7 +101,7 @@ impl RhaiHookRunner {
         let count = rows.len();
         for (doctype, script) in rows {
             tracing::debug!("Loaded script for '{}' from database", doctype);
-            self.load_script(&doctype, script).await;
+            self.load_site_script(&doctype, script).await;
         }
 
         Ok(count)
@@ -157,9 +170,10 @@ impl HookRunner for RhaiHookRunner {
         doctype: &str,
         doc: &mut Value,
         ctx: &RequestContext,
+        conn: &mut PgConnection,
     ) -> LoomResult<()> {
         // Check if we have a script for this doctype
-        let script_source = {
+        let script = {
             let scripts = self.scripts.read().await;
             // Try exact match first, then lowercase
             scripts
@@ -167,74 +181,61 @@ impl HookRunner for RhaiHookRunner {
                 .or_else(|| scripts.get(&doctype.to_lowercase().replace(' ', "_")))
                 .cloned()
         };
-
-        let source = match script_source {
-            Some(s) => s,
-            None => return Ok(()), // No script for this doctype, nothing to do
+        let Some(script) = script else {
+            return Ok(()); // No script for this doctype, nothing to do
         };
 
         let fn_name = event.as_str();
 
-        // Build a per-call engine with full loom API for this user's context
-        let engine = Self::build_engine(ctx.pool(), &ctx.registry, &ctx.user, &ctx.roles);
-
-        // Compile or get cached AST
+        // Compile or get cached AST (compiling needs no registered functions)
         let ast = self
             .cache
-            .get_or_compile(doctype, &engine, &source)
+            .get_or_compile(doctype, &crate::script::create_engine(), &script.source)
             .await
             .map_err(LoomError::Script)?;
-
-        // Check if the function exists in the AST
-        let has_fn = ast.iter_functions().any(|f| f.name == fn_name);
-
-        if !has_fn {
+        if !ast.iter_functions().any(|f| f.name == fn_name) {
             return Ok(()); // Function not defined, skip
         }
 
-        // Build scope with context variables
-        let mut scope = Scope::new();
-        scope.push("__loom_user", ctx.user.clone());
-        scope.push("__loom_roles", ctx.roles.clone());
+        let doc_dynamic = crate::script::convert::json_to_dynamic(doc);
+        let who = ScriptIdentity {
+            user: ctx.user.clone(),
+            roles: ctx.roles.clone(),
+            trust: script.trust,
+            allow_sql: self.limits.allow_sql,
+        };
+        let limits = self.limits;
+        let env = ScriptEnv {
+            ctx,
+            hooks: self,
+            trust: script.trust,
+            limits,
+        };
 
-        // Convert doc to Dynamic (clone the Value since to_dynamic takes ownership)
-        let doc_dynamic = rhai::serde::to_dynamic(&*doc)
-            .map_err(|e| LoomError::Script(format!("Failed to convert doc to Dynamic: {}", e)))?;
-
-        // Call the function with just the doc parameter.
-        // All loom APIs are registered as global functions on the engine.
-        let result = tokio::task::block_in_place(move || {
-            engine.call_fn::<Dynamic>(&mut scope, &ast, fn_name, (doc_dynamic,))
-        });
-
-        match result {
-            Ok(returned) => {
-                // If the hook returned a map, merge it back into the doc
-                if let Ok(updated_val) = rhai::serde::from_dynamic::<Value>(&returned) {
-                    if updated_val.is_object() {
-                        if let Some(update_obj) = updated_val.as_object() {
-                            if let Some(doc_obj) = doc.as_object_mut() {
-                                for (k, v) in update_obj {
-                                    doc_obj.insert(k.clone(), v.clone());
-                                }
-                            }
-                        }
-                    }
-                }
-                Ok(())
+        let returned = run_with_db(conn, &env, move |client, cancelled| {
+            let mut engine = limited_engine(&limits, cancelled);
+            crate::script::api::register_loom_api(&mut engine);
+            let mut scope = Scope::new();
+            scope.push("__loom_user", who.user.clone());
+            scope.push("__loom_roles", who.roles.clone());
+            register_db_api(&mut engine, client, who);
+            let r = engine.call_fn::<Dynamic>(&mut scope, &ast, fn_name, (doc_dynamic,))?;
+            Ok(crate::script::convert::dynamic_to_json(&r))
+        })
+        .await
+        .map_err(|e| match e {
+            LoomError::Script(m) => {
+                LoomError::Script(format!("Error in {}.{}(): {}", doctype, fn_name, m))
             }
-            Err(e) => {
-                let err_str = e.to_string();
-                // Check if this is a validation error thrown via loom.throw()
-                if err_str.contains("ErrorRuntime") || err_str.contains("Runtime error") {
-                    Err(LoomError::Validation(err_str))
-                } else {
-                    Err(LoomError::Script(format!(
-                        "Error in {}.{}(): {}",
-                        doctype, fn_name, err_str
-                    )))
-                }
+            other => other,
+        })?;
+
+        // If the hook returned a map, merge it back into the doc
+        if let (Some(update_obj), Some(doc_obj)) = (returned.as_object(), doc.as_object_mut()) {
+            for (k, v) in update_obj {
+                doc_obj.insert(k.clone(), v.clone());
             }
         }
+        Ok(())
     }
 }

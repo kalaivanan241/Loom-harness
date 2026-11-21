@@ -7,7 +7,8 @@ use serde::Deserialize;
 use serde_json::{json, Value};
 
 use loom_core::context::RequestContext;
-use loom_core::db::migrate::migrate_doctype;
+use loom_core::db::migrate::migrate_doctype_in;
+use loom_core::doctype::crud::ListArgs;
 use loom_core::doctype::{controller, Meta};
 
 use crate::server::AppState;
@@ -80,12 +81,14 @@ pub async fn get_list(
     let docs = controller::get_list(
         &ctx,
         &meta,
-        filters.as_ref(),
-        field_refs.as_deref(),
-        params.order_by.as_deref(),
-        effective_limit,
-        effective_offset,
-        params.search_term.as_deref(),
+        &ListArgs {
+            filters: filters.as_ref(),
+            fields: field_refs.as_deref(),
+            order_by: params.order_by.as_deref(),
+            limit: effective_limit,
+            offset: effective_offset,
+            search: params.search_term.as_deref(),
+        },
     )
     .await
     .map_err(|e| error_response(&e))?;
@@ -174,8 +177,10 @@ async fn create_doctype(
         ));
     }
 
-    // Auto-migrate: create the database table
-    migrate_doctype(ctx.pool(), &new_meta).await.map_err(|e| {
+    // Table, __doctype row and DocType row are created in one transaction:
+    // Postgres DDL is transactional, so a failure leaves no half-made DocType.
+    let mut tx = super::begin(ctx.pool()).await?;
+    migrate_doctype_in(&mut tx, &new_meta).await.map_err(|e| {
         (
             StatusCode::INTERNAL_SERVER_ERROR,
             Json(json!({"error": format!("Migration failed: {}", e)})),
@@ -192,7 +197,7 @@ async fn create_doctype(
     .bind(&new_meta.name)
     .bind(&new_meta.module)
     .bind(&meta_json)
-    .execute(ctx.pool())
+    .execute(&mut *tx)
     .await
     .map_err(|e| {
         (
@@ -217,14 +222,11 @@ async fn create_doctype(
         "fields_json": serde_json::to_value(&new_meta.fields).unwrap(),
         "permissions_json": serde_json::to_value(&new_meta.permissions).unwrap(),
     });
-    // Use CRUD to insert the row into tabDocType
-    let _ = loom_core::doctype::crud::insert_doc(
-        &mut *super::conn(ctx.pool()).await?,
-        &doctype_meta,
-        &mut tab_doc,
-        &ctx.user,
-    )
-    .await;
+    // Use CRUD to insert the row into the DocType table
+    loom_core::doctype::crud::insert_doc(&mut tx, &doctype_meta, &mut tab_doc, &ctx.user)
+        .await
+        .map_err(|e| error_response(&e))?;
+    tx.commit().await.map_err(|e| error_response(&e.into()))?;
 
     // Auto-export JSON to app directory (developer mode only)
     if super::doctype::is_developer_mode() {
@@ -295,8 +297,9 @@ async fn update_doctype(
     }
     loom_core::ident::validate_meta(&new_meta).map_err(|e| error_response(&e))?;
 
-    // Re-migrate table (adds new columns)
-    migrate_doctype(ctx.pool(), &new_meta).await.map_err(|e| {
+    // Re-migrate table (adds new columns) and save the meta in one transaction
+    let mut tx = super::begin(ctx.pool()).await?;
+    migrate_doctype_in(&mut tx, &new_meta).await.map_err(|e| {
         (
             StatusCode::INTERNAL_SERVER_ERROR,
             Json(json!({"error": format!("Migration failed: {}", e)})),
@@ -311,7 +314,7 @@ async fn update_doctype(
     .bind(&meta_json)
     .bind(&new_meta.module)
     .bind(name)
-    .execute(ctx.pool())
+    .execute(&mut *tx)
     .await
     .map_err(|e| {
         (
@@ -319,6 +322,7 @@ async fn update_doctype(
             Json(json!({"error": format!("Failed to update DocType: {}", e)})),
         )
     })?;
+    tx.commit().await.map_err(|e| error_response(&e.into()))?;
 
     // Auto-export JSON to app directory (developer mode only)
     if super::doctype::is_developer_mode() {
@@ -442,12 +446,11 @@ pub async fn export_fixtures(
     let docs = controller::get_list(
         &ctx,
         &meta,
-        filters.as_ref(),
-        None,
-        None,
-        Some(10000),
-        None,
-        None,
+        &ListArgs {
+            filters: filters.as_ref(),
+            limit: Some(10000),
+            ..ListArgs::default()
+        },
     )
     .await
     .map_err(|e| error_response(&e))?;

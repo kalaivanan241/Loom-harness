@@ -42,6 +42,16 @@ pub async fn run(args: WorkerArgs) -> anyhow::Result<()> {
         .await;
     let _ = registry.load_from_database(&pool).await;
 
+    // Load DocType scripts so documents saved by jobs run their hooks.
+    let hooks = Arc::new(loom_core::doctype::RhaiHookRunner::new(
+        Arc::new(loom_core::script::create_engine()),
+        loom_core::script::ScriptCache::new(),
+    ));
+    let _ = hooks
+        .load_scripts_from_directory(std::path::Path::new("apps"))
+        .await;
+    let _ = hooks.load_scripts_from_database(&pool).await;
+
     let pool = Arc::new(pool);
 
     tracing::info!(
@@ -52,7 +62,8 @@ pub async fn run(args: WorkerArgs) -> anyhow::Result<()> {
 
     let mut handles = Vec::new();
     for i in 0..args.concurrency {
-        let worker = Worker::new(pool.clone(), registry.clone(), &args.queue);
+        let worker =
+            Worker::new(pool.clone(), registry.clone(), &args.queue).with_hooks(hooks.clone());
         let handle = tokio::spawn(async move {
             tracing::info!("Worker {}/{} started", i + 1, args.concurrency);
             worker.run().await;

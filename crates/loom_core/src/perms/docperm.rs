@@ -18,6 +18,25 @@ pub enum PermType {
 }
 
 impl PermType {
+    /// Parse a permission type name (case-insensitive), e.g. `"read"`.
+    pub fn parse(s: &str) -> Option<Self> {
+        Some(match s.to_lowercase().as_str() {
+            "read" => PermType::Read,
+            "write" => PermType::Write,
+            "create" => PermType::Create,
+            "delete" => PermType::Delete,
+            "submit" => PermType::Submit,
+            "cancel" => PermType::Cancel,
+            "amend" => PermType::Amend,
+            "report" => PermType::Report,
+            "export" => PermType::Export,
+            "print" => PermType::Print,
+            "email" => PermType::Email,
+            "share" => PermType::Share,
+            _ => return None,
+        })
+    }
+
     pub fn as_str(&self) -> &'static str {
         match self {
             PermType::Read => "read",

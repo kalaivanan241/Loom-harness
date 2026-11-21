@@ -3,6 +3,13 @@ use std::time::Duration;
 
 use sqlx::PgPool;
 
+use loom_core::context::RequestContext;
+use loom_core::doctype::controller::{HookRunner, NoopHookRunner};
+use loom_core::script::runtime::limited_engine;
+use loom_core::script::{
+    register_db_api, run_with_db, ScriptEnv, ScriptIdentity, ScriptLimits, ScriptTrust,
+};
+
 use crate::queue;
 
 /// Maximum backoff interval when queue is idle (30 seconds).
@@ -16,6 +23,8 @@ pub struct Worker {
     pool: Arc<PgPool>,
     registry: Arc<loom_core::doctype::DocTypeRegistry>,
     queue_name: String,
+    hooks: Arc<dyn HookRunner>,
+    limits: ScriptLimits,
 }
 
 impl Worker {
@@ -28,7 +37,17 @@ impl Worker {
             pool,
             registry,
             queue_name: queue_name.to_string(),
+            hooks: Arc::new(NoopHookRunner),
+            limits: ScriptLimits::default(),
         }
+    }
+
+    /// Run document hooks (and use their script limits) when a job saves
+    /// documents.
+    pub fn with_hooks(mut self, hooks: Arc<loom_core::doctype::RhaiHookRunner>) -> Self {
+        self.limits = hooks.limits();
+        self.hooks = hooks;
+        self
     }
 
     /// Start the worker loop. Runs until the task is cancelled.
@@ -191,18 +210,7 @@ impl Worker {
             }
         };
 
-        // Use shared registry instead of creating a new one per job
-        let mut engine = loom_core::script::create_engine();
-        loom_core::script::api::register_loom_api(&mut engine);
-        loom_core::script::register_db_api(
-            &mut engine,
-            self.pool.clone(),
-            self.registry.clone(),
-            "Administrator".to_string(),
-            vec!["Administrator".to_string(), "All".to_string()],
-        );
-
-        let ast = match engine.compile(&source) {
+        let ast = match loom_core::script::create_engine().compile(&source) {
             Ok(a) => a,
             Err(e) => {
                 let err = format!("Script compile error: {}", e);
@@ -220,22 +228,50 @@ impl Worker {
             return;
         }
 
-        let params = rhai::serde::to_dynamic(&job.args).unwrap_or(rhai::Dynamic::UNIT);
-        let loom_map = rhai::Dynamic::from(rhai::Map::new());
-        let mut scope = rhai::Scope::new();
+        // Jobs run as Administrator, in one transaction per attempt.
+        let ctx = RequestContext::system(self.pool.as_ref().clone(), self.registry.clone());
+        let limits = self.limits;
+        let env = ScriptEnv {
+            ctx: &ctx,
+            hooks: self.hooks.as_ref(),
+            trust: ScriptTrust::App,
+            limits,
+        };
+        let who = ScriptIdentity {
+            user: ctx.user.clone(),
+            roles: ctx.roles.clone(),
+            trust: ScriptTrust::App,
+            allow_sql: limits.allow_sql,
+        };
+        let params = loom_core::script::convert::json_to_dynamic(&job.args);
 
-        let result: Result<rhai::Dynamic, Box<rhai::EvalAltResult>> =
-            tokio::task::block_in_place(|| {
-                engine.call_fn::<rhai::Dynamic>(&mut scope, &ast, "main", (params, loom_map))
-            });
+        let result = match self.pool.begin().await {
+            Ok(mut tx) => {
+                let ran = run_with_db(&mut tx, &env, move |client, cancelled| {
+                    let mut engine = limited_engine(&limits, cancelled);
+                    loom_core::script::api::register_loom_api(&mut engine);
+                    register_db_api(&mut engine, client, who);
+                    let loom_map = rhai::Dynamic::from(rhai::Map::new());
+                    let mut scope = rhai::Scope::new();
+                    engine
+                        .call_fn::<rhai::Dynamic>(&mut scope, &ast, "main", (params, loom_map))
+                        .map(|_| ())
+                })
+                .await;
+                match ran {
+                    Ok(()) => tx.commit().await.map_err(|e| e.to_string()),
+                    Err(e) => Err(e.to_string()),
+                }
+            }
+            Err(e) => Err(e.to_string()),
+        };
 
         match result {
             Ok(_) => {
                 tracing::info!("[{}] Job {} completed", self.queue_name, job.id);
                 let _ = queue::mark_completed(&self.pool, job.id).await;
             }
-            Err(e) => {
-                let err = e.to_string();
+            Err(err) => {
                 let can_retry = job.attempts < job.max_retries;
                 tracing::error!(
                     "[{}] Job {} failed (attempt {}/{}): {}",

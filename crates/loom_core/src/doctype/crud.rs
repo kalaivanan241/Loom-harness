@@ -81,12 +81,33 @@ pub async fn insert_doc(
     Ok(row)
 }
 
-/// Fetch a single document by name.
+/// Fetch a single document by name (the parent row only; see
+/// `child::load_children`).
 pub async fn get_doc(conn: &mut PgConnection, meta: &Meta, name: &str) -> LoomResult<Value> {
+    fetch_doc(conn, meta, name, false).await
+}
+
+/// Fetch a single document and lock its row until the transaction ends
+/// (`SELECT ... FOR UPDATE`).
+pub async fn get_doc_for_update(
+    conn: &mut PgConnection,
+    meta: &Meta,
+    name: &str,
+) -> LoomResult<Value> {
+    fetch_doc(conn, meta, name, true).await
+}
+
+async fn fetch_doc(
+    conn: &mut PgConnection,
+    meta: &Meta,
+    name: &str,
+    for_update: bool,
+) -> LoomResult<Value> {
     let table = meta.table_name();
     let sql = format!(
-        "SELECT row_to_json(t.*) FROM {} t WHERE t.id = $1",
-        quote_ident(&table)
+        "SELECT row_to_json(t.*) FROM {} t WHERE t.id = $1{}",
+        quote_ident(&table),
+        if for_update { " FOR UPDATE" } else { "" }
     );
 
     let row: Option<Value> = sqlx::query_scalar(&sql)
@@ -100,18 +121,36 @@ pub async fn get_doc(conn: &mut PgConnection, meta: &Meta, name: &str) -> LoomRe
     })
 }
 
+/// What to list: filters, columns, ordering, pagination and search.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct ListArgs<'a> {
+    /// Object (`{"field": value}`) or array (`[["field", "op", value]]`) filters.
+    pub filters: Option<&'a Value>,
+    /// Columns to return; all columns when `None`.
+    pub fields: Option<&'a [&'a str]>,
+    /// `field [asc|desc], ...`; defaults to `modified DESC`.
+    pub order_by: Option<&'a str>,
+    /// Page size; defaults to 20.
+    pub limit: Option<u32>,
+    pub offset: Option<u32>,
+    /// Case-insensitive search on the id, title and search fields.
+    pub search: Option<&'a str>,
+}
+
 /// Fetch a list of documents with optional filters, fields, ordering, pagination, and search.
-#[allow(clippy::too_many_arguments)] // replaced by ListArgs in the transaction refactor
 pub async fn get_list(
     conn: &mut PgConnection,
     meta: &Meta,
-    filters: Option<&Value>,
-    fields: Option<&[&str]>,
-    order_by: Option<&str>,
-    limit: Option<u32>,
-    offset: Option<u32>,
-    search_text: Option<&str>,
+    args: &ListArgs<'_>,
 ) -> LoomResult<Vec<Value>> {
+    let ListArgs {
+        filters,
+        fields,
+        order_by,
+        limit,
+        offset,
+        search: search_text,
+    } = *args;
     let table = meta.table_name();
 
     let select_cols = match fields {
@@ -216,7 +255,16 @@ pub async fn get_list(
         query = query.bind(val);
     }
 
-    let rows = query.fetch_all(&mut *conn).await?;
+    let mut rows = query.fetch_all(&mut *conn).await?;
+    // Sites created before child rows moved to their own tables still have a
+    // stale text column per Table field; never return it.
+    for row in &mut rows {
+        if let Some(obj) = row.as_object_mut() {
+            for f in meta.fields.iter().filter(|f| f.fieldtype.is_table()) {
+                obj.remove(&f.fieldname);
+            }
+        }
+    }
     Ok(rows)
 }
 

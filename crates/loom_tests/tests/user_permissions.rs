@@ -131,12 +131,10 @@ async fn test_user_perm_restricts_list() {
     let list = controller::get_list(
         &user_ctx,
         &company_meta,
-        None,
-        None,
-        None,
-        Some(10),
-        None,
-        None,
+        &loom_core::doctype::crud::ListArgs {
+            limit: Some(10),
+            ..Default::default()
+        },
     )
     .await
     .unwrap();
@@ -178,12 +176,10 @@ async fn test_user_perm_no_restriction_without_perms() {
     let list = controller::get_list(
         &user_ctx,
         &company_meta,
-        None,
-        None,
-        None,
-        Some(10),
-        None,
-        None,
+        &loom_core::doctype::crud::ListArgs {
+            limit: Some(10),
+            ..Default::default()
+        },
     )
     .await
     .unwrap();
@@ -257,12 +253,10 @@ async fn test_user_perm_with_link_field() {
     let list = controller::get_list(
         &user_ctx,
         &employee_meta,
-        None,
-        None,
-        None,
-        Some(10),
-        None,
-        None,
+        &loom_core::doctype::crud::ListArgs {
+            limit: Some(10),
+            ..Default::default()
+        },
     )
     .await
     .unwrap();
@@ -336,12 +330,10 @@ async fn test_user_perm_applicable_for() {
     let company_list = controller::get_list(
         &user_ctx,
         &company_meta,
-        None,
-        None,
-        None,
-        Some(10),
-        None,
-        None,
+        &loom_core::doctype::crud::ListArgs {
+            limit: Some(10),
+            ..Default::default()
+        },
     )
     .await
     .unwrap();
@@ -356,12 +348,10 @@ async fn test_user_perm_applicable_for() {
     let employee_list = controller::get_list(
         &user_ctx,
         &employee_meta,
-        None,
-        None,
-        None,
-        Some(10),
-        None,
-        None,
+        &loom_core::doctype::crud::ListArgs {
+            limit: Some(10),
+            ..Default::default()
+        },
     )
     .await
     .unwrap();

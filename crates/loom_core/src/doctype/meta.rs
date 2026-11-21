@@ -175,12 +175,22 @@ pub enum FieldType {
 }
 
 impl FieldType {
-    /// Returns true if this field type stores data in the database.
+    /// Returns true if this field type stores data in a column of the
+    /// DocType's own table. Layout fields have no data; Table fields store
+    /// their rows in the child DocType's table.
     pub fn has_column(&self) -> bool {
         !matches!(
             self,
-            FieldType::SectionBreak | FieldType::ColumnBreak | FieldType::TabBreak
+            FieldType::SectionBreak
+                | FieldType::ColumnBreak
+                | FieldType::TabBreak
+                | FieldType::Table
         )
+    }
+
+    /// Returns true for a child-table field.
+    pub fn is_table(&self) -> bool {
+        matches!(self, FieldType::Table)
     }
 
     /// Returns the SQL column type for this field type (PostgreSQL).
@@ -206,7 +216,8 @@ impl FieldType {
             | FieldType::HTMLEditor => "TEXT",
             FieldType::LongText => "TEXT",
             FieldType::Attach | FieldType::AttachImage => "TEXT",
-            FieldType::Table => "TEXT", // stored as JSON array
+            // Rows live in the child DocType's table
+            FieldType::Table => "",
             FieldType::Geolocation | FieldType::JSON => "JSONB",
             // Layout fields — no column
             FieldType::SectionBreak | FieldType::ColumnBreak | FieldType::TabBreak => "",

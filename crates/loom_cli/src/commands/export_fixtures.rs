@@ -130,12 +130,11 @@ async fn export_one(
     let docs = crud::get_list(
         &mut *pool.acquire().await?,
         &meta,
-        filters,
-        None,
-        None,
-        Some(10000),
-        None,
-        None,
+        &crud::ListArgs {
+            filters,
+            limit: Some(10000),
+            ..crud::ListArgs::default()
+        },
     )
     .await?;
 

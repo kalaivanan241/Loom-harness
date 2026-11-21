@@ -182,12 +182,10 @@ async fn crud_rejects_unknown_columns() {
     let err = crud::get_list(
         conn,
         &meta,
-        Some(&json!({ "nope": 1 })),
-        None,
-        None,
-        None,
-        None,
-        None,
+        &loom_core::doctype::crud::ListArgs {
+            filters: Some(&json!({ "nope": 1 })),
+            ..Default::default()
+        },
     )
     .await
     .unwrap_err();
@@ -244,12 +242,10 @@ async fn null_and_empty_values_are_stored_as_null() {
     let rows = crud::get_list(
         &mut db.pool.acquire().await.unwrap(),
         &meta,
-        Some(&json!({ "description": null })),
-        None,
-        None,
-        None,
-        None,
-        None,
+        &loom_core::doctype::crud::ListArgs {
+            filters: Some(&json!({ "description": null })),
+            ..Default::default()
+        },
     )
     .await
     .unwrap();

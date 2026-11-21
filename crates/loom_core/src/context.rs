@@ -14,6 +14,9 @@ pub struct RequestContext {
     pub site: String,
     pub flags: HashMap<String, bool>,
     pub registry: Arc<DocTypeRegistry>,
+    /// How many scripts deep this context is: a hook that saves another
+    /// document runs that document's hooks one level deeper.
+    pub script_depth: u32,
     pool: PgPool,
 }
 
@@ -32,6 +35,7 @@ impl RequestContext {
             site,
             flags: HashMap::new(),
             registry,
+            script_depth: 0,
             pool,
         }
     }
@@ -45,6 +49,7 @@ impl RequestContext {
             site: "default".to_string(),
             flags: HashMap::new(),
             registry,
+            script_depth: 0,
             pool,
         }
     }
@@ -57,6 +62,7 @@ impl RequestContext {
             site: "default".to_string(),
             flags: HashMap::new(),
             registry,
+            script_depth: 0,
             pool,
         }
     }

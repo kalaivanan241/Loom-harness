@@ -119,7 +119,7 @@ pub async fn save_customization(
         // Hot-reload: update the hook runner with the new script
         state
             .hook_runner
-            .load_script(&slug, server_script.clone())
+            .load_site_script(&slug, server_script.clone())
             .await;
         tracing::info!("Hot-reloaded server script for '{}'", doctype);
     } else {

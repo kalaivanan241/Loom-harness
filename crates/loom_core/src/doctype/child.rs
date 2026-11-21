@@ -1,3 +1,10 @@
+//! Child-table rows: stored in the child DocType's table with `parent`,
+//! `parentfield`, `parenttype` and `idx` columns pointing back at the parent.
+//!
+//! All functions run on the caller's connection, so inside a document
+//! operation they are part of its transaction, and every failure is returned
+//! (a half-written set of child rows is never left behind).
+
 use serde_json::{json, Value};
 use sqlx::PgConnection;
 
@@ -39,6 +46,28 @@ pub fn extract_child_rows(doc: &Value, fieldname: &str) -> Vec<Value> {
         .unwrap_or_default()
 }
 
+/// The child DocType a Table field points at.
+async fn child_meta_for(
+    field: &super::meta::DocFieldMeta,
+    parent: &Meta,
+    registry: &crate::doctype::DocTypeRegistry,
+) -> LoomResult<Option<Meta>> {
+    let child_doctype = match &field.options {
+        Some(dt) if !dt.is_empty() => dt,
+        _ => return Ok(None),
+    };
+    registry
+        .get_meta(child_doctype)
+        .await
+        .map(Some)
+        .map_err(|_| {
+            LoomError::Validation(format!(
+                "{}.{}: child DocType '{}' does not exist",
+                parent.name, field.fieldname, child_doctype
+            ))
+        })
+}
+
 /// Save child table rows for a parent document during insert.
 /// Recurses into grandchildren if the child DocType also has Table fields.
 pub async fn insert_children(
@@ -49,53 +78,25 @@ pub async fn insert_children(
     user: &str,
     registry: &crate::doctype::DocTypeRegistry,
 ) -> LoomResult<()> {
-    for field in parent_meta.fields.iter() {
-        if field.fieldtype != FieldType::Table {
-            continue;
-        }
-        let child_doctype = match &field.options {
-            Some(dt) if !dt.is_empty() => dt,
-            _ => continue,
-        };
-
+    for field in parent_meta.fields.iter().filter(|f| f.fieldtype.is_table()) {
         let mut rows = extract_child_rows(doc, &field.fieldname);
         if rows.is_empty() {
             continue;
         }
-
-        let child_meta = match registry.get_meta(child_doctype).await {
-            Ok(m) => m,
-            Err(_) => continue,
+        let Some(child_meta) = child_meta_for(field, parent_meta, registry).await? else {
+            continue;
         };
-
-        prepare_child_rows(parent_name, &parent_meta.name, &field.fieldname, &mut rows)?;
-
-        let table = child_meta.table_name();
-        for row in &mut rows {
-            set_standard_fields(row, user);
-            generate_child_id(row, parent_name, &field.fieldname);
-            insert_child_row(conn, &table, &child_meta, row).await?;
-
-            // Recurse: insert grandchildren if this child has Table fields
-            let child_id = row
-                .get("id")
-                .and_then(|v| v.as_str())
-                .unwrap_or("")
-                .to_string();
-            if !child_id.is_empty() && has_table_fields(&child_meta) {
-                // Use Box::pin for recursive async
-                Box::pin(insert_children(
-                    conn,
-                    &child_meta,
-                    &child_id,
-                    row,
-                    user,
-                    registry,
-                ))
-                .await?;
-            }
-        }
-
+        write_rows(
+            conn,
+            parent_meta,
+            &child_meta,
+            parent_name,
+            &field.fieldname,
+            &mut rows,
+            user,
+            registry,
+        )
+        .await?;
         if let Some(obj) = doc.as_object_mut() {
             obj.insert(field.fieldname.clone(), json!(rows));
         }
@@ -103,8 +104,42 @@ pub async fn insert_children(
     Ok(())
 }
 
+#[allow(clippy::too_many_arguments)]
+async fn write_rows(
+    conn: &mut PgConnection,
+    parent_meta: &Meta,
+    child_meta: &Meta,
+    parent_name: &str,
+    fieldname: &str,
+    rows: &mut [Value],
+    user: &str,
+    registry: &crate::doctype::DocTypeRegistry,
+) -> LoomResult<()> {
+    prepare_child_rows(parent_name, &parent_meta.name, fieldname, rows)?;
+    for row in rows.iter_mut() {
+        set_standard_fields(row, user);
+        generate_child_id(row);
+        insert_child_row(conn, child_meta, row).await?;
+
+        // Recurse: insert grandchildren if this child has Table fields
+        let child_id = row
+            .get("id")
+            .and_then(|v| v.as_str())
+            .unwrap_or("")
+            .to_string();
+        if has_table_fields(child_meta) {
+            Box::pin(insert_children(
+                conn, child_meta, &child_id, row, user, registry,
+            ))
+            .await?;
+        }
+    }
+    Ok(())
+}
+
 /// Update child table rows for a parent document.
 /// Deletes existing children (and their grandchildren), then re-inserts.
+/// Only Table fields present in `doc` are touched.
 pub async fn update_children(
     conn: &mut PgConnection,
     parent_meta: &Meta,
@@ -113,30 +148,18 @@ pub async fn update_children(
     user: &str,
     registry: &crate::doctype::DocTypeRegistry,
 ) -> LoomResult<()> {
-    for field in parent_meta.fields.iter() {
-        if field.fieldtype != FieldType::Table {
-            continue;
-        }
-        let child_doctype = match &field.options {
-            Some(dt) if !dt.is_empty() => dt,
-            _ => continue,
-        };
-
+    for field in parent_meta.fields.iter().filter(|f| f.fieldtype.is_table()) {
         if !doc
             .as_object()
             .is_some_and(|o| o.contains_key(&field.fieldname))
         {
             continue;
         }
-
+        let Some(child_meta) = child_meta_for(field, parent_meta, registry).await? else {
+            continue;
+        };
         let mut rows = extract_child_rows(doc, &field.fieldname);
 
-        let child_meta = match registry.get_meta(child_doctype).await {
-            Ok(m) => m,
-            Err(_) => continue,
-        };
-
-        // Delete existing children (recurse into grandchildren first)
         Box::pin(delete_children_for_field(
             conn,
             &child_meta,
@@ -146,39 +169,108 @@ pub async fn update_children(
         ))
         .await?;
 
-        if rows.is_empty() {
-            continue;
+        write_rows(
+            conn,
+            parent_meta,
+            &child_meta,
+            parent_name,
+            &field.fieldname,
+            &mut rows,
+            user,
+            registry,
+        )
+        .await?;
+        if let Some(obj) = doc.as_object_mut() {
+            obj.insert(field.fieldname.clone(), json!(rows));
         }
+    }
+    Ok(())
+}
 
-        prepare_child_rows(parent_name, &parent_meta.name, &field.fieldname, &mut rows)?;
+/// Load each Table field's rows (ordered by `idx`, grandchildren included)
+/// into `doc`.
+pub async fn load_children(
+    conn: &mut PgConnection,
+    parent_meta: &Meta,
+    doc: &mut Value,
+    registry: &crate::doctype::DocTypeRegistry,
+) -> LoomResult<()> {
+    let parent_name = match doc.get("id").and_then(|v| v.as_str()) {
+        Some(id) => id.to_string(),
+        None => return Ok(()),
+    };
+    for field in parent_meta.fields.iter().filter(|f| f.fieldtype.is_table()) {
+        let Some(child_meta) = child_meta_for(field, parent_meta, registry).await? else {
+            continue;
+        };
+        let sql = format!(
+            "SELECT row_to_json(t.*) FROM {} t \
+             WHERE t.parent = $1 AND t.parentfield = $2 AND t.parenttype = $3 \
+             ORDER BY t.idx",
+            quote_ident(&child_meta.table_name())
+        );
+        let mut rows: Vec<Value> = sqlx::query_scalar(&sql)
+            .bind(&parent_name)
+            .bind(&field.fieldname)
+            .bind(&parent_meta.name)
+            .fetch_all(&mut *conn)
+            .await?;
+        if has_table_fields(&child_meta) {
+            for row in &mut rows {
+                Box::pin(load_children(conn, &child_meta, row, registry)).await?;
+            }
+        }
+        if let Some(obj) = doc.as_object_mut() {
+            obj.insert(field.fieldname.clone(), Value::Array(rows));
+        }
+    }
+    Ok(())
+}
 
-        let table = child_meta.table_name();
-        for row in &mut rows {
-            set_standard_fields(row, user);
-            generate_child_id(row, parent_name, &field.fieldname);
-            insert_child_row(conn, &table, &child_meta, row).await?;
+/// Copy the Table fields of `from` (the saved child rows) into `to`.
+pub fn copy_child_rows(meta: &Meta, from: &Value, to: &mut Value) {
+    if let Some(obj) = to.as_object_mut() {
+        for field in meta.fields.iter().filter(|f| f.fieldtype.is_table()) {
+            if let Some(rows) = from.get(&field.fieldname) {
+                obj.insert(field.fieldname.clone(), rows.clone());
+            }
+        }
+    }
+}
 
-            // Recurse: insert grandchildren
-            let child_id = row
-                .get("id")
-                .and_then(|v| v.as_str())
-                .unwrap_or("")
-                .to_string();
-            if !child_id.is_empty() && has_table_fields(&child_meta) {
-                Box::pin(insert_children(
+/// Set `docstatus` on every child row (recursively) of a parent.
+pub async fn set_children_docstatus(
+    conn: &mut PgConnection,
+    parent_meta: &Meta,
+    parent_name: &str,
+    docstatus: i16,
+    registry: &crate::doctype::DocTypeRegistry,
+) -> LoomResult<()> {
+    for field in parent_meta.fields.iter().filter(|f| f.fieldtype.is_table()) {
+        let Some(child_meta) = child_meta_for(field, parent_meta, registry).await? else {
+            continue;
+        };
+        let table = quote_ident(&child_meta.table_name());
+        let ids: Vec<String> = sqlx::query_scalar(&format!(
+            "UPDATE {} SET docstatus = $1 WHERE parent = $2 AND parentfield = $3 RETURNING id",
+            table
+        ))
+        .bind(docstatus)
+        .bind(parent_name)
+        .bind(&field.fieldname)
+        .fetch_all(&mut *conn)
+        .await?;
+        if has_table_fields(&child_meta) {
+            for id in &ids {
+                Box::pin(set_children_docstatus(
                     conn,
                     &child_meta,
-                    &child_id,
-                    row,
-                    user,
+                    id,
+                    docstatus,
                     registry,
                 ))
                 .await?;
             }
-        }
-
-        if let Some(obj) = doc.as_object_mut() {
-            obj.insert(field.fieldname.clone(), json!(rows));
         }
     }
     Ok(())
@@ -192,45 +284,18 @@ pub async fn delete_children(
     parent_name: &str,
     registry: &crate::doctype::DocTypeRegistry,
 ) -> LoomResult<()> {
-    for field in parent_meta.fields.iter() {
-        if field.fieldtype != FieldType::Table {
+    for field in parent_meta.fields.iter().filter(|f| f.fieldtype.is_table()) {
+        let Some(child_meta) = child_meta_for(field, parent_meta, registry).await? else {
             continue;
-        }
-        let child_doctype = match &field.options {
-            Some(dt) if !dt.is_empty() => dt,
-            _ => continue,
         };
-
-        let child_meta = match registry.get_meta(child_doctype).await {
-            Ok(m) => m,
-            Err(_) => continue,
-        };
-
-        // If the child itself has Table fields, find child IDs and recurse first
-        if has_table_fields(&child_meta) {
-            let table = child_meta.table_name();
-            let ids: Vec<String> = sqlx::query_scalar(&format!(
-                "SELECT id FROM {} WHERE parent = $1",
-                quote_ident(&table)
-            ))
-            .bind(parent_name)
-            .fetch_all(&mut *conn)
-            .await
-            .unwrap_or_default();
-
-            for child_id in &ids {
-                Box::pin(delete_children(conn, &child_meta, child_id, registry)).await?;
-            }
-        }
-
-        // Now delete the direct children
-        let table = child_meta.table_name();
-        let sql = format!("DELETE FROM {} WHERE parent = $1", quote_ident(&table));
-        sqlx::query(&sql)
-            .bind(parent_name)
-            .execute(&mut *conn)
-            .await
-            .ok();
+        Box::pin(delete_children_for_field(
+            conn,
+            &child_meta,
+            parent_name,
+            &field.fieldname,
+            registry,
+        ))
+        .await?;
     }
     Ok(())
 }
@@ -243,36 +308,21 @@ async fn delete_children_for_field(
     fieldname: &str,
     registry: &crate::doctype::DocTypeRegistry,
 ) -> LoomResult<()> {
-    let table = child_meta.table_name();
+    let table = quote_ident(&child_meta.table_name());
+    let ids: Vec<String> = sqlx::query_scalar(&format!(
+        "DELETE FROM {} WHERE parent = $1 AND parentfield = $2 RETURNING id",
+        table
+    ))
+    .bind(parent_name)
+    .bind(fieldname)
+    .fetch_all(&mut *conn)
+    .await?;
 
-    // If the child has Table fields, recurse into grandchildren first
     if has_table_fields(child_meta) {
-        let ids: Vec<String> = sqlx::query_scalar(&format!(
-            "SELECT id FROM {} WHERE parent = $1 AND parentfield = $2",
-            quote_ident(&table)
-        ))
-        .bind(parent_name)
-        .bind(fieldname)
-        .fetch_all(&mut *conn)
-        .await
-        .unwrap_or_default();
-
         for child_id in &ids {
             Box::pin(delete_children(conn, child_meta, child_id, registry)).await?;
         }
     }
-
-    let sql = format!(
-        "DELETE FROM {} WHERE parent = $1 AND parentfield = $2",
-        quote_ident(&table)
-    );
-    sqlx::query(&sql)
-        .bind(parent_name)
-        .bind(fieldname)
-        .execute(&mut *conn)
-        .await
-        .ok();
-
     Ok(())
 }
 
@@ -284,7 +334,7 @@ fn has_table_fields(meta: &Meta) -> bool {
 
 use super::meta::set_standard_fields_on_insert as set_standard_fields;
 
-fn generate_child_id(row: &mut Value, _parent_name: &str, _fieldname: &str) {
+fn generate_child_id(row: &mut Value) {
     if let Some(obj) = row.as_object_mut() {
         if obj
             .get("id")
@@ -292,7 +342,7 @@ fn generate_child_id(row: &mut Value, _parent_name: &str, _fieldname: &str) {
             .unwrap_or("")
             .is_empty()
         {
-            let id = uuid::Uuid::new_v4().to_string().replace('-', "")[..10].to_string();
+            let id = uuid::Uuid::new_v4().simple().to_string()[..10].to_string();
             obj.insert("id".to_string(), json!(id));
         }
     }
@@ -301,7 +351,6 @@ fn generate_child_id(row: &mut Value, _parent_name: &str, _fieldname: &str) {
 /// Insert a single child row into its table using parameterized queries.
 async fn insert_child_row(
     conn: &mut PgConnection,
-    table: &str,
     child_meta: &Meta,
     row: &Value,
 ) -> LoomResult<()> {
@@ -311,17 +360,9 @@ async fn insert_child_row(
 
     let mut columns = Vec::new();
     let mut placeholders = Vec::new();
-    let mut bind_values: Vec<String> = Vec::new();
-    let mut idx = 1;
+    let mut bind_values: Vec<Option<String>> = Vec::new();
 
     for (key, value) in obj {
-        // Skip Table fields — they're handled by recursion, not stored as columns
-        if let Some(field_meta) = child_meta.get_field(key) {
-            if field_meta.fieldtype == FieldType::Table {
-                continue;
-            }
-        }
-
         let is_standard = super::meta::STANDARD_FIELDS
             .iter()
             .any(|(name, _)| *name == key.as_str());
@@ -331,16 +372,11 @@ async fn insert_child_row(
 
         if is_standard || is_meta_field {
             let cast = crate::doctype::crud::sql_cast_for_key_with_meta(key, child_meta);
-            columns.push(quote_ident(key).to_string());
-            placeholders.push(format!("${}{}", idx, cast));
-            bind_values.push(match value {
-                Value::String(s) => s.clone(),
-                Value::Number(n) => n.to_string(),
-                Value::Bool(b) => b.to_string(),
-                Value::Null => String::new(),
-                _ => value.to_string(),
-            });
-            idx += 1;
+            bind_values.push(crate::doctype::crud::value_to_sql_param(
+                child_meta, key, value,
+            )?);
+            columns.push(quote_ident(key));
+            placeholders.push(format!("${}{}", bind_values.len(), cast));
         }
     }
 
@@ -350,20 +386,15 @@ async fn insert_child_row(
 
     let sql = format!(
         "INSERT INTO {} ({}) VALUES ({})",
-        quote_ident(table),
+        quote_ident(&child_meta.table_name()),
         columns.join(", "),
-        placeholders.join(", ")
+        placeholders.join(", "),
     );
 
     let mut query = sqlx::query(&sql);
     for val in &bind_values {
         query = query.bind(val);
     }
-
-    query
-        .execute(&mut *conn)
-        .await
-        .map_err(|e| LoomError::Internal(format!("Failed to insert child row: {}", e)))?;
-
+    query.execute(&mut *conn).await?;
     Ok(())
 }

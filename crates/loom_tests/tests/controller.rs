@@ -109,9 +109,16 @@ async fn test_get_list_via_controller() {
             .unwrap();
     }
 
-    let list = controller::get_list(&ctx, &meta, None, None, None, Some(10), None, None)
-        .await
-        .unwrap();
+    let list = controller::get_list(
+        &ctx,
+        &meta,
+        &loom_core::doctype::crud::ListArgs {
+            limit: Some(10),
+            ..Default::default()
+        },
+    )
+    .await
+    .unwrap();
     assert_eq!(list.len(), 3);
 }
 
