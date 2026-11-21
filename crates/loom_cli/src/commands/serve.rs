@@ -238,6 +238,22 @@ pub async fn run(args: ServeArgs) -> anyhow::Result<()> {
         tracing::info!("Serving frontend from {}", dir);
     }
 
+    // Security settings: site config first, then the environment.
+    {
+        let mut sec = loom_api::middleware::security::SecuritySettings::from_env();
+        if let Some(c) = crate::site_config::load_site_config(args.site.as_deref()) {
+            if let Some(o) = c.allowed_origins {
+                sec.allowed_origins = o;
+            }
+            if let Some(v) = c.allow_signup {
+                sec.allow_signup = v;
+            }
+            if let Some(mb) = c.max_upload_mb {
+                sec.max_upload_bytes = mb * 1024 * 1024;
+            }
+        }
+        loom_api::middleware::security::configure(sec);
+    }
     let app = build_router(state, frontend_dir);
 
     let addr = format!("{}:{}", args.host, args.port);

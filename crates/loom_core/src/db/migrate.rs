@@ -1,22 +1,10 @@
-use sha2::{Digest, Sha256};
 use sqlx::{PgConnection, PgPool};
 
 use crate::doctype::meta::{Meta, STANDARD_FIELDS};
 use crate::error::{LoomError, LoomResult};
 use crate::ident::quote_ident;
 
-/// Hash a password with SHA-256 and a fixed salt prefix.
-pub fn hash_password(password: &str) -> String {
-    let salted = format!("loom_salt_{}", password);
-    let mut hasher = Sha256::new();
-    hasher.update(salted.as_bytes());
-    format!("{:x}", hasher.finalize())
-}
-
-/// Verify a password against a stored hash.
-pub fn verify_password(password: &str, stored_hash: &str) -> bool {
-    hash_password(password) == stored_hash
-}
+pub use crate::auth::{hash_password, verify_password};
 
 /// Create system tables required by the framework.
 /// These are internal tables prefixed with `__`.
@@ -69,6 +57,22 @@ pub async fn migrate_system_tables(pool: &PgPool) -> LoomResult<()> {
     .execute(pool)
     .await
     .map_err(|e| LoomError::Internal(format!("Failed to create __user_api_key table: {}", e)))?;
+
+    // API secrets are stored hashed; hash any plaintext secrets from older
+    // versions and blank them.
+    sqlx::query(
+        "ALTER TABLE \"__user_api_key\" ADD COLUMN IF NOT EXISTS api_secret_hash VARCHAR(64)",
+    )
+    .execute(pool)
+    .await
+    .map_err(|e| LoomError::Internal(format!("Failed to migrate __user_api_key: {}", e)))?;
+    sqlx::query(
+        "UPDATE \"__user_api_key\" SET api_secret_hash = encode(sha256(convert_to(api_secret, 'UTF8')), 'hex'), api_secret = '' \
+         WHERE api_secret_hash IS NULL AND api_secret <> ''",
+    )
+    .execute(pool)
+    .await
+    .map_err(|e| LoomError::Internal(format!("Failed to hash API secrets: {}", e)))?;
 
     // __customization: per-site DocType customizations (field overrides + client scripts)
     sqlx::query(

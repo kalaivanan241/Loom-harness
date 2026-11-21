@@ -26,9 +26,12 @@ pub async fn get_customization(
         )
     })?;
 
-    // Load server script from __script table
+    // Server scripts are only shown to System Managers.
     let slug = doctype.to_lowercase().replace(' ', "_");
-    let server_script: String =
+    let can_see_script = ctx.is_administrator() || ctx.has_role("System Manager");
+    let server_script: String = if !can_see_script {
+        String::new()
+    } else {
         sqlx::query_scalar("SELECT script FROM \"__script\" WHERE name = $1 OR doctype = $2")
             .bind(&slug)
             .bind(&doctype)
@@ -36,7 +39,8 @@ pub async fn get_customization(
             .await
             .ok()
             .flatten()
-            .unwrap_or_default();
+            .unwrap_or_default()
+    };
 
     match row {
         Some((overrides, client_script)) => Ok(Json(json!({

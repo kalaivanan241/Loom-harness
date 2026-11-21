@@ -1,4 +1,5 @@
 pub mod ai;
+pub mod auth;
 pub mod changeset;
 pub mod context;
 pub mod db;

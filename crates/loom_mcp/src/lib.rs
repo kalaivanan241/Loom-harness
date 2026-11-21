@@ -125,13 +125,7 @@ pub async fn authenticate(pool: &PgPool, token: &str) -> anyhow::Result<(String,
     let (key, secret) = token
         .split_once(':')
         .ok_or_else(|| anyhow::anyhow!("the API token must be 'api_key:api_secret'"))?;
-    let user: Option<String> = sqlx::query_scalar(
-        "SELECT user_name FROM \"__user_api_key\" WHERE api_key = $1 AND api_secret = $2",
-    )
-    .bind(key)
-    .bind(secret)
-    .fetch_optional(pool)
-    .await?;
+    let user = loom_core::auth::validate_api_key(pool, key, secret).await;
     let user = user.ok_or_else(|| anyhow::anyhow!("invalid API token"))?;
     let roles_from = |v: Option<Value>| -> Option<Vec<String>> {
         let v = v?;

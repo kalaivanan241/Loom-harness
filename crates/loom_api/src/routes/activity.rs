@@ -8,7 +8,6 @@ use serde_json::{json, Value};
 
 use loom_core::context::RequestContext;
 use loom_core::db::activity;
-use loom_core::perms::{check_permission, PermType};
 
 use crate::server::AppState;
 
@@ -31,10 +30,8 @@ pub async fn get_activity(
         .await
         .map_err(|e| (StatusCode::NOT_FOUND, Json(json!({"error": e.to_string()}))))?;
 
-    if !ctx.ignore_permissions() {
-        check_permission(&meta, None, PermType::Read, &ctx.user, &ctx.roles)
-            .map_err(|e| (StatusCode::FORBIDDEN, Json(json!({"error": e.to_string()}))))?;
-    }
+    // The document itself must be readable (row-level rules included).
+    can_read_doc(&ctx, &meta, &name).await?;
 
     let limit = params.limit.unwrap_or(50);
     let timeline =
@@ -69,10 +66,8 @@ pub async fn add_comment(
         .await
         .map_err(|e| (StatusCode::NOT_FOUND, Json(json!({"error": e.to_string()}))))?;
 
-    if !ctx.ignore_permissions() {
-        check_permission(&meta, None, PermType::Read, &ctx.user, &ctx.roles)
-            .map_err(|e| (StatusCode::FORBIDDEN, Json(json!({"error": e.to_string()}))))?;
-    }
+    // The document itself must be readable (row-level rules included).
+    can_read_doc(&ctx, &meta, &name).await?;
 
     activity::add_comment(
         &mut *super::conn(ctx.pool()).await?,
@@ -90,4 +85,23 @@ pub async fn add_comment(
     })?;
 
     Ok(Json(json!({ "message": "Comment added" })))
+}
+
+/// Whether the user can read this document, with all permission rules.
+async fn can_read_doc(
+    ctx: &RequestContext,
+    meta: &loom_core::doctype::Meta,
+    name: &str,
+) -> Result<(), (StatusCode, Json<Value>)> {
+    loom_core::doctype::controller::get(ctx, meta, name)
+        .await
+        .map(|_| ())
+        .map_err(|e| {
+            let status = match e {
+                loom_core::LoomError::PermissionDenied(_) => StatusCode::FORBIDDEN,
+                loom_core::LoomError::NotFound { .. } => StatusCode::NOT_FOUND,
+                _ => StatusCode::INTERNAL_SERVER_ERROR,
+            };
+            (status, Json(json!({"error": e.to_string()})))
+        })
 }

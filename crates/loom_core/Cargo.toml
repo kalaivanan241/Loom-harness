@@ -21,5 +21,7 @@ chrono.workspace = true
 uuid.workspace = true
 rand.workspace = true
 sha2.workspace = true
+argon2.workspace = true
+subtle.workspace = true
 regex.workspace = true
 async-trait.workspace = true

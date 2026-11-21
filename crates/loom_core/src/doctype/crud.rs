@@ -3,7 +3,7 @@ use sqlx::PgConnection;
 
 use super::meta::{FieldType, Meta};
 use crate::error::{LoomError, LoomResult};
-use crate::ident::{check_column, quote_ident};
+use crate::ident::{check_column, check_queryable, quote_ident};
 
 /// Insert a new document into the database using parameterized queries.
 /// Automatically generates `id` based on the DocType's naming rule if not already set.
@@ -418,7 +418,7 @@ pub async fn aggregate(
     };
     let key_expr = match group_by {
         Some(g) => {
-            check_column(meta, g)?;
+            check_queryable(meta, g)?;
             format!("to_jsonb({})", quote_ident(g))
         }
         None => "'null'::jsonb".to_string(),
@@ -482,7 +482,7 @@ fn parse_filters_into(
     // Object format: {"field": "value"} — equality
     if let Some(obj) = filters.as_object() {
         for (key, value) in obj {
-            check_column(meta, key)?;
+            check_queryable(meta, key)?;
             let col = quote_ident(key);
             match filter_param(meta, key, value)? {
                 None => where_clauses.push(format!("{} IS NULL", col)),
@@ -523,7 +523,7 @@ fn parse_filters_into(
         })?;
         let value = tuple.get(2).unwrap_or(&Value::Null);
 
-        check_column(meta, field)?;
+        check_queryable(meta, field)?;
         let col = quote_ident(field);
         let cast = sql_cast_for_key(field, meta);
 
@@ -1058,7 +1058,7 @@ pub fn build_order_by(meta: &Meta, input: &str) -> LoomResult<String> {
                 )))
             }
         };
-        check_column(meta, field)?;
+        check_queryable(meta, field)?;
         parts.push(format!("{} {}", quote_ident(field), dir));
     }
     if parts.is_empty() {

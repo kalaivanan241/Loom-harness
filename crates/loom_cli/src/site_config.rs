@@ -21,6 +21,14 @@ pub struct SiteConfig {
     /// Database calls per script run (default 100).
     pub script_max_db_calls: Option<u32>,
 
+    /// Origins other than the site's own allowed to call the API from a
+    /// browser (CORS with credentials), e.g. `["https://desk.example.com"]`.
+    pub allowed_origins: Option<Vec<String>>,
+    /// Let anyone create an account (default: off).
+    pub allow_signup: Option<bool>,
+    /// Largest upload, in megabytes (default 25).
+    pub max_upload_mb: Option<usize>,
+
     /// The in-app assistant (provider, model, limits).
     pub assistant: Option<loom_api::assistant::AssistantSettings>,
 }

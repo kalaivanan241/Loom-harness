@@ -60,7 +60,7 @@ pub async fn inject_context(state: AppState, mut request: Request, next: Next) -
 
 /// Resolve user identity from session cookie or auth header.
 /// Checks cache first, falls back to DB.
-async fn resolve_user(
+pub(crate) async fn resolve_user(
     pool: &PgPool,
     cache: &AppCache,
     auth_header: Option<&str>,
@@ -192,14 +192,7 @@ fn parse_roles_json(val: &Value) -> Vec<String> {
     }
 }
 
-/// Validate an API key/secret pair against the __user_api_key table.
+/// Validate an API key/secret pair (only the secret's hash is stored).
 async fn validate_api_key(pool: &PgPool, api_key: &str, api_secret: &str) -> Option<String> {
-    sqlx::query_scalar(
-        "SELECT user_name FROM \"__user_api_key\" WHERE api_key = $1 AND api_secret = $2",
-    )
-    .bind(api_key)
-    .bind(api_secret)
-    .fetch_optional(pool)
-    .await
-    .ok()?
+    loom_core::auth::validate_api_key(pool, api_key, api_secret).await
 }

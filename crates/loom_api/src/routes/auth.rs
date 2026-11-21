@@ -10,6 +10,7 @@ use uuid::Uuid;
 
 use loom_core::db::migrate::{hash_password, verify_password};
 
+use crate::middleware::{rate_limit, security};
 use crate::server::AppState;
 
 #[derive(Debug, Deserialize)]
@@ -21,32 +22,54 @@ pub struct LoginRequest {
 /// POST /api/auth/login — authenticate and create session
 pub async fn login(
     State(state): State<AppState>,
+    headers: axum::http::HeaderMap,
     Json(body): Json<LoginRequest>,
 ) -> Result<impl IntoResponse, (StatusCode, Json<Value>)> {
+    if let Some(wait) = rate_limit::login_blocked(&body.email) {
+        return Err((
+            StatusCode::TOO_MANY_REQUESTS,
+            Json(json!({
+                "error": format!("Too many failed sign-ins; try again in {} minutes", wait.div_ceil(60)),
+            })),
+        ));
+    }
     // Look up user — try tabUser (DocType) first, fallback to __user (legacy)
-    let (email, password_hash, full_name, enabled, roles) =
-        match lookup_user(&state.pool, &body.email).await {
-            Some(u) => u,
-            None => {
-                return Err((
-                    StatusCode::UNAUTHORIZED,
-                    Json(json!({"error": "Invalid email or password"})),
-                ))
-            }
-        };
+    let invalid = || {
+        (
+            StatusCode::UNAUTHORIZED,
+            Json(json!({"error": "Invalid email or password"})),
+        )
+    };
+    let Some((email, password_hash, full_name, enabled, roles)) =
+        lookup_user(&state.pool, &body.email).await
+    else {
+        // Spend the same time as a real check, so response times do not
+        // reveal which accounts exist.
+        verify_password(&body.password, dummy_hash());
+        rate_limit::login_failed(&body.email);
+        return Err(invalid());
+    };
 
+    if !verify_password(&body.password, &password_hash) {
+        rate_limit::login_failed(&body.email);
+        return Err(invalid());
+    }
+    rate_limit::login_succeeded(&body.email);
+    // Only someone who knows the password learns the account is disabled.
     if !enabled {
         return Err((
             StatusCode::FORBIDDEN,
             Json(json!({"error": "Account is disabled"})),
         ));
     }
-
-    if !verify_password(&body.password, &password_hash) {
-        return Err((
-            StatusCode::UNAUTHORIZED,
-            Json(json!({"error": "Invalid email or password"})),
-        ));
+    // Upgrade hashes from older versions to Argon2id.
+    if loom_core::auth::needs_rehash(&password_hash) {
+        if let Err(e) =
+            loom_core::auth::set_password_hash(&state.pool, &email, &hash_password(&body.password))
+                .await
+        {
+            tracing::warn!("could not upgrade the password hash of {}: {}", email, e);
+        }
     }
 
     // Create session
@@ -70,8 +93,9 @@ pub async fn login(
 
     // Set cookie
     let cookie = format!(
-        "sid={}; Path=/; HttpOnly; SameSite=Lax; Max-Age={}",
+        "sid={}; {}; Max-Age={}",
         sid,
+        security::cookie_attributes(&headers),
         expires_hours * 3600,
     );
 
@@ -82,6 +106,12 @@ pub async fn login(
     }));
 
     Ok(([(SET_COOKIE, cookie)], body))
+}
+
+/// An Argon2 hash of a random password, for timing-safe failed logins.
+fn dummy_hash() -> &'static str {
+    static HASH: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+    HASH.get_or_init(|| hash_password(&Uuid::new_v4().to_string()))
 }
 
 /// POST /api/auth/logout — destroy session
@@ -103,10 +133,10 @@ pub async fn logout(
     }
 
     // Clear cookie
-    let cookie = "sid=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0";
+    let cookie = format!("sid=; {}; Max-Age=0", security::cookie_attributes(&headers));
 
     Ok((
-        [(SET_COOKIE, cookie.to_string())],
+        [(SET_COOKIE, cookie)],
         Json(json!({"message": "Logged out"})),
     ))
 }
@@ -123,10 +153,22 @@ pub async fn signup(
     State(state): State<AppState>,
     Json(body): Json<SignupRequest>,
 ) -> Result<(StatusCode, Json<Value>), (StatusCode, Json<Value>)> {
+    if !security::settings().allow_signup {
+        return Err((
+            StatusCode::FORBIDDEN,
+            Json(json!({"error": "Sign-up is disabled on this site"})),
+        ));
+    }
     if body.email.is_empty() || body.password.is_empty() {
         return Err((
             StatusCode::BAD_REQUEST,
             Json(json!({"error": "Email and password are required"})),
+        ));
+    }
+    if body.password.chars().count() < 8 {
+        return Err((
+            StatusCode::BAD_REQUEST,
+            Json(json!({"error": "Use a password of at least 8 characters"})),
         ));
     }
 

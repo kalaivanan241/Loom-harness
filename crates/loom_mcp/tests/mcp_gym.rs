@@ -35,12 +35,23 @@ async fn gym_app_through_mcp() {
         .execute(&db.pool)
         .await
         .unwrap();
-    sqlx::query("INSERT INTO \"__user_api_key\" (api_key, api_secret, user_name) VALUES ('k1', 's1', 'builder@site.test')")
-        .execute(&db.pool)
+    let (key, secret) = loom_core::auth::create_api_key(&db.pool, "builder@site.test")
         .await
         .unwrap();
-    assert!(loom_mcp::authenticate(&db.pool, "k1:wrong").await.is_err());
-    let (user, roles) = loom_mcp::authenticate(&db.pool, "k1:s1").await.unwrap();
+    // Only the secret's hash is stored.
+    let stored: String =
+        sqlx::query_scalar("SELECT api_secret FROM \"__user_api_key\" WHERE api_key = $1")
+            .bind(&key)
+            .fetch_one(&db.pool)
+            .await
+            .unwrap();
+    assert_eq!(stored, "");
+    assert!(loom_mcp::authenticate(&db.pool, &format!("{key}:wrong"))
+        .await
+        .is_err());
+    let (user, roles) = loom_mcp::authenticate(&db.pool, &format!("{key}:{secret}"))
+        .await
+        .unwrap();
     assert_eq!(user, "builder@site.test");
 
     let ctx = loom_core::RequestContext::new(

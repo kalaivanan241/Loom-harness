@@ -97,7 +97,7 @@ fn sanitize_filename(name: &str) -> String {
         .collect()
 }
 
-fn find_upload_dir() -> std::path::PathBuf {
+pub fn find_upload_dir() -> std::path::PathBuf {
     let mut dir = std::env::current_dir().unwrap_or_default();
     loop {
         let sites = dir.join("sites");

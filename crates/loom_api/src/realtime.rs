@@ -6,7 +6,8 @@ use axum::{
         ws::{Message, WebSocket},
         State, WebSocketUpgrade,
     },
-    response::IntoResponse,
+    http::{HeaderMap, StatusCode},
+    response::{IntoResponse, Response},
 };
 use serde_json::{json, Value};
 use tokio::sync::{broadcast, RwLock};
@@ -76,12 +77,49 @@ impl Default for RealtimeHub {
     }
 }
 
-/// GET /ws — WebSocket upgrade handler.
-pub async fn ws_handler(ws: WebSocketUpgrade, State(state): State<AppState>) -> impl IntoResponse {
-    ws.on_upgrade(move |socket| handle_socket(socket, state))
+/// GET /ws — WebSocket upgrade handler. The handshake must carry a
+/// session (or API token) and come from the site's own origin.
+pub async fn ws_handler(
+    ws: WebSocketUpgrade,
+    State(state): State<AppState>,
+    headers: HeaderMap,
+) -> Response {
+    if !crate::middleware::security::same_origin(&headers) {
+        return StatusCode::FORBIDDEN.into_response();
+    }
+    let auth = headers.get("authorization").and_then(|v| v.to_str().ok());
+    let cookie = headers.get("cookie").and_then(|v| v.to_str().ok());
+    let Some((user, roles)) =
+        crate::middleware::auth::resolve_user(&state.pool, &state.cache, auth, cookie).await
+    else {
+        return StatusCode::UNAUTHORIZED.into_response();
+    };
+    ws.on_upgrade(move |socket| handle_socket(socket, state, user, roles))
 }
 
-async fn handle_socket(socket: WebSocket, state: AppState) {
+/// Whether `user` may see `event`: document events only for DocTypes the
+/// user can read.
+async fn visible_to(state: &AppState, user: &str, roles: &[String], event: &RealtimeEvent) -> bool {
+    let Some(doctype) = event.data.get("doctype").and_then(|v| v.as_str()) else {
+        return true;
+    };
+    if user == "Administrator" {
+        return true;
+    }
+    match state.registry.get_meta(doctype).await {
+        Ok(meta) => loom_core::perms::check_permission(
+            &meta,
+            None,
+            loom_core::perms::PermType::Read,
+            user,
+            roles,
+        )
+        .is_ok(),
+        Err(_) => false,
+    }
+}
+
+async fn handle_socket(socket: WebSocket, state: AppState, user: String, roles: Vec<String>) {
     let conn_id = state.realtime.next_conn_id();
     tracing::debug!("WebSocket connected: {}", conn_id);
 
@@ -91,8 +129,12 @@ async fn handle_socket(socket: WebSocket, state: AppState) {
     use futures_util::{SinkExt, StreamExt};
 
     // Spawn a task to forward broadcast events to this client
+    let filter_state = state.clone();
     let send_task = tokio::spawn(async move {
         while let Ok(event) = rx.recv().await {
+            if !visible_to(&filter_state, &user, &roles, &event).await {
+                continue;
+            }
             let msg = json!({
                 "event": event.event,
                 "data": event.data,

@@ -26,7 +26,7 @@ use crate::perms::{
 use super::child;
 use super::crud::{self, ListArgs};
 use super::hooks::HookEvent;
-use super::meta::Meta;
+use super::meta::{FieldType, Meta};
 use super::naming::resolve_name;
 
 /// Trait for executing hooks during the document lifecycle.
@@ -97,7 +97,55 @@ async fn check_doc_access(
     Ok(())
 }
 
+/// Password fields are write-only: they are never returned.
+fn strip_passwords(meta: &Meta, doc: &mut Value) {
+    if let Some(obj) = doc.as_object_mut() {
+        for f in meta
+            .fields
+            .iter()
+            .filter(|f| f.fieldtype == FieldType::Password)
+        {
+            obj.remove(&f.fieldname);
+        }
+    }
+}
+
+/// Prepare password fields in an incoming document: an empty value means
+/// "unchanged"; for the User DocType, `new_password` is hashed into
+/// `password_hash`, which callers cannot set directly.
+fn prepare_passwords(ctx: &RequestContext, meta: &Meta, doc: &mut Value) {
+    let Some(obj) = doc.as_object_mut() else {
+        return;
+    };
+    for f in meta
+        .fields
+        .iter()
+        .filter(|f| f.fieldtype == FieldType::Password)
+    {
+        let empty = match obj.get(&f.fieldname) {
+            Some(Value::Null) => true,
+            Some(Value::String(s)) => s.is_empty(),
+            _ => false,
+        };
+        if empty {
+            obj.remove(&f.fieldname);
+        }
+    }
+    if meta.name == "User" {
+        if !ctx.ignore_permissions() {
+            obj.remove("password_hash");
+        }
+        if let Some(Value::String(pw)) = obj.remove("new_password") {
+            obj.insert(
+                "password_hash".into(),
+                Value::String(crate::auth::hash_password(&pw)),
+            );
+        }
+    }
+}
+
 fn strip_for_reader(ctx: &RequestContext, meta: &Meta, doc: &mut Value) {
+    strip_passwords(meta, doc);
     if !ctx.ignore_permissions() {
         let read_levels = allowed_permlevels(meta, PermType::Read, &ctx.roles);
         strip_fields_by_permlevel(doc, meta, &read_levels);
@@ -143,6 +191,7 @@ pub async fn insert_in(
     if !ctx.ignore_permissions() {
         sanitize_new_doc(meta, doc)?;
     }
+    prepare_passwords(ctx, meta, doc);
     insert_unchecked_fields(conn, ctx, meta, doc, hooks).await
 }
 
@@ -330,9 +379,10 @@ pub async fn get_list_in(
 
     let mut docs = crud::get_list(conn, meta, &effective).await?;
 
-    if !ctx.ignore_permissions() {
-        let read_levels = allowed_permlevels(meta, PermType::Read, &ctx.roles);
-        for doc in &mut docs {
+    let read_levels = allowed_permlevels(meta, PermType::Read, &ctx.roles);
+    for doc in &mut docs {
+        strip_passwords(meta, doc);
+        if !ctx.ignore_permissions() {
             strip_fields_by_permlevel(doc, meta, &read_levels);
         }
     }
@@ -531,6 +581,7 @@ pub async fn update_in(
     let mut existing = crud::get_doc_for_update(conn, meta, name).await?;
 
     check_doc_access(conn, ctx, meta, &existing, PermType::Write).await?;
+    prepare_passwords(ctx, meta, doc);
     if !ctx.ignore_permissions() {
         let write_levels = allowed_permlevels(meta, PermType::Write, &ctx.roles);
         check_write_permlevels(doc, meta, &write_levels)?;
@@ -546,6 +597,15 @@ pub async fn update_in(
             obj.iter()
                 .filter_map(|(key, new_val)| {
                     let old_val = existing.get(key).unwrap_or(&Value::Null);
+                    // Never write secrets into the activity log.
+                    if meta
+                        .get_field(key)
+                        .is_some_and(|f| f.fieldtype == FieldType::Password)
+                    {
+                        return (old_val != new_val).then(
+                            || serde_json::json!({ "field": key, "from": "***", "to": "***" }),
+                        );
+                    }
                     (old_val != new_val).then(|| {
                         serde_json::json!({
                             "field": key,

@@ -339,6 +339,22 @@ pub fn check_column(meta: &Meta, name: &str) -> LoomResult<()> {
     }
 }
 
+/// Like [`check_column`], for names used to filter, group or sort: password
+/// fields are refused, so their stored values cannot be probed.
+pub fn check_queryable(meta: &Meta, name: &str) -> LoomResult<()> {
+    check_column(meta, name)?;
+    if meta
+        .get_field(name)
+        .is_some_and(|f| f.fieldtype == crate::doctype::meta::FieldType::Password)
+    {
+        return Err(LoomError::Validation(format!(
+            "'{}' is a password field and cannot be queried",
+            name
+        )));
+    }
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

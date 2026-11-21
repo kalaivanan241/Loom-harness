@@ -9,14 +9,13 @@ use axum::{
     Json, Router,
 };
 use sqlx::PgPool;
-use tower_http::cors::CorsLayer;
 use tower_http::services::ServeDir;
 use tower_http::trace::TraceLayer;
 
 use loom_core::doctype::{DocTypeRegistry, RhaiHookRunner};
 
 use crate::cache::AppCache;
-use crate::middleware::auth;
+use crate::middleware::{auth, security};
 use crate::realtime::{self, RealtimeHub};
 use crate::routes::{
     self, activity, config, customize, doctype, method, resource, settings, upload,
@@ -83,7 +82,6 @@ pub fn build_router(state: AppState, frontend_dir: Option<String>) -> Router {
         // Theme config is public (read-only)
         .route("/api/config/theme", get(config::get_theme))
         .layer(TraceLayer::new_for_http())
-        .layer(CorsLayer::permissive())
         .with_state(state.clone());
 
     // Protected routes — require auth
@@ -199,10 +197,16 @@ pub fn build_router(state: AppState, frontend_dir: Option<String>) -> Router {
             post(activity::add_comment),
         )
         // File uploads
-        .route("/api/upload", post(upload::upload_file))
+        .route(
+            "/api/upload",
+            post(upload::upload_file).layer(axum::extract::DefaultBodyLimit::max(
+                security::settings().max_upload_bytes,
+            )),
+        )
+        // Uploaded files are served to signed-in users only, and never run.
+        .nest_service("/uploads", ServeDir::new(upload::find_upload_dir()))
         .layer(auth_layer)
         .layer(TraceLayer::new_for_http())
-        .layer(CorsLayer::permissive())
         .with_state(state.clone());
 
     // WebSocket route — outside auth middleware (WS handles its own auth)
@@ -210,14 +214,14 @@ pub fn build_router(state: AppState, frontend_dir: Option<String>) -> Router {
         .route("/ws", get(realtime::ws_handler))
         .with_state(state);
 
-    // Serve uploaded files
-    let uploads_dir = std::path::Path::new("sites/uploads");
-    let upload_service = Router::new().nest_service("/uploads", ServeDir::new(uploads_dir));
-
-    let api = public
+    let mut api = public
         .merge(protected)
         .merge(ws_routes)
-        .merge(upload_service);
+        .layer(middleware::from_fn(security::upload_headers_for_uploads))
+        .layer(middleware::from_fn(security::csrf_guard));
+    if let Some(cors) = security::cors_layer() {
+        api = api.layer(cors);
+    }
 
     // If a frontend directory is provided, serve static assets from it
     // and fall back to index.html for SPA routes
