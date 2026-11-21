@@ -4,11 +4,11 @@ use clap::{Args, Subcommand};
 #[derive(Debug, Args)]
 pub struct ApiKeyArgs {
     /// Database URL (overrides site config)
-    #[arg(long, env = "DATABASE_URL")]
+    #[arg(long, env = "DATABASE_URL", global = true)]
     pub db_url: Option<String>,
 
     /// Site name
-    #[arg(long)]
+    #[arg(long, global = true)]
     pub site: Option<String>,
 
     #[command(subcommand)]
