@@ -216,7 +216,8 @@ async fn insert_unchecked_fields(
 
     // Child rows come from the submitted doc (the DB row has no Table columns)
     child::insert_children(conn, meta, &parent_name, doc, &ctx.user, &ctx.registry).await?;
-    child::copy_child_rows(meta, doc, &mut result);
+    // Return the rows as stored (ids, precision, defaults), not as sent.
+    child::load_children(conn, meta, &mut result, &ctx.registry).await?;
 
     run(hooks, HookEvent::AfterInsert, meta, &mut result, ctx, conn).await?;
     run(hooks, HookEvent::AfterSave, meta, &mut result, ctx, conn).await?;
@@ -554,7 +555,8 @@ pub async fn update_in(
 
     let mut result = crud::update_doc(conn, meta, name, doc, &ctx.user).await?;
     child::update_children(conn, meta, name, doc, &ctx.user, &ctx.registry).await?;
-    child::copy_child_rows(meta, doc, &mut result);
+    // Return the rows as stored (ids, precision, defaults), not as sent.
+    child::load_children(conn, meta, &mut result, &ctx.registry).await?;
 
     run(hooks, HookEvent::OnUpdate, meta, &mut result, ctx, conn).await?;
     run(hooks, HookEvent::AfterSave, meta, &mut result, ctx, conn).await?;

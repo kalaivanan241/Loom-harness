@@ -229,17 +229,6 @@ pub async fn load_children(
     Ok(())
 }
 
-/// Copy the Table fields of `from` (the saved child rows) into `to`.
-pub fn copy_child_rows(meta: &Meta, from: &Value, to: &mut Value) {
-    if let Some(obj) = to.as_object_mut() {
-        for field in meta.fields.iter().filter(|f| f.fieldtype.is_table()) {
-            if let Some(rows) = from.get(&field.fieldname) {
-                obj.insert(field.fieldname.clone(), rows.clone());
-            }
-        }
-    }
-}
-
 /// Set `docstatus` on every child row (recursively) of a parent.
 pub async fn set_children_docstatus(
     conn: &mut PgConnection,
