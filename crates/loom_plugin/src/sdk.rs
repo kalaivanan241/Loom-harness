@@ -251,6 +251,57 @@ pub fn sdk_dts() -> String {
     out
 }
 
+/// `docs/guides/plugin-api.md`: the same table, for people.
+pub fn api_markdown() -> String {
+    let mut out = String::from(
+        "# Plugin API (v1)\n\n\
+         Everything plugin code can call on `ctx`. Generated from the host's API table \
+         (`crates/loom_plugin/src/api.rs`), like the SDK's types \
+         (`packages/plugin-sdk/index.d.ts`); v1 only grows.\n\n\
+         A service must be in the manifest's `requires` (or `optional`) to be used, except `log` \
+         and the synchronous helpers. *Async* methods return a promise; *sync* ones return their \
+         result; *registrations* only work during `setup` and return a `Disposable`. Methods marked \
+         \u{2717} under *in transaction* are refused while a document's transaction is open \
+         (`before_*`, `validate`, `after_save`, `on_submit`, `on_cancel` hooks).\n",
+    );
+    let mut service = "";
+    for m in API {
+        if m.service != service {
+            service = m.service;
+            let title = match service {
+                "ctx" => "`ctx` itself".to_string(),
+                s => format!("`ctx.{s}`"),
+            };
+            let _ = write!(
+                out,
+                "\n## {title}\n\n| Method | Kind | In transaction | Needs | What it does |\n|---|---|---|---|---|\n"
+            );
+        }
+        let kind = match m.kind {
+            Kind::Async => "async",
+            Kind::Sync => "sync",
+            Kind::Registration => "registration",
+        };
+        let tx = match (m.kind, m.in_transaction) {
+            (Kind::Registration, _) => "\u{2014}",
+            (_, true) => "\u{2713}",
+            (_, false) => "\u{2717}",
+        };
+        let needs = if m.needs.is_empty() {
+            "".into()
+        } else {
+            format!("`{}`", m.needs.replace('|', "\\|"))
+        };
+        let sig = format!("{}{}", m.name, m.signature).replace('|', "\\|");
+        let _ = writeln!(
+            out,
+            "| `{sig}` | {kind} | {tx} | {needs} | {} |",
+            m.doc.replace('|', "\\|")
+        );
+    }
+    out
+}
+
 /// A site's `loom-site.d.ts`: its DocTypes, typed.
 pub fn site_dts(metas: &[Meta]) -> String {
     let mut metas: Vec<&Meta> = metas.iter().collect();
@@ -343,8 +394,14 @@ mod tests {
                 serde_json::to_string_pretty(&crate::manifest::schema()).unwrap() + "\n",
             ),
         ];
-        for (file, generated) in files {
-            let path = checked_in(file);
+        let docs = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../docs/guides/plugin-api.md");
+        let files = files
+            .into_iter()
+            .map(|(f, g)| (checked_in(f), g))
+            .chain([(docs, api_markdown())]);
+        for (path, generated) in files {
+            let file = path.display().to_string();
             if std::env::var("UPDATE_SDK").is_ok() {
                 std::fs::write(&path, &generated).unwrap();
                 continue;
@@ -352,7 +409,7 @@ mod tests {
             let current = std::fs::read_to_string(&path).unwrap_or_default();
             assert!(
                 current == generated,
-                "packages/plugin-sdk/{file} is out of date; run `UPDATE_SDK=1 cargo test -p loom_plugin sdk`"
+                "{file} is out of date; run `UPDATE_SDK=1 cargo test -p loom_plugin sdk`"
             );
         }
     }

@@ -13,6 +13,34 @@ AGPL-3.0. The licence and attribution are kept.
 
 ---
 
+## Status
+
+**P1 is done** (commits `1fac6d3` … this one). All seven P1 acceptance
+tests have integration tests: `crates/loom_tests/tests/plugin_*.rs` and
+`crates/loom_plugin/tests/sandbox.rs`. Where the build differs from
+this plan:
+
+- `docs.applyWorkflowAction` moved to P2 (it needs a core function that
+  doesn't exist yet).
+- Route requests are JSON (`body` / `bodyBase64` / `json`), not a
+  `Uint8Array` with methods (§3.7).
+- `date@1` works in UTC: sites have no time zone setting.
+- Registrations are synchronous host calls; core services must be in
+  `requires` (`log` and the pure helpers excepted); a hook needs
+  `doc:read` on its DocType; `Disposable.dispose()` only works during
+  setup (§3.4).
+- The cleanup function `setup` returns gets no host calls, because it
+  runs in every process.
+- Until the install review lets an admin choose between two providers of
+  one well-known key, the second fails to activate.
+- An install also enables the plugin. Plugin tests run when the
+  changeset's tests are run, and a package without tests can't be
+  approved. Providers a plugin requires are installed in its test site
+  (from the same changeset or the installed plugins).
+- The test harness uses a temporary schema of the site's own database
+  (`search_path`), as planned; tables are emptied between tests.
+- The `ui` template waits for `ui@1` (P2).
+
 ## 1. What exists today
 
 Verified by reading the code at `3dfd5f4`.

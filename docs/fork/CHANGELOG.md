@@ -3,6 +3,89 @@
 All changes on top of upstream Loom (`08d59c2`, AGPL-3.0, by Shridar
 Patil). Newest phase first.
 
+## Plugins P1 — runtime, registry, lifecycle, core services
+
+TypeScript plugins on QuickJS. Design and decisions: `PLUGIN_PLAN.md`;
+docs: `concepts/plugins.md`, `guides/writing-a-plugin.md`,
+`guides/plugin-api.md`.
+
+### Runtime (`crates/loom_plugin`)
+- `rquickjs` 0.14 (MIT): one heap per runtime, pooled per plugin
+  version (4 interactive, 2 background), one invocation per runtime.
+  Memory, stack, CPU (time running JS only), wall-clock and host-call
+  limits; a runtime that hits one is discarded. Plugin JS runs on two
+  executors of its own, never on request threads. Replicas load
+  host-compiled bytecode. A runtime settles after each invocation, so
+  nothing a handler leaves running reaches the next one.
+- The v1 API table (`api.rs`) is the source of truth: the host refuses
+  what isn't in it, and the SDK's types and the API reference are
+  generated from it (golden tests).
+- Workspace `rust-version` is 1.87 (rquickjs's minimum).
+
+### Registry and lifecycle
+- `plugin.json` with a generated JSON Schema; typed permission strings
+  with plain-language descriptions; DocTypes named `<NAMESPACE> <Name>`;
+  `<namespace>_` field names reserved.
+- Synchronous registrations from `setup` (hooks, routes, jobs,
+  schedules, services, `ctx.on`, cleanup), tracked in per-kind tables and
+  `__plugin_registration`; disabling disposes them in reverse and fails
+  loudly (in debug builds) if anything is left.
+- Dependency-ordered activation; disabling a provider stops its
+  dependents first and they come back with it; cycles are refused with
+  their path; `service:available` / `service:unavailable` events.
+- Install, upgrade, enable, disable and uninstall through changesets
+  (`InstallPlugin`, `UpgradePlugin`, `SetPluginState`,
+  `UninstallPlugin`), with the permission review, flags and the plugin's
+  DocTypes in the ordinary diff. Rolling back an upgrade returns to the
+  previous version. Every process (`serve`, `worker`) syncs from
+  `__plugin`.
+- Circuit breaker (20 failures in 5 minutes) disables the plugin, records
+  why and notifies System Managers (`__notification`, realtime toast).
+  `POST /api/plugins/:name/disable` for incidents; admin API for
+  packages, settings and the log.
+
+### Permissions and transactions (`loom_core`)
+- `RequestContext.plugin`: a plugin acts with its grant intersected with
+  the person's permissions, or alone as its service user; protected
+  DocTypes are never written by a plugin; a missing grant is a typed 403
+  naming the permission, checked before any lookup.
+- `CompositeHookRunner` (now `AppState.hook_runner`): the DocType's Rhai
+  script, then plugin hooks, in the document's transaction; a throw rolls
+  everything back; outside calls are refused there; `after_commit`
+  through a transactional outbox (`__outbox`).
+- The script broker moved to `loom_core::host` and is shared; the unused
+  WASM placeholder and `wasmtime` dependency are gone.
+
+### Queue and scheduler (`loom_queue`)
+- Jobs with `run_at` delays, `dedupe_key`, `owner` and a `cancelled`
+  state; `enqueue_in` on a transaction; `queue::defer`.
+- Scheduled tasks run exactly once per minute across processes
+  (`__scheduler_run`); a `Clock` (`TestClock` in tests); plugin schedules
+  as a `TaskSource`; `validate_cron`.
+- Workers hand `plugin:<name>/…` jobs to the plugin host.
+
+### Services
+`docs`, `hooks`, `api` (`/api/p/<ns>/…` and `/api/public/<ns>/…`),
+`queue`, `scheduler`, `settings`, `secrets` (AES-256-GCM under the site's
+`encryption_key`, scrubbed from logs and errors), `kv`, `log`, `crypto`,
+`date`, `decimal`; calls into other plugins' services with `ctx.use`.
+
+### SDK, builder, CLI, tests
+- `packages/plugin-sdk` (types and manifest schema, generated),
+  `packages/plugin-builder` (esbuild + tsc; Node modules and
+  non-allowlisted packages refused), `packages/plugin-test`,
+  `packages/templates` (`hook`, `integration`).
+- `loom plugin new | types | build | test | pack | install | dev | secret`.
+- Plugin tests run in Loom's runtime against a temporary schema with
+  the real host; a changeset that installs or upgrades a plugin can't be
+  approved until they pass on the server.
+
+### New dependencies
+rquickjs (MIT), semver, hmac, aes-gcm (with aead, ctr, ghash, polyval,
+universal-hash, opaque-debug), base64, tar, flate2 (all MIT OR
+Apache-2.0); npm: esbuild 0.25.12 (MIT), typescript 5.9.3 (Apache-2.0),
+for the builder only.
+
 ## Phase 4 — docs, example, benchmarks, security review
 
 ### Security (see `SECURITY.md` for the full review)

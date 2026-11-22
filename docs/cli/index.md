@@ -193,3 +193,19 @@ loom export-app gym --out apps/gym --site mysite
 | `--out` | Directory to write (default `apps/<app>`) |
 | `--site` | Site name |
 | `--db-url` | Database URL (overrides site config) |
+
+## `loom plugin`
+
+Write, type, build, test and install [plugins](../concepts/plugins.md).
+The builder needs Node.js and `npm ci` in `packages/plugin-builder`.
+
+| Command | What it does |
+|---|---|
+| `loom plugin new <name> [--template hook\|integration] [--namespace ns] [--title T]` | A plugin folder from a template |
+| `loom plugin types [--dir .] [--site S]` | `loom-site.d.ts` (the site's DocTypes, typed) and a `tsconfig.json` |
+| `loom plugin build [--dir .] [--deps DIR]` | Type-check and bundle into `dist/`; Node modules and packages outside `--deps` (the allowlist) are refused |
+| `loom plugin test [--dir .] [--site S] [--json]` | Build, then run `tests/` in Loom's runtime against a temporary copy of the site's schema |
+| `loom plugin pack [--dir .]` | Build and write `<name>-<version>.loomplugin` |
+| `loom plugin install <file> [--site S]` | Upload the package and draft the install (or upgrade) changeset; never applies it |
+| `loom plugin dev [--dir .] --token KEY:SECRET [--url URL]` | Rebuild on every change and load into a `developer_mode` server, in memory; print the plugin's log |
+| `loom plugin secret <plugin> <name> [--site S]` | Set a secret, read from stdin |

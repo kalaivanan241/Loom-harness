@@ -101,6 +101,16 @@ loom_enqueue("my_app.normal_task", #{}, #{ priority: 0 });
 
 Jobs that fail are automatically re-queued up to `max_retries` times (default: 3). After all retries are exhausted, the job status is set to `failed` with the error message stored.
 
+## Delays, deduplication and owners
+
+A job can wait (`run_at`: it is only picked up once due), carry a
+`dedupe_key` (at most one queued or running job per key; enqueueing again
+returns the existing job), and have an `owner` (`plugin:<name>`), whose
+queued jobs can be cancelled together. Plugins use these through
+`ctx.queue.enqueue(name, payload, { delay, dedupeKey, retries })`; Rust
+code through `EnqueueOptions`. A job enqueued inside a transaction
+(`enqueue_in`) exists only if that transaction commits.
+
 ## Scheduled Tasks
 
 Define cron-like schedules in `hooks.toml`:
@@ -150,3 +160,11 @@ loom export-fixtures --doctype Role --filters '{"module":"HR"}'
 ```
 
 Exported files are written to `apps/{app}/fixtures/{doctype}.json`.
+
+## Exactly once
+
+Every process runs the scheduler. Each due task's minute is claimed in
+`__scheduler_run (task_id, slot)` in the same transaction that enqueues
+the job, so however many processes tick, a task runs once per slot, even
+after an earlier slot's job has finished. Plugin schedules
+(`ctx.scheduler.cron/daily/every`) join the same tick.

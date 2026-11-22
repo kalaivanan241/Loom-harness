@@ -1,0 +1,108 @@
+# Writing a plugin
+
+This walks through a plugin from an empty folder to an installed one. You
+need Node.js 18 or later and, once per Loom checkout,
+`npm ci` in `packages/plugin-builder`.
+
+## Start from a template
+
+```bash
+loom plugin new note-tidy                         # a hook (the default)
+loom plugin new hooks-in --template integration   # a signed webhook and a job
+```
+
+`note-tidy/` holds `plugin.json`, `src/server.ts`, a DocType of its own in
+`doctypes/`, and a test in `tests/`.
+
+## Type it against your site
+
+```bash
+cd note-tidy
+loom plugin types --site mysite
+```
+
+This writes `loom-site.d.ts`, with the site's DocTypes as types (Currency
+fields are `Money`, Select fields a union of their options, required
+fields required), and a `tsconfig.json` for your editor. `ctx.docs.get("Sales Invoice", name)`
+then returns a typed document, and a misspelt DocType or field is a type
+error.
+
+## Write it
+
+```ts
+import { definePlugin } from "@loom/plugin-sdk";
+
+export default definePlugin({
+  setup(ctx) {
+    ctx.hooks.on("NOTETIDY Note", "before_save", (doc) => {
+      const title = String(doc.title ?? "").trim();
+      if (!title) throw new Error("A note needs a title");
+      return { title: title[0].toUpperCase() + title.slice(1) };
+    });
+  },
+});
+```
+
+`setup` only registers. Each service you use goes in `requires`
+(`hooks@1`), and each thing you touch in `permissions`
+(`doc:read:*` and `doc:write:*` cover the plugin's own DocTypes). See the
+[Plugin API](plugin-api.md) for everything on `ctx`.
+
+## Test it
+
+```ts
+import { describe, expect, it } from "@loom/plugin-test";
+
+describe("notes", () => {
+  it("capitalises the title", async (t) => {
+    const note = await t.insert({ doctype: "NOTETIDY Note", title: " buy milk " });
+    expect(note.title).toBe("Buy milk");
+  });
+});
+```
+
+```bash
+loom plugin test --site mysite
+```
+
+Tests run in Loom's runtime against a temporary copy of the site's
+schema, with the plugin installed and its permissions, so they go through
+the real hooks and checks. `t` can `insert`, `list`, `fire` hooks without
+saving, `request` routes, `runJob`, `advance` the clock (schedules and
+queued jobs run), set `secrets`, act `as` another user, and show the
+`calls` the plugin made. The report lists the hooks, routes and jobs no
+test ran.
+
+## Run it while you work
+
+On a site with `developer_mode`:
+
+```bash
+loom api-key create Administrator --site mysite   # once
+loom plugin dev --token <key:secret>
+```
+
+Every save rebuilds and loads the plugin into the running server, in
+memory, and prints its log. Nothing is installed; a restart forgets it.
+
+## Install it
+
+```bash
+loom plugin pack
+loom plugin install note-tidy-0.1.0.loomplugin --site mysite
+```
+
+`install` uploads the package and drafts a changeset. Open it in the
+desk, review the permissions and the DocTypes, run the tests, approve and
+apply. An upgrade is the same with a higher version; the review shows
+what changed.
+
+## Secrets
+
+```bash
+printf %s "$TOKEN" | loom plugin secret hooks-in webhook_secret --site mysite
+```
+
+The plugin reads it with `ctx.secrets.get("webhook_secret")` (it needs
+`secret:webhook_secret`). Values are encrypted under the site's
+`encryption_key` and scrubbed from the plugin's logs and errors.
