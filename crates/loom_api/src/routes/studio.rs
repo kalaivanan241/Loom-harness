@@ -207,3 +207,138 @@ pub async fn events(
         },
     }
 }
+
+/// The Studio and an open session of the caller's, or the response.
+async fn owned<'a>(
+    state: &'a AppState,
+    ctx: &RequestContext,
+    id: &str,
+) -> Result<&'a Studio, Box<Response>> {
+    let studio = studio(state, ctx)?;
+    studio
+        .owned(id, &ctx.user)
+        .await
+        .map_err(|e| Box::new(studio_error(e)))?;
+    Ok(studio)
+}
+
+/// GET /api/studio/:id/files
+pub async fn files(
+    State(state): State<AppState>,
+    Extension(ctx): Extension<RequestContext>,
+    Path(id): Path<String>,
+) -> Response {
+    let studio = match owned(&state, &ctx, &id).await {
+        Ok(s) => s,
+        Err(r) => return *r,
+    };
+    match loom_plugin::studio::workspace::list(studio.site(), &id).await {
+        Ok(data) => Json(json!({ "data": data })).into_response(),
+        Err(e) => studio_error(e),
+    }
+}
+
+/// GET /api/studio/:id/files/*path
+pub async fn read_file(
+    State(state): State<AppState>,
+    Extension(ctx): Extension<RequestContext>,
+    Path((id, path)): Path<(String, String)>,
+) -> Response {
+    let studio = match owned(&state, &ctx, &id).await {
+        Ok(s) => s,
+        Err(r) => return *r,
+    };
+    match loom_plugin::studio::workspace::read(studio.site(), &id, &path).await {
+        Ok(content) => Json(json!({ "path": path, "content": content })).into_response(),
+        Err(e) => studio_error(e),
+    }
+}
+
+#[derive(Debug, Deserialize)]
+pub struct FileBody {
+    pub content: String,
+}
+
+/// PUT /api/studio/:id/files/*path
+pub async fn write_file(
+    State(state): State<AppState>,
+    Extension(ctx): Extension<RequestContext>,
+    Path((id, path)): Path<(String, String)>,
+    Json(body): Json<FileBody>,
+) -> Response {
+    let studio = match owned(&state, &ctx, &id).await {
+        Ok(s) => s,
+        Err(r) => return *r,
+    };
+    match loom_plugin::studio::workspace::write(studio.site(), &id, &ctx.user, &path, &body.content)
+        .await
+    {
+        Ok(()) => Json(json!({ "path": path })).into_response(),
+        Err(e) => studio_error(e),
+    }
+}
+
+#[derive(Debug, Deserialize)]
+pub struct EditBody {
+    pub old: String,
+    pub new: String,
+}
+
+/// PATCH /api/studio/:id/files/*path: replace one occurrence of `old`.
+pub async fn edit_file(
+    State(state): State<AppState>,
+    Extension(ctx): Extension<RequestContext>,
+    Path((id, path)): Path<(String, String)>,
+    Json(body): Json<EditBody>,
+) -> Response {
+    let studio = match owned(&state, &ctx, &id).await {
+        Ok(s) => s,
+        Err(r) => return *r,
+    };
+    match loom_plugin::studio::workspace::edit(
+        studio.site(),
+        &id,
+        &ctx.user,
+        &path,
+        &body.old,
+        &body.new,
+    )
+    .await
+    {
+        Ok(()) => Json(json!({ "path": path })).into_response(),
+        Err(e) => studio_error(e),
+    }
+}
+
+/// DELETE /api/studio/:id/files/*path
+pub async fn delete_file(
+    State(state): State<AppState>,
+    Extension(ctx): Extension<RequestContext>,
+    Path((id, path)): Path<(String, String)>,
+) -> Response {
+    let studio = match owned(&state, &ctx, &id).await {
+        Ok(s) => s,
+        Err(r) => return *r,
+    };
+    match loom_plugin::studio::workspace::delete(studio.site(), &id, &ctx.user, &path).await {
+        Ok(()) => StatusCode::NO_CONTENT.into_response(),
+        Err(e) => studio_error(e),
+    }
+}
+
+/// POST /api/studio/:id/build: type-check and bundle the workspace in the
+/// build sandbox; errors come back structured.
+pub async fn build(
+    State(state): State<AppState>,
+    Extension(ctx): Extension<RequestContext>,
+    Path(id): Path<String>,
+) -> Response {
+    let studio = match studio(&state, &ctx) {
+        Ok(s) => s,
+        Err(r) => return *r,
+    };
+    match studio.build(&id, &ctx.user).await {
+        Ok(out) => Json(out).into_response(),
+        Err(e) => studio_error(e),
+    }
+}

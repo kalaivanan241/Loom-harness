@@ -195,6 +195,7 @@ async fn sessions_are_capped_owned_and_closed_when_idle() {
         max_sessions: 2,
         idle: Duration::from_secs(3600),
         sample_rows: 2,
+        ..StudioConfig::default()
     };
     let studio = Studio::new(s.db.pool.clone(), s.registry.clone(), config);
     let a = studio

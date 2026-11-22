@@ -36,6 +36,12 @@ pub struct SiteConfig {
     /// the queue and each delivery fails with a message saying so.
     pub email: Option<loom_queue::email::EmailConfig>,
 
+    /// How Plugin Studio isolates builds on the server:
+    /// `{ "sandbox": "namespace" }` (the default: no network, CPU and file
+    /// limits), `{ "sandbox": "docker", "image": "node:22-bookworm-slim" }`,
+    /// or `{ "sandbox": "none" }` (a developer's own machine only).
+    pub plugin_build: Option<loom_plugin::studio::build::BuildSandbox>,
+
     /// Publishers whose signed plugin packages the site trusts:
     /// `[{ "name": "Acme", "key": "<base64 ed25519 public key>" }]`.
     pub plugin_publishers: Option<Vec<loom_plugin::signature::Publisher>>,

@@ -288,6 +288,15 @@ pub fn build_router(state: AppState, frontend_dir: Option<String>) -> Router {
         )
         .route("/api/studio/:id/http", post(routes::studio::approve_host))
         .route("/api/studio/:id/events", get(routes::studio::events))
+        .route("/api/studio/:id/files", get(routes::studio::files))
+        .route(
+            "/api/studio/:id/files/*path",
+            get(routes::studio::read_file)
+                .put(routes::studio::write_file)
+                .patch(routes::studio::edit_file)
+                .delete(routes::studio::delete_file),
+        )
+        .route("/api/studio/:id/build", post(routes::studio::build))
         .route("/api/plugins/:name/bridge", post(routes::plugin_ui::bridge))
         .route(
             "/api/plugins/:name/navigated",

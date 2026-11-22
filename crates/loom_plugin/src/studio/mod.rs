@@ -8,7 +8,9 @@
 //! Sessions are capped per site and closed after a day idle. Everything
 //! that happens in one is recorded in `__studio_event`.
 
+pub mod build;
 pub mod sample;
+pub mod workspace;
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::sync::{Arc, Mutex, RwLock};
@@ -22,7 +24,7 @@ use sqlx::PgPool;
 use crate::outbound::{Mocks, Network, Request, Response, SystemLookup, Transport};
 use crate::sandbox::Sandbox;
 
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone)]
 pub struct StudioConfig {
     /// Open sessions per site.
     pub max_sessions: usize,
@@ -30,6 +32,8 @@ pub struct StudioConfig {
     pub idle: Duration,
     /// Generated rows per DocType (or copied, when allowed).
     pub sample_rows: usize,
+    /// How builds are isolated.
+    pub build: build::BuildSandbox,
 }
 
 impl Default for StudioConfig {
@@ -38,6 +42,7 @@ impl Default for StudioConfig {
             max_sessions: 3,
             idle: Duration::from_secs(24 * 3600),
             sample_rows: 10,
+            build: build::BuildSandbox::default(),
         }
     }
 }
@@ -130,6 +135,8 @@ pub struct Session {
     pub transport: Arc<StudioTransport>,
     /// Secret name → the fake value the sandbox holds for it.
     fake_secrets: Mutex<BTreeMap<String, String>>,
+    /// The last build, when it passed: what loading and tests use.
+    pub last_build: tokio::sync::Mutex<Option<build::BuildOutput>>,
 }
 
 impl std::fmt::Debug for Session {
@@ -288,6 +295,9 @@ impl Studio {
             .await
         {
             Ok((_, counts)) => {
+                if let Some(p) = &options.plugin {
+                    workspace::seed_from_installed(&self.site, &id, user, p).await?;
+                }
                 audit(
                     &self.site,
                     &id,
@@ -360,6 +370,7 @@ impl Studio {
             sandbox,
             transport,
             fake_secrets: Mutex::new(BTreeMap::new()),
+            last_build: tokio::sync::Mutex::new(None),
         });
         self.live
             .lock()
@@ -415,6 +426,24 @@ impl Studio {
         let (session, counts) = self.start(id, &owner, real_sample, approved).await?;
         audit(&self.site, id, user, "restore", json!({ "sample": counts })).await;
         Ok(session)
+    }
+
+    /// Check that session `id` is open and `user`'s (without its sandbox).
+    pub async fn owned(&self, id: &str, user: &str) -> Result<(), StudioError> {
+        let row: Option<(String, String)> =
+            sqlx::query_as("SELECT user_email, status FROM \"__studio_session\" WHERE id = $1")
+                .bind(id)
+                .fetch_optional(&self.site)
+                .await
+                .map_err(internal)?;
+        match row {
+            None => Err(StudioError::NotFound),
+            Some((owner, _)) if owner != user => Err(StudioError::Forbidden),
+            Some((_, status)) if status != "open" => Err(StudioError::Refused(format!(
+                "this Studio session is {status}"
+            ))),
+            Some(_) => Ok(()),
+        }
     }
 
     /// Close `user`'s session `id`: its sandbox is dropped; its files and
@@ -517,6 +546,31 @@ impl Studio {
         )
         .await;
         Ok(())
+    }
+
+    /// Build the workspace of `user`'s session `id` in the build sandbox;
+    /// a passing build is what the session loads and tests next.
+    pub async fn build(&self, id: &str, user: &str) -> Result<Value, StudioError> {
+        let session = self.session(id, user).await?;
+        let files = workspace::all(&self.site, id).await?;
+        let started = std::time::Instant::now();
+        let out = build::build(&self.config.build, &files).await?;
+        let summary = json!({
+            "ok": out.ok,
+            "errors": out.errors,
+            "outputs": out.files.keys().filter(|p| p.starts_with("dist/")).collect::<Vec<_>>(),
+            "ms": started.elapsed().as_millis() as u64,
+        });
+        audit(
+            &self.site,
+            id,
+            user,
+            "build",
+            json!({ "ok": out.ok, "errors": out.errors.len(), "ms": summary["ms"] }),
+        )
+        .await;
+        *session.last_build.lock().await = out.ok.then_some(out);
+        Ok(summary)
     }
 
     /// Session `id`'s audit log, oldest first.

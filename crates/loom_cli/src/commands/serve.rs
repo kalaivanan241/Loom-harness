@@ -250,7 +250,12 @@ pub async fn run(args: ServeArgs) -> anyhow::Result<()> {
     let studio = Arc::new(loom_plugin::studio::Studio::new(
         pool.clone(),
         registry.clone(),
-        Default::default(),
+        loom_plugin::studio::StudioConfig {
+            build: crate::site_config::load_site_config(args.site.as_deref())
+                .and_then(|c| c.plugin_build)
+                .unwrap_or_default(),
+            ..Default::default()
+        },
     ));
     studio.spawn_sweeper();
     let state = AppState {
