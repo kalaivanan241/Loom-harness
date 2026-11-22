@@ -287,7 +287,7 @@ where `PluginGrant { plugin, version, approved: PermissionSet, service_user: boo
   - `/api/p/:ns/*path` sits behind the auth middleware. It's for `auth: "user"` routes and needs `api:auth:<path>`.
   - `/api/public/:ns/*path` sits outside auth. It's for `auth: "public"` routes and needs `api:public:<path>`.
 
-  `path` is relative to the namespace. The handler looks up `(ns, method, path)` in the route table, which supports `:param` segments. It reads the body as bytes, capped by a per-route limit (1 MB by default) and passed to the plugin as `req.rawBody: Uint8Array` plus `req.json()` and `req.text()`. It invokes the plugin with the CPU and wall limits, and maps the returned `{ status, headers, body }` to the response.
+  `path` is relative to the namespace. The handler looks up `(ns, method, path)` in the route table, which supports `:param` segments. It reads the body, capped by a per-route limit (1 MB by default, `maxBody` up to 10 MB), and passes the plugin one JSON object: `{ method, path, user, params, query, headers, body, bodyBase64, json }`. `body` is the exact text when the bytes are UTF-8 (otherwise `null`, and `bodyBase64` has them), so a signature can be checked over it; `json` is the parsed body for `application/json`; `headers` never include `cookie` or `authorization`; `user` is `null` on a public route. *(As built: arguments cross the host boundary as JSON, so a `Uint8Array` and `req.json()`/`req.text()` methods would need SDK-side wrapping; the SDK in commit 8 can add them over these fields.)* It invokes the plugin with the CPU and wall limits, and maps the returned `{ status, headers, body }` to the response.
   - **Headers:** the plugin can't set `Set-Cookie`, CORS headers or `Content-Security-Policy`, and responses get `nosniff`.
   - **CSRF:** the existing `csrf_guard` already applies to cookie-authenticated `p/` routes. `public/` routes carry no session, so there's nothing to forge.
 - **Queue.** `__job_queue` gains:
@@ -353,7 +353,7 @@ After the commit, every process's lifecycle manager reconciles: it activates, de
 
 | Service | Surface | Notes |
 |---|---|---|
-| `docs@1` | `get, list, insert, update, submit, cancel, applyWorkflowAction, delete, count, exists, search` | Wraps `controller::*_in` through the broker. Currency values are strings in and out, and `ctx.decimal` works with them. `search` uses the existing list `search` argument. |
+| `docs@1` | `get, list, insert, update, submit, cancel, delete, count, exists, search` (`applyWorkflowAction` moved to P2: it needs a core function that doesn't exist yet) | Wraps `controller::*_in` through the broker. Currency values are strings in and out, and `ctx.decimal` works with them. `search` uses the existing list `search` argument. |
 | `hooks@1` | `on(dt, event, fn)` | §3.6. `dt` must be readable by the plugin (`doc:read:<dt>`), and before-hooks that return a patch need `doc:write:<dt>`. |
 | `api@1` | `get, post, put, delete(path, handler, { auth })` | §3.7 |
 | `queue@1` | `handle, enqueue` | §3.7 |
@@ -363,7 +363,7 @@ After the commit, every process's lifecycle manager reconciles: it activates, de
 | `kv@1` | `get, set, delete, list(prefix)` | `__plugin_kv (plugin, key, value jsonb, expires_at)`. 64 KB per value, 10,000 keys per plugin. Writes join the current transaction when there is one. |
 | `log@1` | `debug, info, warn, error(msg, fields?)` | Structured. Written to `tracing` with `plugin=`, and to a capped ring table `__plugin_log` (the last 10,000 lines per plugin) for the observability page. |
 | `crypto@1` | `hmacSha256, sha256, randomId, timingSafeEqual` | Sync, Rust (`sha2`, `hmac`, `subtle`, `rand`). |
-| `date@1` / `decimal@1` | Date helpers in the site's time zone; exact decimal add, sub, mul, div, round, compare and format | Sync, backed by `loom_core::money` (`rust_decimal`), so the rounding rules match the core. |
+| `date@1` / `decimal@1` | Date helpers (`today`, `now`, `addDays`, `diffDays`) in UTC, since sites have no time zone setting yet; exact decimal add, sub, mul, div, round, compare and format | Sync, backed by `loom_core::money` (`rust_decimal`), so the rounding rules match the core. |
 
 `ctx.plugin`, `ctx.provide`, `ctx.use`, `ctx.has` and `ctx.on` are part of the context itself (§3.4). Anything not in this list or in P2's doesn't exist on `ctx`. Experimental additions go under `ctx.experimental.*`.
 
@@ -566,7 +566,7 @@ As in the brief. Notes on design:
 
 - **WhatsApp Assistant** is built through Studio with a recorded transcript, exported to `examples/plugins/whatsapp-assistant/`, and guarded by a golden test, the same pattern as `examples/gym`.
   - The Graph API is mocked through `t.mockHttp`.
-  - The signature check uses `crypto.hmacSha256` over `req.rawBody` and `timingSafeEqual`.
+  - The signature check uses `crypto.hmacSha256` over `req.body` (or the bytes in `req.bodyBase64`) and `timingSafeEqual`.
   - Idempotency comes from a unique `wa_message_id` and `ON CONFLICT`.
   - The window logic is tested with `t.advance`.
 - **Docs:** `docs/plugins/` as listed in the brief. The SDK reference is generated from the host API table, so it can't drift either.

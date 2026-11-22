@@ -27,3 +27,4 @@ reqwest.workspace = true
 tokio-stream.workspace = true
 async-trait.workspace = true
 schemars.workspace = true
+base64.workspace = true

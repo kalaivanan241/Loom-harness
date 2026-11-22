@@ -181,6 +181,10 @@ impl PluginManager {
             ))),
             Some(_) => {
                 plugins.remove(name);
+                // Jobs kept while it was disabled can never run now.
+                loom_queue::queue::cancel_owned(&self.db, &format!("plugin:{name}"))
+                    .await
+                    .map_err(|e| ManagerError::Db(e.to_string()))?;
                 Ok(())
             }
         }

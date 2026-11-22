@@ -166,6 +166,17 @@ pub async fn run(args: ServeArgs) -> anyhow::Result<()> {
         plugins.registry().clone(),
     ));
 
+    // Plugin jobs, schedules and after_commit deliveries.
+    let plugin_jobs = Arc::new(loom_plugin::jobs::PluginJobs::new(
+        plugins.registry().clone(),
+        hook_runner.clone(),
+        loom_core::RequestContext::system(pool.clone(), registry.clone()),
+    ));
+    tokio::spawn(loom_queue::outbox::run_dispatcher(
+        pool.clone(),
+        plugin_jobs.clone(),
+    ));
+
     // Discover queues from app hooks.toml, always include "default"
     let mut queues: Vec<String> = vec!["default".to_string()];
     if apps_dir.exists() {
@@ -198,7 +209,8 @@ pub async fn run(args: ServeArgs) -> anyhow::Result<()> {
     // Start one worker per queue
     for queue_name in &queues {
         let worker = Worker::new(Arc::new(pool.clone()), registry.clone(), queue_name)
-            .with_hooks(hook_runner.clone(), limits);
+            .with_hooks(hook_runner.clone(), limits)
+            .with_external(plugin_jobs.clone());
         tokio::spawn(async move { worker.run().await });
     }
     tracing::info!("Started workers for queues: {}", queues.join(", "));
@@ -206,6 +218,7 @@ pub async fn run(args: ServeArgs) -> anyhow::Result<()> {
     // Start scheduler
     let mut scheduler = Scheduler::new(Arc::new(pool.clone()));
     scheduler.load_from_apps(apps_dir);
+    scheduler.add_source(plugin_jobs);
     tokio::spawn(async move { scheduler.run().await });
 
     // Start file watcher in developer mode

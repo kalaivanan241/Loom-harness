@@ -7,5 +7,5 @@ pub mod worker;
 
 pub use clock::{Clock, SystemClock, TestClock};
 pub use queue::{enqueue, enqueue_in, EnqueueOptions, Job, JobStatus};
-pub use scheduler::Scheduler;
-pub use worker::Worker;
+pub use scheduler::{Scheduler, TaskSource};
+pub use worker::{ExternalJobs, JobOutcome, Worker};

@@ -5,7 +5,7 @@ use axum::{
     http::StatusCode,
     middleware::{self, Next},
     response::{Html, IntoResponse},
-    routing::{delete, get, post, put},
+    routing::{any, delete, get, post, put},
     Json, Router,
 };
 use sqlx::PgPool;
@@ -22,6 +22,10 @@ use crate::realtime::{self, RealtimeHub};
 use crate::routes::{
     self, activity, config, customize, doctype, method, resource, settings, upload,
 };
+
+/// The most any plugin route accepts; each route has its own, smaller,
+/// limit (1 MB unless it sets `maxBody`).
+const PLUGIN_BODY_LIMIT: usize = 10 * 1024 * 1024;
 
 /// Shared application state accessible by all handlers.
 #[derive(Debug, Clone)]
@@ -87,6 +91,12 @@ pub fn build_router(state: AppState, frontend_dir: Option<String>) -> Router {
         .route("/api/auth/signup", post(routes::auth::signup))
         // Theme config is public (read-only)
         .route("/api/config/theme", get(config::get_theme))
+        // Plugin routes with auth: "public" (webhooks)
+        .route(
+            "/api/public/:namespace/*path",
+            any(routes::plugin::public_route)
+                .layer(axum::extract::DefaultBodyLimit::max(PLUGIN_BODY_LIMIT)),
+        )
         .layer(TraceLayer::new_for_http())
         .with_state(state.clone());
 
@@ -170,6 +180,12 @@ pub fn build_router(state: AppState, frontend_dir: Option<String>) -> Router {
         .route("/api/session", get(session_info))
         // Whitelisted methods
         .route("/api/method/:path", post(method::call_method))
+        // Plugin routes for signed-in users
+        .route(
+            "/api/p/:namespace/*path",
+            any(routes::plugin::user_route)
+                .layer(axum::extract::DefaultBodyLimit::max(PLUGIN_BODY_LIMIT)),
+        )
         // Theme config (admin write)
         .route("/api/config/theme", put(config::save_theme))
         // User settings

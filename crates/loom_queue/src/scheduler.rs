@@ -18,8 +18,14 @@ pub struct ScheduledTask {
 
 impl ScheduledTask {
     /// Identifies the task across processes and restarts.
+    /// `app:<method>:<cron>`, or `<method>:<cron>` for a plugin's
+    /// (`plugin:<name>/schedule:<schedule>:<cron>`). A changed cron is a new
+    /// task.
     pub fn id(&self) -> String {
-        format!("app:{}:{}", self.method, self.cron)
+        match self.method.starts_with("plugin:") {
+            true => format!("{}:{}", self.method, self.cron),
+            false => format!("app:{}:{}", self.method, self.cron),
+        }
     }
 }
 
@@ -29,9 +35,16 @@ impl ScheduledTask {
 /// Every `serve` process runs one. A task runs **once per minute slot**
 /// however many there are: the process that records the slot in
 /// `__scheduler_run` enqueues the job, in the same transaction.
+/// Tasks that come and go while the scheduler runs (plugin schedules).
+/// Asked on every tick.
+pub trait TaskSource: Send + Sync {
+    fn tasks(&self) -> Vec<ScheduledTask>;
+}
+
 pub struct Scheduler {
     pool: Arc<PgPool>,
     tasks: Vec<ScheduledTask>,
+    sources: Vec<Arc<dyn TaskSource>>,
     clock: Arc<dyn Clock>,
 }
 
@@ -40,6 +53,7 @@ impl Scheduler {
         Self {
             pool,
             tasks: Vec::new(),
+            sources: Vec::new(),
             clock: Arc::new(SystemClock),
         }
     }
@@ -51,6 +65,10 @@ impl Scheduler {
     }
 
     /// Add a task (app tasks come from `load_from_apps`).
+    pub fn add_source(&mut self, source: Arc<dyn TaskSource>) {
+        self.sources.push(source);
+    }
+
     pub fn add_task(&mut self, task: ScheduledTask) {
         self.tasks.push(task);
     }
@@ -65,7 +83,13 @@ impl Scheduler {
             .and_then(|t| t.with_nanosecond(0))
             .unwrap_or(now);
         let mut enqueued = 0;
-        for task in self.tasks.iter().filter(|t| should_run(&t.cron, &slot)) {
+        let dynamic: Vec<ScheduledTask> = self.sources.iter().flat_map(|s| s.tasks()).collect();
+        let due = self
+            .tasks
+            .iter()
+            .chain(&dynamic)
+            .filter(|t| should_run(&t.cron, &slot));
+        for task in due {
             if self.run_once(task, slot).await? {
                 enqueued += 1;
             }

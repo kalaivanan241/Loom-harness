@@ -16,6 +16,26 @@ const MAX_BACKOFF: Duration = Duration::from_secs(30);
 /// Base poll interval.
 const BASE_INTERVAL: Duration = Duration::from_secs(1);
 
+/// How a job another runner handled ended.
+#[derive(Debug, Clone, PartialEq)]
+pub enum JobOutcome {
+    Done,
+    Failed(String),
+    /// Run it again after a while without counting an attempt.
+    Defer {
+        after: Duration,
+        reason: String,
+    },
+}
+
+/// Jobs the worker hands to someone else: plugin jobs, whose method is
+/// `plugin:<name>/...`. The queue crate doesn't know about plugins.
+#[async_trait::async_trait]
+pub trait ExternalJobs: Send + Sync {
+    /// Run `job` if it is one of these, or return `None`.
+    async fn run(&self, job: &queue::Job) -> Option<JobOutcome>;
+}
+
 /// Background job worker — uses LISTEN/NOTIFY to wake instantly when jobs arrive,
 /// with exponential backoff as fallback for reliability.
 pub struct Worker {
@@ -24,6 +44,7 @@ pub struct Worker {
     queue_name: String,
     hooks: Arc<dyn HookRunner>,
     limits: ScriptLimits,
+    external: Option<Arc<dyn ExternalJobs>>,
 }
 
 impl Worker {
@@ -38,6 +59,7 @@ impl Worker {
             queue_name: queue_name.to_string(),
             hooks: Arc::new(NoopHookRunner),
             limits: ScriptLimits::default(),
+            external: None,
         }
     }
 
@@ -47,6 +69,17 @@ impl Worker {
         self.limits = limits;
         self.hooks = hooks;
         self
+    }
+
+    /// Hand jobs `external` recognises to it.
+    pub fn with_external(mut self, external: Arc<dyn ExternalJobs>) -> Self {
+        self.external = Some(external);
+        self
+    }
+
+    /// Dequeue and run one job, if there is one. True if a job ran.
+    pub async fn run_one(&self) -> Result<bool, crate::error::QueueError> {
+        self.try_dequeue_and_execute().await
     }
 
     /// Start the worker loop. Runs until the task is cancelled.
@@ -188,6 +221,22 @@ impl Worker {
     }
 
     async fn execute_job(&self, job: &queue::Job) {
+        if let Some(external) = &self.external {
+            if let Some(outcome) = external.run(job).await {
+                let _ = match outcome {
+                    JobOutcome::Done => queue::mark_completed(&self.pool, job.id).await,
+                    JobOutcome::Failed(err) => {
+                        let can_retry = job.attempts < job.max_retries;
+                        tracing::error!("[{}] Job {} failed: {}", self.queue_name, job.id, err);
+                        queue::mark_failed(&self.pool, job.id, &err, can_retry).await
+                    }
+                    JobOutcome::Defer { after, reason } => {
+                        queue::defer(&self.pool, job.id, after, &reason).await
+                    }
+                };
+                return;
+            }
+        }
         let (app_name, method_name) = match job.method.split_once('.') {
             Some((a, m)) => (a, m),
             None => {

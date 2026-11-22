@@ -9,6 +9,7 @@ use argon2::password_hash::{
     rand_core::OsRng, PasswordHash, PasswordHasher, PasswordVerifier, SaltString,
 };
 use argon2::Argon2;
+use serde_json::Value;
 use sha2::{Digest, Sha256};
 use sqlx::PgPool;
 use subtle::ConstantTimeEq;
@@ -115,6 +116,51 @@ pub async fn revoke_api_key(pool: &PgPool, key: &str) -> sqlx::Result<bool> {
         .execute(pool)
         .await?;
     Ok(r.rows_affected() > 0)
+}
+
+/// A user's roles. Tries the User DocType table first, then the legacy
+/// `__user` table. Disabled users have none.
+pub async fn user_roles(pool: &PgPool, email: &str) -> Vec<String> {
+    let user_table = crate::doctype::doctype_table_name("User");
+    let sql = format!(
+        "SELECT roles_json FROM {} WHERE id = $1 AND enabled = true",
+        crate::ident::quote_ident(&user_table)
+    );
+    let roles_json: Option<Value> = sqlx::query_scalar(&sql)
+        .bind(email)
+        .fetch_optional(pool)
+        .await
+        .ok()
+        .flatten();
+
+    if let Some(val) = roles_json {
+        return parse_roles_json(&val);
+    }
+
+    // Fallback to __user (legacy)
+    let roles_json: Option<Value> =
+        sqlx::query_scalar("SELECT roles FROM \"__user\" WHERE email = $1 AND enabled = TRUE")
+            .bind(email)
+            .fetch_optional(pool)
+            .await
+            .ok()
+            .flatten();
+
+    parse_roles_json(&roles_json.unwrap_or(Value::Null))
+}
+
+fn parse_roles_json(val: &Value) -> Vec<String> {
+    match val {
+        Value::Array(arr) => arr
+            .iter()
+            .filter_map(|v| v.as_str().map(|s| s.to_string()))
+            .collect(),
+        Value::String(s) => {
+            // Might be a JSON string stored as text
+            serde_json::from_str::<Vec<String>>(s).unwrap_or_else(|_| vec!["All".to_string()])
+        }
+        _ => vec!["All".to_string()],
+    }
 }
 
 #[cfg(test)]

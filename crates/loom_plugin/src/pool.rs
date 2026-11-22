@@ -120,6 +120,7 @@ impl PluginHost {
                 created: AtomicU64::new(0),
                 discarded: AtomicU64::new(0),
                 inflight: Mutex::default(),
+                peak_running: AtomicUsize::new(0),
                 next_id: AtomicU64::new(0),
                 drained: Notify::new(),
             }),
@@ -186,6 +187,8 @@ pub struct PoolStats {
     /// Size of the cached bytecode replicas load from; 0 before the first
     /// runtime has compiled it.
     pub bytecode_bytes: usize,
+    /// The most invocations that have run at once.
+    pub peak_running: usize,
 }
 
 /// The runtimes for one plugin version.
@@ -206,6 +209,7 @@ struct Pool {
     discarded: AtomicU64,
     /// Running invocations, so shutdown can wait for them or cancel them.
     inflight: Mutex<HashMap<u64, Inflight>>,
+    peak_running: AtomicUsize,
     next_id: AtomicU64,
     drained: Notify,
 }
@@ -292,13 +296,18 @@ impl PluginPool {
         let cancel = Arc::new(AtomicBool::new(false));
         let wall = inv.limits.wall;
         let id = pool.next_id.fetch_add(1, Ordering::Relaxed);
-        pool.inflight().insert(
-            id,
-            Inflight {
-                cancel: cancel.clone(),
-                task: None,
-            },
-        );
+        {
+            let mut inflight = pool.inflight();
+            inflight.insert(
+                id,
+                Inflight {
+                    cancel: cancel.clone(),
+                    task: None,
+                },
+            );
+            pool.peak_running
+                .fetch_max(inflight.len(), Ordering::Relaxed);
+        }
         let guard = InflightGuard {
             pool: pool.clone(),
             id,
@@ -404,6 +413,7 @@ impl PluginPool {
             created: pool.created.load(Ordering::Relaxed),
             discarded: pool.discarded.load(Ordering::Relaxed),
             bytecode_bytes: pool.bytecode.get().map_or(0, |b| b.len()),
+            peak_running: pool.peak_running.load(Ordering::Relaxed),
         }
     }
 }

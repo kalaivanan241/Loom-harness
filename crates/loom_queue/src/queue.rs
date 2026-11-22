@@ -223,6 +223,23 @@ pub async fn mark_completed(pool: &PgPool, job_id: i64) -> QueueResult<()> {
 }
 
 /// Mark a job as failed. Re-queues if retries remain and sends NOTIFY to wake workers.
+/// Put a job back in the queue to run after `after`, without using up an
+/// attempt: its handler isn't available in this process yet (a plugin that
+/// is disabled, or still activating).
+pub async fn defer(pool: &PgPool, job_id: i64, after: Duration, why: &str) -> QueueResult<()> {
+    sqlx::query(
+        "UPDATE \"__job_queue\" SET status = 'queued', attempts = GREATEST(attempts - 1, 0), \
+         run_at = NOW() + make_interval(secs => $2), error = $3 WHERE id = $1",
+    )
+    .bind(job_id)
+    .bind(after.as_secs_f64())
+    .bind(why)
+    .execute(pool)
+    .await
+    .map_err(|e| QueueError::Internal(e.to_string()))?;
+    Ok(())
+}
+
 pub async fn mark_failed(
     pool: &PgPool,
     job_id: i64,

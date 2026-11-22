@@ -4,7 +4,6 @@ use axum::{
     middleware::Next,
     response::{IntoResponse, Response},
 };
-use serde_json::Value;
 use sqlx::PgPool;
 
 use loom_core::context::RequestContext;
@@ -86,7 +85,7 @@ pub(crate) async fn resolve_user(
         if let Some(token) = header.strip_prefix("token ") {
             if let Some((api_key, api_secret)) = token.split_once(':') {
                 if let Some(user_name) = validate_api_key(pool, api_key, api_secret).await {
-                    let roles = get_user_roles(pool, &user_name).await;
+                    let roles = loom_core::auth::user_roles(pool, &user_name).await;
                     return Some((user_name, roles));
                 }
             }
@@ -114,7 +113,7 @@ async fn validate_session(pool: &PgPool, sid: &str) -> Option<(String, Vec<Strin
         return None;
     }
 
-    let roles = get_user_roles(pool, &email).await;
+    let roles = loom_core::auth::user_roles(pool, &email).await;
     Some((email, roles))
 }
 
@@ -146,50 +145,6 @@ async fn check_user_enabled(pool: &PgPool, email: &str) -> bool {
             .flatten();
 
     result.unwrap_or(false)
-}
-
-/// Get roles for a user. Tries User DocType table first, falls back to __user (legacy).
-async fn get_user_roles(pool: &PgPool, email: &str) -> Vec<String> {
-    let user_table = loom_core::doctype::doctype_table_name("User");
-    let sql = format!(
-        "SELECT roles_json FROM {} WHERE id = $1 AND enabled = true",
-        loom_core::ident::quote_ident(&user_table)
-    );
-    let roles_json: Option<Value> = sqlx::query_scalar(&sql)
-        .bind(email)
-        .fetch_optional(pool)
-        .await
-        .ok()
-        .flatten();
-
-    if let Some(val) = roles_json {
-        return parse_roles_json(&val);
-    }
-
-    // Fallback to __user (legacy)
-    let roles_json: Option<Value> =
-        sqlx::query_scalar("SELECT roles FROM \"__user\" WHERE email = $1 AND enabled = TRUE")
-            .bind(email)
-            .fetch_optional(pool)
-            .await
-            .ok()
-            .flatten();
-
-    parse_roles_json(&roles_json.unwrap_or(Value::Null))
-}
-
-fn parse_roles_json(val: &Value) -> Vec<String> {
-    match val {
-        Value::Array(arr) => arr
-            .iter()
-            .filter_map(|v| v.as_str().map(|s| s.to_string()))
-            .collect(),
-        Value::String(s) => {
-            // Might be a JSON string stored as text
-            serde_json::from_str::<Vec<String>>(s).unwrap_or_else(|_| vec!["All".to_string()])
-        }
-        _ => vec!["All".to_string()],
-    }
 }
 
 /// Validate an API key/secret pair (only the secret's hash is stored).
