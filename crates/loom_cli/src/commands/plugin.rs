@@ -380,7 +380,15 @@ fn package_files(dir: &Path) -> anyhow::Result<BTreeMap<String, Vec<u8>>> {
             add(&path)?;
         }
     }
-    for sub in ["src", "tests", "doctypes", "migrations", "assets"] {
+    for sub in [
+        "src",
+        "tests",
+        "doctypes",
+        "migrations",
+        "assets",
+        "dist/migrations",
+        "dist/ui",
+    ] {
         let mut stack = vec![dir.join(sub)];
         while let Some(d) = stack.pop() {
             let Ok(entries) = std::fs::read_dir(&d) else {

@@ -56,11 +56,37 @@ pub trait PluginOps: Send + Sync {
         conn: &mut PgConnection,
     ) -> LoomResult<Vec<(String, String, Vec<String>)>>;
 
-    /// Write the plugin rows on the apply transaction and return what
-    /// [`PluginOps::rollback`] needs to undo them.
-    async fn apply(&self, conn: &mut PgConnection, plan: &PluginPlan) -> LoomResult<Value>;
+    /// Write the plugin rows and run upgrade migrations on the apply
+    /// transaction; return what [`PluginOps::rollback`] needs to undo them.
+    /// `ctx` is the applying context (its registry is the site's before the
+    /// changeset).
+    async fn apply(
+        &self,
+        conn: &mut PgConnection,
+        plan: &PluginPlan,
+        ctx: &crate::context::RequestContext,
+    ) -> LoomResult<Value>;
 
-    async fn rollback(&self, conn: &mut PgConnection, undo: &Value) -> LoomResult<()>;
+    /// Before the schema changes: an uninstall that deletes data runs the
+    /// plugin's down migrations while its DocTypes still exist.
+    async fn prepare(
+        &self,
+        conn: &mut PgConnection,
+        plan: &PluginPlan,
+        ctx: &crate::context::RequestContext,
+    ) -> LoomResult<()> {
+        let _ = (conn, plan, ctx);
+        Ok(())
+    }
+
+    /// Undo an apply: down migrations, then the previous rows. Runs before
+    /// the schema is rolled back, so down migrations still see it.
+    async fn rollback(
+        &self,
+        conn: &mut PgConnection,
+        undo: &Value,
+        ctx: &crate::context::RequestContext,
+    ) -> LoomResult<()>;
 
     /// Run the tests of every plugin `ops` install or upgrade, on the
     /// server (a test report inside a package is never trusted).

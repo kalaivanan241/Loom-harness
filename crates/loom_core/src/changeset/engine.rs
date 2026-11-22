@@ -860,6 +860,7 @@ pub async fn apply_in(
     conn: &mut PgConnection,
     r: &Resolved,
     confirm_destructive: bool,
+    ctx: &crate::context::RequestContext,
 ) -> LoomResult<Snapshot> {
     if !r.destructive.is_empty() && !confirm_destructive {
         return Err(LoomError::Validation(format!(
@@ -873,6 +874,12 @@ pub async fn apply_in(
     let mut order: Vec<(&String, &Option<Meta>)> = r.doctypes.iter().collect();
     order.sort_by_key(|(_, m)| !m.as_ref().is_some_and(|m| m.is_child_table));
 
+    if let Some(plan) = &r.plugins {
+        let host = super::plugins::get().ok_or_else(|| {
+            LoomError::Validation("plugins aren't available in this process".into())
+        })?;
+        host.prepare(conn, plan, ctx).await?;
+    }
     for sql in plan_sql(conn, r).await? {
         sqlx::query(&sql)
             .execute(&mut *conn)
@@ -907,7 +914,7 @@ pub async fn apply_in(
         let host = super::plugins::get().ok_or_else(|| {
             LoomError::Validation("plugins aren't available in this process".into())
         })?;
-        snap.plugins = Some(host.apply(conn, plan).await?);
+        snap.plugins = Some(host.apply(conn, plan, ctx).await?);
     }
     // Other server processes reload their registries when this commits.
     sqlx::query("SELECT pg_notify('loom_meta_changed', 'changeset')")
@@ -948,6 +955,7 @@ pub async fn rollback_in(
     conn: &mut PgConnection,
     snap: &Snapshot,
     confirm_destructive: bool,
+    ctx: &crate::context::RequestContext,
 ) -> LoomResult<()> {
     let destructive = rollback_destructive(snap);
     if !destructive.is_empty() && !confirm_destructive {
@@ -955,6 +963,13 @@ pub async fn rollback_in(
             "rolling back is destructive and needs explicit confirmation: {}",
             destructive.join("; ")
         )));
+    }
+    // Plugins first: their down migrations need the schema as it is.
+    if let Some(undo) = &snap.plugins {
+        let host = super::plugins::get().ok_or_else(|| {
+            LoomError::Validation("plugins aren't available in this process".into())
+        })?;
+        host.rollback(conn, undo, ctx).await?;
     }
     // Parents first when dropping, so nothing points at a dropped child.
     let mut names: Vec<&String> = snap.doctypes.keys().collect();
@@ -1000,12 +1015,6 @@ pub async fn rollback_in(
     }
     if let Some(apps) = &snap.apps {
         store_apps(conn, apps).await?;
-    }
-    if let Some(undo) = &snap.plugins {
-        let host = super::plugins::get().ok_or_else(|| {
-            LoomError::Validation("plugins aren't available in this process".into())
-        })?;
-        host.rollback(conn, undo).await?;
     }
     sqlx::query("SELECT pg_notify('loom_meta_changed', 'rollback')")
         .execute(&mut *conn)

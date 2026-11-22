@@ -251,12 +251,13 @@ impl PluginOps for PluginChangesetOps {
                             old.manifest.namespace()
                         )));
                     }
-                    if m.version.to_string() == old.version {
+                    if m.version <= old.manifest.version {
                         return Err(bad(format!(
-                            "{plugin} {} is already installed",
+                            "{plugin} {} is installed; an upgrade needs a later version (to go back, roll back the upgrade's changeset)",
                             old.version
                         )));
                     }
+                    let migrations = crate::migrate::between(&pkg, &old.manifest.version);
                     check_approval(m, approve_permissions)?;
                     let mut graph: Vec<&ValidManifest> = rows
                         .values()
@@ -274,6 +275,13 @@ impl PluginOps for PluginChangesetOps {
                         "Upgrade {} from {} to {}",
                         m.manifest.title, old.version, m.version
                     ));
+                    if !migrations.is_empty() {
+                        let list: Vec<String> = migrations.iter().map(|v| v.to_string()).collect();
+                        plan.review.push(format!(
+                            "  Runs data migrations {}; rolling back runs their down() in reverse",
+                            list.join(", ")
+                        ));
+                    }
                     describe_dependencies(m, &rows, &mut plan.review);
                     describe_permissions(
                         Some(&old.manifest.permissions),
@@ -295,6 +303,7 @@ impl PluginOps for PluginChangesetOps {
                         "op": "upgrade", "name": plugin, "version": m.version.to_string(), "package": sha,
                         "manifest": m.manifest, "doctypes": pkg.doctype_names(),
                         "permissions": m.manifest.permissions,
+                        "migrations": migrations.iter().map(|v| v.to_string()).collect::<Vec<_>>(),
                     }));
                     touched.insert(plugin.clone());
                     let row = rows.get_mut(plugin).expect("checked above");
@@ -357,9 +366,32 @@ impl PluginOps for PluginChangesetOps {
                             row.manifest.manifest.title
                         )),
                     }
-                    data.push(
-                        json!({ "op": "uninstall", "name": plugin, "delete_data": delete_data }),
-                    );
+                    // Deleting the data undoes what the migrations did first.
+                    let downs = match delete_data {
+                        true => {
+                            let sha: String = sqlx::query_scalar(
+                                "SELECT package_sha256 FROM \"__plugin_version\" WHERE plugin = $1 AND version = $2",
+                            )
+                            .bind(plugin)
+                            .bind(&row.version)
+                            .fetch_one(&mut *conn)
+                            .await?;
+                            let installed = load_package(conn, &sha).await?;
+                            let versions: Vec<String> =
+                                installed.migrations.keys().map(|v| v.to_string()).collect();
+                            if !versions.is_empty() {
+                                plan.review.push(format!(
+                                    "  Runs down() of migrations {} first",
+                                    versions.join(", ")
+                                ));
+                            }
+                            json!({ "package": sha, "migrations": versions })
+                        }
+                        false => json!({}),
+                    };
+                    data.push(json!({
+                        "op": "uninstall", "name": plugin, "delete_data": delete_data, "downs": downs,
+                    }));
                     touched.insert(plugin.clone());
                 }
                 _ => {}
@@ -462,7 +494,26 @@ impl PluginOps for PluginChangesetOps {
         Ok(reserved_of(installed(conn).await?.values()))
     }
 
-    async fn apply(&self, conn: &mut PgConnection, plan: &PluginPlan) -> LoomResult<Value> {
+    async fn prepare(
+        &self,
+        conn: &mut PgConnection,
+        plan: &PluginPlan,
+        ctx: &loom_core::context::RequestContext,
+    ) -> LoomResult<()> {
+        for op in plan.data.as_array().into_iter().flatten() {
+            if op["op"] == "uninstall" {
+                run_migrations(conn, ctx, &op["downs"], crate::migrate::Direction::Down).await?;
+            }
+        }
+        Ok(())
+    }
+
+    async fn apply(
+        &self,
+        conn: &mut PgConnection,
+        plan: &PluginPlan,
+        ctx: &loom_core::context::RequestContext,
+    ) -> LoomResult<Value> {
         let mut undo = Vec::new();
         for op in plan.data.as_array().into_iter().flatten() {
             let name = op["name"].as_str().unwrap_or_default();
@@ -471,7 +522,12 @@ impl PluginOps for PluginChangesetOps {
                     .bind(name)
                     .fetch_optional(&mut *conn)
                     .await?;
-            undo.push(json!({ "name": name, "before": before }));
+            undo.push(json!({
+                "name": name,
+                "before": before,
+                "package": op["package"],
+                "migrations": op["migrations"],
+            }));
             match op["op"].as_str() {
                 Some("install") | Some("upgrade") => {
                     sqlx::query(
@@ -539,12 +595,22 @@ impl PluginOps for PluginChangesetOps {
             .execute(&mut *conn)
             .await?;
         }
+        // After the schema change, which the engine made first.
+        for op in plan.data.as_array().into_iter().flatten() {
+            run_migrations(conn, ctx, op, crate::migrate::Direction::Up).await?;
+        }
         notify(conn).await?;
         Ok(Value::Array(undo))
     }
 
-    async fn rollback(&self, conn: &mut PgConnection, undo: &Value) -> LoomResult<()> {
+    async fn rollback(
+        &self,
+        conn: &mut PgConnection,
+        undo: &Value,
+        ctx: &loom_core::context::RequestContext,
+    ) -> LoomResult<()> {
         for entry in undo.as_array().into_iter().flatten().rev() {
+            run_migrations(conn, ctx, entry, crate::migrate::Direction::Down).await?;
             let name = entry["name"].as_str().unwrap_or_default();
             sqlx::query("DELETE FROM \"__plugin\" WHERE name = $1")
                 .bind(name)
@@ -568,6 +634,35 @@ impl PluginOps for PluginChangesetOps {
         }
         notify(conn).await
     }
+}
+
+/// Run the migrations an upgrade op (or its undo entry) lists, from its
+/// package: `up`s in order, or `down`s in reverse.
+async fn run_migrations(
+    conn: &mut PgConnection,
+    ctx: &loom_core::context::RequestContext,
+    op: &Value,
+    direction: crate::migrate::Direction,
+) -> LoomResult<()> {
+    let mut versions: Vec<semver::Version> = op["migrations"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|v| v.as_str()?.parse().ok())
+        .collect();
+    let Some(sha) = op["package"].as_str().filter(|_| !versions.is_empty()) else {
+        return Ok(());
+    };
+    if direction == crate::migrate::Direction::Down {
+        versions.reverse();
+    }
+    let pkg = load_package(conn, sha).await?;
+    for v in &versions {
+        crate::migrate::run(conn, ctx, &pkg, v, direction)
+            .await
+            .map_err(LoomError::Validation)?;
+    }
+    Ok(())
 }
 
 /// The installed plugins' packages, at their current versions.

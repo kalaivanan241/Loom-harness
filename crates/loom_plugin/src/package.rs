@@ -26,6 +26,8 @@ pub struct Package {
     pub server_js: String,
     /// The DocTypes it defines (`doctypes/*.json`), settings DocType included.
     pub doctypes: Vec<Meta>,
+    /// Built data migrations (`dist/migrations/<version>.js`), in order.
+    pub migrations: BTreeMap<semver::Version, String>,
     pub files: BTreeMap<String, Vec<u8>>,
 }
 
@@ -110,12 +112,40 @@ pub fn read(bytes: &[u8]) -> Result<Package, Vec<String>> {
         }
     }
 
+    let mut migrations = BTreeMap::new();
+    for (path, body) in &files {
+        let Some(name) = path
+            .strip_prefix("dist/migrations/")
+            .and_then(|n| n.strip_suffix(".js"))
+        else {
+            continue;
+        };
+        match (
+            semver::Version::parse(name),
+            String::from_utf8(body.clone()),
+        ) {
+            (Ok(v), Ok(source)) => {
+                if manifest.as_ref().is_some_and(|m| v > m.version) {
+                    errors.push(format!(
+                        "{path}: a migration for a version after the plugin's own"
+                    ));
+                }
+                migrations.insert(v, source);
+            }
+            (Err(_), _) => errors.push(format!(
+                "{path}: migrations are named <version>.js, e.g. 1.1.0.js"
+            )),
+            (_, Err(_)) => errors.push(format!("{path} is not UTF-8 text")),
+        }
+    }
+
     match (errors.is_empty(), manifest, server_js) {
         (true, Some(manifest), Some(server_js)) => Ok(Package {
             sha256: sha256_hex(bytes),
             manifest,
             server_js,
             doctypes: doctypes.into_iter().map(|(_, m)| m).collect(),
+            migrations,
             files,
         }),
         _ => Err(errors),

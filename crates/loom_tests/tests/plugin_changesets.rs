@@ -443,3 +443,114 @@ async fn an_install_needs_its_tests_to_pass_on_the_server() {
             .is_err());
     }
 }
+
+/// 1.1.0 adds `length` to WA Message and a migration that fills it; its
+/// down() leaves a mark, so the test can see it ran.
+const MIGRATION: &str = r#"
+async function up(ctx) {
+  for (const m of await ctx.docs.list("WA Message", { fields: ["id", "body"], limit: 500 })) {
+    await ctx.docs.update("WA Message", m.id, { length: m.body.length });
+  }
+}
+async function down(ctx) { await ctx.kv.set("down-ran", true); }
+export default { setup(ctx) { ctx.migration.steps(() => up(ctx), () => down(ctx)); } };
+"#;
+
+fn package_v11() -> Vec<u8> {
+    let manifest = json!({
+        "name": "wa", "version": "1.1.0", "title": "WhatsApp", "loom_api": "^1", "namespace": "wa",
+        "requires": ["hooks@1", "api@1", "kv@1", "docs@1"],
+        "permissions": V1_PERMISSIONS,
+    });
+    let doctype = json!({
+        "name": "WA Message", "module": "WhatsApp", "naming_rule": "hash",
+        "fields": [{ "fieldname": "body", "fieldtype": "Data" }, { "fieldname": "length", "fieldtype": "Int" }],
+        "permissions": [{ "role": "Administrator", "read": true, "write": true, "create": true, "delete": true }],
+    });
+    package::write(&BTreeMap::from([
+        ("plugin.json".to_string(), manifest.to_string().into_bytes()),
+        ("dist/server.js".to_string(), SERVER.as_bytes().to_vec()),
+        ("dist/tests.js".to_string(), TESTS.as_bytes().to_vec()),
+        (
+            "dist/migrations/1.1.0.js".to_string(),
+            MIGRATION.as_bytes().to_vec(),
+        ),
+        (
+            "doctypes/wa_message.json".to_string(),
+            doctype.to_string().into_bytes(),
+        ),
+    ]))
+}
+
+#[tokio::test]
+async fn an_upgrade_migrates_data_and_rolling_back_loses_none() {
+    skip_without_db!();
+    let s = site(vec![]).await;
+    let v1 = s.upload(&package("1.0.0", false, V1_PERMISSIONS)).await;
+    s.install(&v1, V1_PERMISSIONS).await;
+    s.message("hi").await;
+    s.message("hello").await;
+    let table =
+        loom_core::ident::quote_ident(&loom_core::doctype::doctype_table_name("WA Message"));
+
+    let v2 = s.upload(&package_v11()).await;
+    let op = ChangesetOp::UpgradePlugin {
+        plugin: "wa".into(),
+        package: v2,
+        approve_permissions: strings(V1_PERMISSIONS),
+    };
+    let (name, diff) = s.draft(vec![op]).await.unwrap();
+    assert!(diff.contains("Runs data migrations 1.1.0"), "{diff}");
+    s.apply(&name, false).await;
+    assert_eq!(s.plugins.active("wa").await.unwrap().version(), "1.1.0");
+    let rows: Vec<(String, i64)> = sqlx::query_as(&format!(
+        "SELECT body, length::bigint FROM {table} ORDER BY body"
+    ))
+    .fetch_all(&s.db.pool)
+    .await
+    .unwrap();
+    assert_eq!(rows, [("hello ✓".to_string(), 7), ("hi ✓".to_string(), 4)]);
+
+    // Rolling back runs down(), drops the column and returns to 1.0.0; every
+    // 1.0.0 row and value is still there.
+    s.rollback(&name).await;
+    assert_eq!(s.plugins.active("wa").await.unwrap().version(), "1.0.0");
+    let ran: Value = sqlx::query_scalar(
+        "SELECT value FROM \"__plugin_kv\" WHERE plugin = 'wa' AND key = 'down-ran'",
+    )
+    .fetch_one(&s.db.pool)
+    .await
+    .unwrap();
+    assert_eq!(ran, json!(true));
+    let bodies: Vec<String> =
+        sqlx::query_scalar(&format!("SELECT body FROM {table} ORDER BY body"))
+            .fetch_all(&s.db.pool)
+            .await
+            .unwrap();
+    assert_eq!(bodies, ["hello ✓", "hi ✓"]);
+    assert!(sqlx::query(&format!("SELECT length FROM {table}"))
+        .execute(&s.db.pool)
+        .await
+        .is_err());
+    assert!(s
+        .registry
+        .get_meta("WA Message")
+        .await
+        .unwrap()
+        .get_field("length")
+        .is_none());
+    // And 1.0.0 works as before.
+    assert_eq!(s.message("again").await["body"], "again ✓");
+
+    // An upgrade must go forward.
+    let back = ChangesetOp::UpgradePlugin {
+        plugin: "wa".into(),
+        package: v1,
+        approve_permissions: strings(V1_PERMISSIONS),
+    };
+    assert!(s
+        .draft(vec![back])
+        .await
+        .unwrap_err()
+        .contains("needs a later version"));
+}

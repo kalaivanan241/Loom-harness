@@ -461,7 +461,7 @@ pub async fn apply(
     if let Some(plan) = resolved.plugins.as_mut() {
         plan.changeset = name.to_string();
     }
-    let snapshot = engine::apply_in(conn, &resolved, confirm_destructive).await?;
+    let snapshot = engine::apply_in(conn, &resolved, confirm_destructive, ctx).await?;
     let cs = save(
         conn,
         ctx,
@@ -497,7 +497,7 @@ pub async fn rollback(
         .snapshot
         .clone()
         .ok_or_else(|| LoomError::Internal("applied changeset has no snapshot".into()))?;
-    engine::rollback_in(conn, &snap, confirm_destructive).await?;
+    engine::rollback_in(conn, &snap, confirm_destructive, ctx).await?;
     let cs = save(
         conn,
         ctx,

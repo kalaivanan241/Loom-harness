@@ -56,6 +56,7 @@ function typecheck(dir, deps) {
   const sources = [
     ...files(join(dir, "src"), (n) => /\.tsx?$/.test(n)),
     ...files(join(dir, "tests"), (n) => /\.tsx?$/.test(n)),
+    ...files(join(dir, "migrations"), (n) => /\.tsx?$/.test(n)),
     ...files(dir, (n) => n === "loom-site.d.ts").slice(0, 1),
   ];
   const options = {
@@ -154,6 +155,23 @@ async function main() {
       ...bundleErrors,
     ];
     outputs.push("dist/server.js");
+    // migrations/<version>.ts → dist/migrations/<version>.js, whose setup
+    // hands up() and down() to the host.
+    const migrations = files(join(dir, "migrations"), (n) => /^\d+\.\d+\.\d+.*\.[tj]s$/.test(n)).sort();
+    for (const m of migrations) {
+      if (errors.length > 0) break;
+      const version = m.split("/").pop().replace(/\.[tj]s$/, "");
+      const contents = [
+        `import * as m from ${JSON.stringify("./" + relative(dir, m))};`,
+        "export default { setup(ctx) {",
+        `  if (typeof m.up !== "function") throw new Error("migrations/${version} must export up(ctx)");`,
+        "  ctx.migration.steps(() => m.up(ctx), typeof m.down === \"function\" ? () => m.down(ctx) : undefined);",
+        "} };",
+      ].join("\n");
+      const out = `dist/migrations/${version}.js`;
+      errors = await bundle(dir, deps, { stdin: { contents, resolveDir: dir, loader: "ts", sourcefile: version } }, join(dir, out));
+      outputs.push(out);
+    }
     const tests = files(join(dir, "tests"), (n) => /\.test\.[tj]s$/.test(n)).sort();
     if (errors.length === 0 && tests.length > 0) {
       // The runner (provided by Loom) is the bundle's default export: it

@@ -64,10 +64,10 @@ pub async fn run_script_tests(
 
     let mut tx = pool.begin().await?;
     // Destructive changes are fine here: the transaction is rolled back.
-    apply_in(&mut tx, resolved, true).await?;
-
     // A registry and hook runner that see the changeset's world.
     let temp = Arc::new(registry.deep_clone().await);
+    let ctx = crate::context::RequestContext::system(pool.clone(), temp.clone());
+    apply_in(&mut tx, resolved, true, &ctx).await?;
     for meta in resolved.doctypes.values().flatten() {
         temp.register(meta.clone()).await;
     }
