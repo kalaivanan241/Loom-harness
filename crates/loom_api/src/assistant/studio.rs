@@ -194,6 +194,12 @@ pub fn specs() -> Vec<ToolSpec> {
             true,
         ),
         spec(
+            "check_upgrade",
+            "For a new version of an installed plugin: its DocType changes that existing rows would need moved for, how many rows each touches on the real site (counts only, never data), whether migrations/ covers them, and warnings. Builds report the same.",
+            no_input(),
+            true,
+        ),
+        spec(
             "build",
             "Type-check and bundle the workspace. Returns ok, or the errors with file, line, column and code.",
             no_input(),
@@ -415,6 +421,9 @@ impl StudioTools {
             "sdk_reference" => Ok(json!(sdk_reference(input["topic"].as_str()))),
             "example_plugin" => example_plugin(input["kind"].as_str().unwrap_or_default())
                 .ok_or_else(|| ToolError::new("invalid_input", "kind is \"hook\" or \"integration\"")),
+            "check_upgrade" => studio.upgrade_check(id, user).await.map(|v| {
+                v.unwrap_or_else(|| json!({ "installed": false, "note": "this plugin isn't installed on the site, so there's no existing data to move" }))
+            }).map_err(tool_error),
             "build" | "run_tests" | "propose_changeset"
                 if self.attempts.fetch_add(1, Ordering::Relaxed) >= MAX_ATTEMPTS =>
             {

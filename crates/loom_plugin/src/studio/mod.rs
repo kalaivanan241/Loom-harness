@@ -706,12 +706,15 @@ impl Studio {
         let started = std::time::Instant::now();
         let extra = BTreeMap::from([("loom-site.d.ts".to_string(), types)]);
         let out = build::build(&self.config.build, &files, &extra).await?;
-        let summary = json!({
+        let mut summary = json!({
             "ok": out.ok,
             "errors": out.errors,
             "outputs": out.files.keys().filter(|p| p.starts_with("dist/")).collect::<Vec<_>>(),
             "ms": started.elapsed().as_millis() as u64,
         });
+        if let Some(upgrade) = self.upgrade_check(id, user).await? {
+            summary["upgrade"] = upgrade;
+        }
         audit(
             &self.site,
             id,

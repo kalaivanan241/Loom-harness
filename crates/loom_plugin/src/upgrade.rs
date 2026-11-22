@@ -303,3 +303,90 @@ pub async fn needs_migration_changes(
         .map(|a| a.change)
         .collect()
 }
+
+/// For a build: the changes from `old` (the version before) to `new` that
+/// a site with data would need a migration for, when `new` brings none.
+/// Whether any site has data is unknown here, so each is a warning.
+pub fn build_warnings(old: &crate::package::Package, new: &crate::package::Package) -> Vec<String> {
+    if !crate::migrate::between(new, &old.manifest.version).is_empty() {
+        return Vec::new();
+    }
+    let version = &new.manifest.version;
+    risks(&old.doctypes, &new.doctypes)
+        .into_iter()
+        .map(|r| {
+            format!(
+                "{} (from {}: a site with data in it needs migrations/{version}.ts)",
+                r.change, old.manifest.version
+            )
+        })
+        .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use std::collections::BTreeMap;
+
+    use serde_json::json;
+
+    use super::build_warnings;
+    use crate::package;
+
+    fn pkg(version: &str, fields: serde_json::Value, migration: bool) -> package::Package {
+        let manifest = json!({ "name": "ww", "version": version, "title": "W", "loom_api": "^1", "namespace": "ww" });
+        let doctype =
+            json!({ "name": "WW Item", "module": "W", "naming_rule": "hash", "fields": fields });
+        let mut files = BTreeMap::from([
+            ("plugin.json".to_string(), manifest.to_string().into_bytes()),
+            (
+                "dist/server.js".to_string(),
+                b"export default { setup() {} };".to_vec(),
+            ),
+            (
+                "doctypes/ww_item.json".to_string(),
+                doctype.to_string().into_bytes(),
+            ),
+        ]);
+        if migration {
+            files.insert(
+                format!("dist/migrations/{version}.js"),
+                b"export default {};".to_vec(),
+            );
+        }
+        package::read(&package::write(&files)).unwrap()
+    }
+
+    #[test]
+    fn a_build_warns_of_changes_that_need_a_migration_on_a_site_with_data() {
+        let old = pkg(
+            "1.0.0",
+            json!([{ "fieldname": "a", "fieldtype": "Data" }, { "fieldname": "b", "fieldtype": "Int" }]),
+            false,
+        );
+        let fine = pkg(
+            "1.1.0",
+            json!([{ "fieldname": "a", "fieldtype": "Data" }, { "fieldname": "b", "fieldtype": "Int" }, { "fieldname": "c", "fieldtype": "Data" }]),
+            false,
+        );
+        assert!(build_warnings(&old, &fine).is_empty());
+        let risky = pkg(
+            "1.1.0",
+            json!([{ "fieldname": "a", "fieldtype": "Data", "unique": true }]),
+            false,
+        );
+        let w = build_warnings(&old, &risky);
+        assert_eq!(w.len(), 2, "{w:?}");
+        assert_eq!(
+            w[0],
+            "WW Item.b is removed (from 1.0.0: a site with data in it needs migrations/1.1.0.ts)"
+        );
+        assert!(w[1].starts_with("WW Item.a becomes unique"));
+        // With its migration: nothing to warn of.
+        let moved = pkg(
+            "1.1.0",
+            json!([{ "fieldname": "a", "fieldtype": "Data", "unique": true }]),
+            true,
+        );
+        assert!(build_warnings(&old, &moved).is_empty());
+    }
+}

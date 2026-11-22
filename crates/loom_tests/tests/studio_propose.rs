@@ -319,6 +319,47 @@ async fn a_tested_covered_plugin_is_proposed_with_its_reports_and_installs_when_
     )
     .await;
     w("src/server.ts", SERVER.replace(", sent_on: today", "")).await;
+    // Before proposing, Studio says so, from the real site's row counts
+    // (never its data); the build reports the same.
+    let check = studio
+        .upgrade_check(&up, "Administrator")
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(check["from"], "0.1.0");
+    assert_eq!(
+        check["changes"],
+        json!([{ "change": "OVERDUE Reminder.sent_on is removed", "rows_here": 1 }])
+    );
+    assert_eq!(check["needs_migration_here"], true);
+    assert_eq!(
+        check["warnings"][0],
+        "needs migrations/0.2.0.ts here: OVERDUE Reminder.sent_on is removed"
+    );
+    assert!(!check.to_string().contains("INV-1"), "no data: {check}");
+    let built = studio.build(&up, "Administrator").await.unwrap();
+    assert_eq!(built["upgrade"], check, "{built}");
+    // With no rows here, it still warns: a site with data would need one.
+    sqlx::query(&format!("DELETE FROM {reminders}"))
+        .execute(&db.pool)
+        .await
+        .unwrap();
+    let check = studio
+        .upgrade_check(&up, "Administrator")
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(check["needs_migration_here"], false);
+    assert_eq!(
+        check["warnings"][0],
+        "OVERDUE Reminder.sent_on is removed: no rows here, but a site with data in it would need migrations/0.2.0.ts"
+    );
+    sqlx::query(&format!(
+        "INSERT INTO {reminders} (id, invoice, sent_on) VALUES ('r1', 'INV-1', '2026-01-01')"
+    ))
+    .execute(&db.pool)
+    .await
+    .unwrap();
     let err = studio.propose(&admin, &up, None).await.unwrap_err();
     assert!(
         err.to_string()
@@ -330,6 +371,13 @@ async fn a_tested_covered_plugin_is_proposed_with_its_reports_and_installs_when_
         "export async function up() {}\n".into(),
     )
     .await;
+    let check = studio
+        .upgrade_check(&up, "Administrator")
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(check["migrations"], json!(["0.2.0"]));
+    assert_eq!(check["warnings"], json!([]));
     let upgrade = studio.propose(&admin, &up, None).await.unwrap();
     assert_eq!(
         upgrade["title"], "Upgrade Overdue reminders from 0.1.0 to 0.2.0",

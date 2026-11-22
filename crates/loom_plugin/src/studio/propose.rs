@@ -234,6 +234,84 @@ impl Studio {
         Ok(())
     }
 
+    /// When session `id`'s workspace is a new version of an installed
+    /// plugin: its DocType changes that rows would need moved for, each with
+    /// how many rows it touches on this site (counts only: no data), whether
+    /// a migration covers them, and warnings: a migration needed here, or
+    /// only on a site that has data. `None` for a plugin not installed.
+    pub async fn upgrade_check(&self, id: &str, user: &str) -> Result<Option<Value>, StudioError> {
+        self.owned(id, user).await?;
+        let files = super::workspace::all(&self.site, id).await?;
+        let Some(manifest) = files
+            .get("plugin.json")
+            .and_then(|m| serde_json::from_str::<Value>(m).ok())
+        else {
+            return Ok(None);
+        };
+        let name = manifest["name"].as_str().unwrap_or_default().to_string();
+        let mut conn = self.site.acquire().await.map_err(internal)?;
+        let installed = crate::changeset_ops::installed_packages(&mut conn)
+            .await
+            .map_err(internal)?;
+        let Some(old) = installed.into_iter().find(|p| p.manifest.name() == name) else {
+            return Ok(None);
+        };
+        let from = old.manifest.version.clone();
+        let to = manifest["version"]
+            .as_str()
+            .and_then(|v| semver::Version::parse(v).ok());
+        let new_doctypes: Vec<loom_core::doctype::meta::Meta> = files
+            .iter()
+            .filter(|(p, _)| p.starts_with("doctypes/") && p.ends_with(".json"))
+            .filter_map(|(_, c)| serde_json::from_str(c).ok())
+            .collect();
+        let migrations: Vec<String> = files
+            .keys()
+            .filter_map(|p| p.strip_prefix("migrations/")?.strip_suffix(".ts"))
+            .filter_map(|v| semver::Version::parse(v).ok())
+            .filter(|v| *v > from && to.as_ref().is_none_or(|t| v <= t))
+            .map(|v| v.to_string())
+            .collect();
+        let mut installed_metas = Vec::new();
+        for was in &old.doctypes {
+            installed_metas.push(
+                self.registry
+                    .get_meta(&was.name)
+                    .await
+                    .unwrap_or_else(|_| was.clone()),
+            );
+        }
+        let assessed = crate::upgrade::assess(
+            &mut conn,
+            &crate::upgrade::risks(&installed_metas, &new_doctypes),
+        )
+        .await;
+        let target = to
+            .as_ref()
+            .map(|v| v.to_string())
+            .unwrap_or_else(|| "<new version>".into());
+        let warnings: Vec<String> = match migrations.is_empty() {
+            false => Vec::new(),
+            true => assessed
+                .iter()
+                .map(|a| match a.rows {
+                    0 => format!("{}: no rows here, but a site with data in it would need migrations/{target}.ts", a.change),
+                    _ => format!("needs migrations/{target}.ts here: {}", a.message),
+                })
+                .collect(),
+        };
+        let later = to.as_ref().is_some_and(|v| *v > from);
+        Ok(Some(json!({
+            "from": from.to_string(),
+            "to": to.map(|v| v.to_string()),
+            "later_version": later,
+            "migrations": migrations,
+            "changes": assessed.iter().map(|a| json!({ "change": a.change, "rows_here": a.rows })).collect::<Vec<_>>(),
+            "needs_migration_here": assessed.iter().any(|a| a.rows > 0),
+            "warnings": warnings,
+        })))
+    }
+
     /// What proposal `changeset` was proven with, if Studio proposed it.
     pub async fn proposal(&self, changeset: &str) -> Result<Option<Value>, StudioError> {
         sqlx::query_scalar(

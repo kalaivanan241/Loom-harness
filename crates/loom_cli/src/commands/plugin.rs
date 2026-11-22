@@ -439,7 +439,45 @@ fn build(dir: &Path, deps: Option<&Path>) -> anyhow::Result<()> {
     if !status.success() {
         bail!("the build failed");
     }
+    for warning in upgrade_warnings(dir) {
+        eprintln!("warning: {warning}");
+    }
     Ok(())
+}
+
+/// The newest package in `dir` of the plugin `new` is, at an older
+/// version: what a site would be upgrading from.
+fn previous_package(dir: &Path, new: &package::Package) -> Option<(PathBuf, package::Package)> {
+    let (name, version) = (new.manifest.name(), &new.manifest.version);
+    let prefix = format!("{name}-");
+    std::fs::read_dir(dir)
+        .ok()?
+        .flatten()
+        .map(|e| e.path())
+        .filter(|p| {
+            let file = p.file_name().and_then(|f| f.to_str()).unwrap_or_default();
+            file.starts_with(&prefix) && file.ends_with(".loomplugin")
+        })
+        .filter_map(|p| {
+            let pkg = package::read(&std::fs::read(&p).ok()?).ok()?;
+            (pkg.manifest.name() == name && pkg.manifest.version < *version).then_some((p, pkg))
+        })
+        .max_by(|a, b| a.1.manifest.version.cmp(&b.1.manifest.version))
+}
+
+/// DocType changes since the last package that a site with data would need
+/// a migration for (the build can't know which sites have data).
+fn upgrade_warnings(dir: &Path) -> Vec<String> {
+    let Ok(files) = package_files(dir) else {
+        return Vec::new();
+    };
+    let Ok(new) = package::read(&package::write(&files)) else {
+        return Vec::new();
+    };
+    match previous_package(dir, &new) {
+        Some((_, old)) => loom_plugin::upgrade::build_warnings(&old, &new),
+        None => Vec::new(),
+    }
 }
 
 /// Everything that goes into a package, by path.
@@ -766,6 +804,51 @@ async fn secret(plugin: &str, name: &str, site: &Site) -> anyhow::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::TEMPLATES;
+
+    /// Building after a DocType change warns when a site with data would
+    /// need a migration, comparing with the last package in the folder.
+    #[test]
+    fn a_build_warns_of_upgrades_that_need_a_migration() {
+        use std::collections::BTreeMap;
+        let dir = std::env::temp_dir().join(format!("loom-upgrade-warn-{}", std::process::id()));
+        let write = |version: &str, fields: serde_json::Value| {
+            std::fs::create_dir_all(dir.join("dist")).unwrap();
+            std::fs::create_dir_all(dir.join("doctypes")).unwrap();
+            let manifest = serde_json::json!({ "name": "warn", "version": version, "title": "Warn", "loom_api": "^1", "namespace": "warn" });
+            let doctype = serde_json::json!({ "name": "WARN Item", "module": "Warn", "naming_rule": "hash", "fields": fields });
+            std::fs::write(dir.join("plugin.json"), manifest.to_string()).unwrap();
+            std::fs::write(dir.join("dist/server.js"), "export default { setup() {} };").unwrap();
+            std::fs::write(dir.join("doctypes/warn_item.json"), doctype.to_string()).unwrap();
+        };
+        write(
+            "1.0.0",
+            serde_json::json!([{ "fieldname": "a", "fieldtype": "Data" }, { "fieldname": "b", "fieldtype": "Data" }]),
+        );
+        // Nothing to compare with yet.
+        assert!(super::upgrade_warnings(&dir).is_empty());
+        let files: BTreeMap<String, Vec<u8>> = super::package_files(&dir).unwrap();
+        std::fs::write(
+            dir.join("warn-1.0.0.loomplugin"),
+            loom_plugin::package::write(&files),
+        )
+        .unwrap();
+        // 1.1.0 renames b.
+        write(
+            "1.1.0",
+            serde_json::json!([{ "fieldname": "a", "fieldtype": "Data" }, { "fieldname": "c", "fieldtype": "Data" }]),
+        );
+        let warnings = super::upgrade_warnings(&dir);
+        assert_eq!(warnings.len(), 1, "{warnings:?}");
+        assert!(
+            warnings[0].starts_with("WARN Item.b looks renamed to c"),
+            "{}",
+            warnings[0]
+        );
+        assert!(
+            warnings[0].ends_with("(from 1.0.0: a site with data in it needs migrations/1.1.0.ts)")
+        );
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
 
     /// Every file in packages/templates/<template> is in the binary.
     #[test]
