@@ -9,7 +9,9 @@ back.
 
 This page explains how they work. To write one, see
 [Writing a plugin](../guides/writing-a-plugin.md); every method is listed in
-the [Plugin API](../guides/plugin-api.md).
+the [Plugin API](../guides/plugin-api.md). [Plugin Studio](../guides/plugin-studio.md) builds, tries and
+tests one with you in the desk, from a description, and proposes it as a
+changeset.
 
 ## What a plugin is
 

@@ -15,6 +15,41 @@ AGPL-3.0. The licence and attribution are kept.
 
 ## Status
 
+**P3 is done** (`4c9a560` … the `p3-done` tag). All four P3 acceptance
+tests pass (see the changelog and `PLAN_REVIEW_CHECKLIST.md`). Where the
+build differs from this plan, or goes further:
+
+- Studio's agent lives in `loom_api/src/assistant/studio.rs` and reuses
+  the assistant loop, generalised to take its own prompt and *only*
+  Studio's tools. Its examples are the hook and integration templates
+  (the `example_plugin` tool) rather than files in the prompt directory;
+  its SDK reference is the published `.d.ts`, outlined or searched by
+  topic.
+- `run_code` runs JavaScript (not TypeScript) in a separate QuickJS pool
+  with the loaded plugin's manifest, grant, owned DocTypes, secrets and
+  HTTP policy (`Manager::scratch`).
+- The dry run saves the hooked sample documents again (oldest first) and
+  runs the clock for 7 days an hour at a time, within a time budget
+  (60 s by default), reporting how much of the week it covered when the
+  budget ends it.
+- The upgrade rule is data-aware and enforced for every upgrade, not only
+  Studio's: a migration is needed for changes existing rows need moved
+  for (removed or renamed fields, changed types or Link targets, fewer
+  decimals, new unique or required-without-default fields, Select options
+  in use removed). Adding optional fields or DocTypes needs none, and a
+  DocType with no rows never does.
+- Budgets: 8 builds, test runs or proposals per message; per session 40
+  of those, 300 tool calls, 3M tokens and $10 (all `plugin_studio` in
+  `site_config.json`).
+- Found and fixed on the way: the scheduler never started on a site whose
+  apps schedule nothing (so plugin schedules never ran); changesets could
+  be written as documents, which forged approval; plugin changesets had
+  no Run tests button in the desk.
+- **Later (P4):** shipping the first-party plugins in the binary;
+  choosing between providers of a key at install; the WhatsApp Assistant
+  built through Studio (§6.4); a live-model evaluation is prepared in
+  `docs/fork/STUDIO_EVAL.md` and run by hand, not in CI.
+
 **P2 is done** (`617abf4` … this one). All five P2 acceptance tests pass
 (see the changelog). Where the build differs from this plan, or falls
 short of it:

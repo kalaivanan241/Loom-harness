@@ -39,3 +39,4 @@ sites/uploads/
 .DS_Store
 Thumbs.db
 /frontend/e2e/fixtures/*/dist
+eval-results/

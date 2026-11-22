@@ -74,6 +74,7 @@ nav:
     - MCP (Claude Desktop, Claude Code): guides/mcp.md
     - Writing a plugin: guides/writing-a-plugin.md
     - Plugin API: guides/plugin-api.md
+    - Plugin Studio: guides/plugin-studio.md
   - This fork:
     - Changelog: fork/CHANGELOG.md
     - Security review: fork/SECURITY.md

@@ -3,6 +3,79 @@
 All changes on top of upstream Loom (`08d59c2`, AGPL-3.0, by Shridar
 Patil). Newest phase first.
 
+## Plugins P3 — Plugin Studio
+
+Build a plugin from a description, in a sandbox, prove it works, and
+propose it as a changeset. Tag `p3-done`.
+
+### Sessions and the sandbox
+- A session is a Postgres schema with the site's DocTypes, its own
+  registry, plugin host, queue and test clock. It holds generated sample
+  rows, or (only if its owner allows it) an anonymised copy of the site's
+  newest rows. Every secret a plugin asks for gets a fake value. HTTP is
+  answered by mocks unless a person approves a host for the session.
+- Three open sessions per site; closed after 24 hours idle (swept at
+  start and every ten minutes); the schema is dropped however a session
+  ends. Everything is audited in `__studio_event`.
+- The workspace (`__studio_file`) is limited to the plugin's own folders,
+  256 KB a file and 300 files. A session on an installed plugin starts
+  from its sources.
+
+### Building and trying
+- Server-side builds in the build sandbox (Q3): `prlimit` and
+  `unshare -rn` (no network), or Docker, with a wall clock. Errors come
+  back structured, and builds type-check against the site's DocTypes.
+- Load in memory, the inspector (host calls with each permission check,
+  the service graph, registrations, logs, usage, HTTP, test report), and
+  simulators (document events, saves, routes, jobs, the clock).
+- `run_code`: a snippet run as the loaded plugin, with its permissions
+  and no others (P3.2).
+
+### The agent
+- The assistant loop with Studio's tools only (files, DocTypes, the SDK
+  reference, examples, build, load, tests, inspect, simulate, run_code,
+  propose). Results are scrubbed of fake secrets (P3.3), and sandbox
+  data comes under `untrusted_*` keys.
+- Budgets per message and per session (builds, tool calls, tokens,
+  cost), configurable under `plugin_studio`.
+- `propose_changeset` builds and tests again and refuses unless every
+  registration is covered. It runs a week's dry run within a time budget
+  (whose report says how much of the week it covered) and drafts the
+  install or upgrade changeset. The test report and dry run are kept
+  beside the changeset and shown on its page.
+
+### The workbench (`/app/studio`)
+- Lazy-loaded Monaco, typed against the SDK and the site, with
+  plugin.json checked against its schema, build errors as markers and a
+  diff against the installed version. Then Problems, the inspector, the
+  simulators, the agent's chat, and the sandbox's data and approved
+  hosts.
+- monaco-editor's DOMPurify is lifted to 3.5 by an npm override (see
+  `SECURITY.md`).
+
+### Platform fixes found on the way
+- Changesets change only through their actions. The generic document
+  API could forge `tests_passed` and `status`, and with them approval.
+- The scheduler stopped at start when the site's apps scheduled nothing,
+  so plugin schedules never ran.
+- Upgrades that existing data needs moved for require a migration, for
+  every upgrade (see `PLUGIN_PLAN.md`).
+- Plugin install and upgrade changesets show Run tests and their test
+  results in the desk.
+- The scheduler clears old slots hourly, so an idle simulated minute is
+  free.
+
+### Acceptance tests
+- P3.1 and P3.4: `studio_transcript.rs` (the overdue-invoices prompt
+  replayed through the API: built, repaired, tested, proposed, approved,
+  installed, its schedule run, disabled) and `e2e/studio-agent.spec.ts`
+  (the same in Chromium with the real scheduler).
+- P3.2: `studio_run_code.rs`. P3.3: `studio_agent.rs`.
+- Also `studio_sessions.rs`, `studio_lifecycle.rs`, `studio_workspace.rs`,
+  `studio_inspect.rs`, `studio_propose.rs`, `studio_dry_run.rs`,
+  `changeset_approval_gate.rs`, `plugin_upgrade_rules.rs`,
+  `plugin_schedule_no_apps.rs` and `e2e/studio.spec.ts`.
+
 ## Plugins P2.1 — follow-ups before P3
 
 - `ctx.docs.applyWorkflowAction(doctype, name, action)` and the core
