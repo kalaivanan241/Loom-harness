@@ -391,3 +391,21 @@ pub async fn tests(
         Err(e) => studio_error(e),
     }
 }
+
+/// POST /api/studio/:id/simulate: make something happen in the sandbox (a
+/// document event, a save, a route call, a job, the clock moving on).
+pub async fn simulate(
+    State(state): State<AppState>,
+    Extension(ctx): Extension<RequestContext>,
+    Path(id): Path<String>,
+    Json(sim): Json<loom_plugin::studio::Simulation>,
+) -> Response {
+    let studio = match studio(&state, &ctx) {
+        Ok(s) => s,
+        Err(r) => return *r,
+    };
+    match studio.simulate(&id, &ctx.user, sim).await {
+        Ok(out) => Json(out).into_response(),
+        Err(e) => studio_error(e),
+    }
+}

@@ -300,6 +300,7 @@ pub fn build_router(state: AppState, frontend_dir: Option<String>) -> Router {
         .route("/api/studio/:id/load", post(routes::studio::load))
         .route("/api/studio/:id/inspect", get(routes::studio::inspect))
         .route("/api/studio/:id/tests", post(routes::studio::tests))
+        .route("/api/studio/:id/simulate", post(routes::studio::simulate))
         .route("/api/plugins/:name/bridge", post(routes::plugin_ui::bridge))
         .route(
             "/api/plugins/:name/navigated",

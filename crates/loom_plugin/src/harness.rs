@@ -11,12 +11,9 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use loom_core::context::RequestContext;
-use loom_core::doctype::controller::{self, HookRunner};
+use loom_core::doctype::controller;
 use loom_core::doctype::crud::ListArgs;
-use loom_core::doctype::hooks::HookEvent;
 use loom_core::doctype::meta::Meta;
-use loom_core::error::LoomError;
-use loom_queue::outbox;
 use serde::Serialize;
 use serde_json::{json, Map, Value};
 use sqlx::PgPool;
@@ -28,7 +25,7 @@ use crate::manifest::ValidManifest;
 use crate::pool::{Event, Invocation, Lane, PoolConfig};
 use crate::registry::{ActivePlugin, Kind};
 use crate::runtime::{Bindings, HostRequest, PluginSpec};
-use crate::sandbox::Sandbox;
+use crate::sandbox::{error, Sandbox};
 use crate::serve::{self, CallEnv, Conn, Phase};
 
 const TEST_RUNTIME: &str = include_str!("../../../packages/plugin-test/runtime.js");
@@ -351,38 +348,6 @@ impl Harness<'_> {
         Ok(())
     }
 
-    /// The context a test's `t.as(user, roles)` stands for. A person other
-    /// than Administrator is also stored, so jobs acting for them find
-    /// their roles.
-    async fn person(&self, who: &Value) -> RequestContext {
-        let user = who["user"].as_str().unwrap_or("Administrator").to_string();
-        let roles: Vec<String> = who["roles"]
-            .as_array()
-            .map(|r| {
-                r.iter()
-                    .filter_map(|v| v.as_str().map(String::from))
-                    .collect()
-            })
-            .unwrap_or_default();
-        if user != "Administrator" {
-            let _ = sqlx::query(
-                "INSERT INTO \"__user\" (email, password_hash, roles) VALUES ($1, '-', $2) \
-                 ON CONFLICT (email) DO UPDATE SET roles = EXCLUDED.roles",
-            )
-            .bind(&user)
-            .bind(json!(roles))
-            .execute(&self.sb.pool)
-            .await;
-        }
-        RequestContext::new(
-            user,
-            roles,
-            "test".into(),
-            self.sb.pool.clone(),
-            self.sb.registry.clone(),
-        )
-    }
-
     async fn serve(&self, r: &HostRequest) -> Result<Value, HostError> {
         if r.service != "t" {
             return Err(HostError::new(
@@ -406,7 +371,7 @@ impl Harness<'_> {
         let plugin = self.plugin.name();
         match r.method.as_str() {
             "insert" => {
-                let ctx = self.person(&arg(0)).await;
+                let ctx = self.sb.person(&arg(0)).await;
                 let mut doc = arg(1);
                 let meta = meta(doc["doctype"].as_str().unwrap_or_default().to_string()).await?;
                 controller::insert(&ctx, &meta, &mut doc, self.sb.hooks.as_ref())
@@ -430,58 +395,18 @@ impl Harness<'_> {
                     .map(Value::Array)
                     .map_err(error)
             }
-            "fire" => {
-                let ctx = self.person(&arg(0)).await;
-                let doctype = text(1);
-                let event = hook_event(&text(2))?;
-                let mut doc = arg(3);
-                if let Some(d) = doc.as_object_mut() {
-                    d.entry("doctype").or_insert(json!(doctype));
-                }
-                let mut tx = self
-                    .sb
-                    .pool
-                    .begin()
+            "fire" => self.sb.fire(&arg(0), &text(1), &text(2), arg(3)).await,
+            "request" => {
+                self.sb
+                    .request(&self.plugin, &arg(0), &text(1), &text(2), &arg(3))
                     .await
-                    .map_err(|e| HostError::new("Error", e.to_string()))?;
-                let out = self
-                    .sb
-                    .hooks
-                    .run_hook(event, &doctype, &mut doc, &ctx, &mut tx)
-                    .await;
-                let _ = tx.rollback().await;
-                out.map(|()| doc).map_err(error)
             }
-            "request" => self.request(&arg(0), &text(1), &text(2), &arg(3)).await,
-            "runJob" => {
-                let name = text(0);
-                let handler = self
-                    .sb
-                    .manager
-                    .registry()
-                    .job(plugin, &name)
-                    .ok_or_else(|| {
-                        HostError::new("NotFound", format!("no ctx.queue.handle(\"{name}\")"))
-                    })?;
-                let ctx = serve::service_user(
-                    &RequestContext::system(self.sb.pool.clone(), self.sb.registry.clone()),
-                    &self.plugin,
-                );
-                let env = CallEnv::new(
-                    ctx,
-                    self.sb.hooks.as_ref(),
-                    Phase::Free,
-                    self.plugin.clone(),
-                    self.sb.manager.registry(),
-                );
-                let args = vec![arg(1), json!({ "jobId": 0, "attempt": 1 })];
-                let inv = Invocation::new(handler.id, args, Phase::Free.limits(Lane::Background));
-                serve::invoke(&mut Conn::Pool(&self.sb.pool), &env, Lane::Background, inv)
-                    .await
-                    .map(|_| Value::Null)
-                    .map_err(|e| HostError::new("JobFailed", e.to_string()))
-            }
-            "advance" => self.advance(&text(0)).await.map(|n| json!(n)),
+            "runJob" => self
+                .sb
+                .run_job(&self.plugin, &text(0), arg(1))
+                .await
+                .map(|_| Value::Null),
+            "advance" => self.sb.advance(&text(0)).await.map(|n| json!(n)),
             "secrets" => {
                 for (name, value) in arg(0).as_object().cloned().unwrap_or_default() {
                     let value = value
@@ -495,7 +420,7 @@ impl Harness<'_> {
                 Ok(Value::Null)
             }
             "callTool" => {
-                let ctx = self.person(&arg(0)).await;
+                let ctx = self.sb.person(&arg(0)).await;
                 let name = text(1);
                 let full = match name.contains("__") {
                     true => name,
@@ -520,7 +445,7 @@ impl Harness<'_> {
             }
             "callService" => {
                 // As another plugin would: the provider's own grant, as this person.
-                let ctx = self.person(&arg(0)).await;
+                let ctx = self.sb.person(&arg(0)).await;
                 let key = text(1);
                 if self.sb.manager.registry().provider_of(&key).as_deref() != Some(plugin) {
                     return Err(HostError::new(
@@ -626,155 +551,6 @@ impl Harness<'_> {
             m => Err(HostError::new("NotFound", format!("t.{m} doesn't exist"))),
         }
     }
-
-    async fn request(
-        &self,
-        who: &Value,
-        method: &str,
-        path: &str,
-        opts: &Value,
-    ) -> Result<Value, HostError> {
-        let method = method.to_uppercase();
-        let (path, query) = match path.split_once('?') {
-            Some((p, q)) => (p.to_string(), q),
-            None => (path.to_string(), ""),
-        };
-        let query = query
-            .split('&')
-            .filter_map(|kv| {
-                kv.split_once('=')
-                    .map(|(k, v)| (k.to_string(), v.to_string()))
-            })
-            .collect();
-        let namespace = self.plugin.manifest.namespace();
-        let Some((route, params)) = self.sb.manager.registry().route(namespace, &method, &path)
-        else {
-            return Ok(
-                json!({ "status": 404, "headers": {}, "body": { "error": "No such plugin route" } }),
-            );
-        };
-        let mut headers: Vec<(String, Vec<u8>)> = opts["headers"]
-            .as_object()
-            .map(|h| {
-                h.iter()
-                    .map(|(k, v)| {
-                        (
-                            k.clone(),
-                            v.as_str().unwrap_or_default().as_bytes().to_vec(),
-                        )
-                    })
-                    .collect()
-            })
-            .unwrap_or_default();
-        let body = match &opts["body"] {
-            Value::Null => Vec::new(),
-            Value::String(s) => s.clone().into_bytes(),
-            other => {
-                if !headers
-                    .iter()
-                    .any(|(k, _)| k.eq_ignore_ascii_case("content-type"))
-                {
-                    headers.push(("content-type".into(), b"application/json".to_vec()));
-                }
-                other.to_string().into_bytes()
-            }
-        };
-        let person = match route.public {
-            true => None,
-            false => Some(self.person(who).await),
-        };
-        let req = crate::http::request(crate::http::Incoming {
-            method: &method,
-            path: &path,
-            user: person.as_ref().map(|p| p.user.as_str()),
-            params,
-            query,
-            headers,
-            body: &body,
-        });
-        let ctx = match &person {
-            Some(p) => serve::acting_for(p, &self.plugin),
-            None => serve::service_user(
-                &RequestContext::system(self.sb.pool.clone(), self.sb.registry.clone()),
-                &self.plugin,
-            ),
-        };
-        let env = CallEnv::new(
-            ctx,
-            self.sb.hooks.as_ref(),
-            Phase::Free,
-            self.plugin.clone(),
-            self.sb.manager.registry(),
-        );
-        let inv = Invocation::new(
-            route.handler.id,
-            vec![req],
-            Phase::Free.limits(Lane::Interactive),
-        );
-        let out = match serve::invoke(&mut Conn::Pool(&self.sb.pool), &env, Lane::Interactive, inv)
-            .await
-        {
-            Ok(v) => crate::http::response(v),
-            Err(e) => {
-                crate::http::response(json!({ "status": 500, "body": { "error": e.to_string() } }))
-            }
-        };
-        let mut headers: Map<String, Value> = out
-            .headers
-            .into_iter()
-            .map(|(k, v)| (k, json!(v)))
-            .collect();
-        if let Some(ct) = out.content_type {
-            headers.insert("content-type".into(), json!(ct));
-        }
-        let body = match out.content_type {
-            Some("application/json") => serde_json::from_slice(&out.body).unwrap_or(Value::Null),
-            _ if out.body.is_empty() => Value::Null,
-            _ => json!(String::from_utf8_lossy(&out.body)),
-        };
-        Ok(json!({ "status": out.status, "headers": headers, "body": body }))
-    }
-
-    /// Move the clock minute by minute, running due schedules; make queued
-    /// jobs that long older; then run every job that is due (and the
-    /// after_commit deliveries those make). Returns how many jobs ran.
-    async fn advance(&self, duration: &str) -> Result<usize, HostError> {
-        let by = parse_duration(duration)?;
-        let fail = |e: String| HostError::new("Error", e);
-        let mut left = by;
-        while left > chrono::Duration::zero() {
-            let step = left.min(chrono::Duration::minutes(1));
-            self.sb.clock.advance(step);
-            left -= step;
-            self.sb
-                .scheduler
-                .tick()
-                .await
-                .map_err(|e| fail(e.to_string()))?;
-        }
-        sqlx::query("UPDATE \"__job_queue\" SET run_at = run_at - make_interval(secs => $1) WHERE status = 'queued'")
-            .bind(by.num_seconds() as f64)
-            .execute(&self.sb.pool)
-            .await
-            .map_err(|e| fail(e.to_string()))?;
-        let mut ran = 0;
-        for _ in 0..1000 {
-            outbox::dispatch_pending(&self.sb.pool, self.sb.jobs.as_ref(), 100)
-                .await
-                .map_err(|e| fail(e.to_string()))?;
-            match self
-                .sb
-                .worker
-                .run_one()
-                .await
-                .map_err(|e| fail(e.to_string()))?
-            {
-                true => ran += 1,
-                false => break,
-            }
-        }
-        Ok(ran)
-    }
 }
 
 /// `{ status, headers, body }` from a test, as a mock response.
@@ -804,60 +580,5 @@ fn mock_response(r: Value) -> crate::outbound::Response {
         status: r["status"].as_u64().unwrap_or(200) as u16,
         headers,
         body,
-    }
-}
-
-fn parse_duration(text: &str) -> Result<chrono::Duration, HostError> {
-    let bad = || {
-        HostError::new(
-            "TypeError",
-            format!("t.advance: '{text}' must be like \"30s\", \"15m\", \"2h\" or \"1d\""),
-        )
-    };
-    let (n, unit) = text.split_at(text.len().saturating_sub(1));
-    let n: i64 = n.parse().map_err(|_| bad())?;
-    let d = match unit {
-        "s" => chrono::Duration::seconds(n),
-        "m" => chrono::Duration::minutes(n),
-        "h" => chrono::Duration::hours(n),
-        "d" => chrono::Duration::days(n),
-        _ => return Err(bad()),
-    };
-    match d > chrono::Duration::zero() && d <= chrono::Duration::days(31) {
-        true => Ok(d),
-        false => Err(bad()),
-    }
-}
-
-fn hook_event(name: &str) -> Result<HookEvent, HostError> {
-    Ok(match name {
-        "before_insert" => HookEvent::BeforeInsert,
-        "before_save" => HookEvent::BeforeSave,
-        "validate" => HookEvent::Validate,
-        "before_submit" => HookEvent::BeforeSubmit,
-        "before_cancel" => HookEvent::BeforeCancel,
-        "after_save" => HookEvent::AfterSave,
-        "on_submit" => HookEvent::OnSubmit,
-        "on_cancel" => HookEvent::OnCancel,
-        "after_commit" => {
-            return Err(HostError::new(
-                "TypeError",
-                "t.fire can't run after_commit hooks; save with t.insert, then t.advance(\"1m\")",
-            ))
-        }
-        other => {
-            return Err(HostError::new(
-                "TypeError",
-                format!("t.fire: '{other}' is not a hook event"),
-            ))
-        }
-    })
-}
-
-/// A test sees the real message, internal errors included.
-fn error(e: LoomError) -> HostError {
-    match e {
-        LoomError::Database(_) | LoomError::Internal(_) => HostError::new("Error", e.to_string()),
-        other => serve::host_error(other),
     }
 }

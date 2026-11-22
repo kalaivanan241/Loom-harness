@@ -213,6 +213,68 @@ impl Session {
     }
 }
 
+/// Something to make happen in a session's sandbox.
+#[derive(Debug, Clone, serde::Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum Simulation {
+    /// Run the hooks for one event on a document, without saving.
+    Event {
+        doctype: String,
+        event: String,
+        #[serde(default)]
+        doc: Value,
+        #[serde(default, rename = "as")]
+        who: Value,
+    },
+    /// Save a new document, with every hook.
+    Insert {
+        doctype: String,
+        doc: Value,
+        #[serde(default, rename = "as")]
+        who: Value,
+    },
+    /// Change a document, with every hook.
+    Update {
+        doctype: String,
+        name: String,
+        changes: Value,
+        #[serde(default, rename = "as")]
+        who: Value,
+    },
+    /// Call one of the plugin's routes (a webhook payload, say).
+    Route {
+        method: String,
+        path: String,
+        #[serde(default)]
+        body: Value,
+        #[serde(default)]
+        headers: Value,
+        #[serde(default, rename = "as")]
+        who: Value,
+    },
+    /// Run one of the plugin's job handlers now.
+    Job {
+        name: String,
+        #[serde(default)]
+        payload: Value,
+    },
+    /// Move the clock on ("30m", "2h", "1d"): due schedules and queued jobs run.
+    Time { advance: String },
+}
+
+impl Simulation {
+    fn kind(&self) -> &'static str {
+        match self {
+            Simulation::Event { .. } => "event",
+            Simulation::Insert { .. } => "insert",
+            Simulation::Update { .. } => "update",
+            Simulation::Route { .. } => "route",
+            Simulation::Job { .. } => "job",
+            Simulation::Time { .. } => "time",
+        }
+    }
+}
+
 pub struct Studio {
     site: PgPool,
     registry: Arc<DocTypeRegistry>,
@@ -741,6 +803,120 @@ impl Studio {
         .await;
         *session.last_tests.lock().await = Some(report.clone());
         Ok(report)
+    }
+
+    /// Make `sim` happen in the sandbox: its result, and the host calls the
+    /// plugin made meanwhile (with their permission checks).
+    pub async fn simulate(
+        &self,
+        id: &str,
+        user: &str,
+        sim: Simulation,
+    ) -> Result<Value, StudioError> {
+        let session = self.session(id, user).await?;
+        let sb = &session.sandbox;
+        let plugin = match session.plugin() {
+            Some(name) => sb.manager.active(&name).await,
+            None => None,
+        };
+        let needs_plugin = || {
+            plugin.clone().ok_or_else(|| {
+                StudioError::Refused("no plugin is loaded: build and load it first".into())
+            })
+        };
+        let recorder = plugin.as_ref().and_then(|p| p.recorder.clone());
+        let before = recorder.as_ref().map(|r| r.traced_count()).unwrap_or(0);
+        let host = |e: crate::error::HostError| format!("{}: {}", e.name, e.message);
+        let kind = sim.kind();
+        let meta = |doctype: &str| {
+            let registry = sb.registry.clone();
+            let doctype = doctype.to_string();
+            async move {
+                registry
+                    .get_meta(&doctype)
+                    .await
+                    .map_err(|e| StudioError::Refused(e.to_string()))
+            }
+        };
+        let out: Result<Value, String> = match sim {
+            Simulation::Event {
+                doctype,
+                event,
+                doc,
+                who,
+            } => sb.fire(&who, &doctype, &event, doc).await.map_err(host),
+            Simulation::Insert { doctype, doc, who } => {
+                let meta = meta(&doctype).await?;
+                let ctx = sb.person(&who).await;
+                let mut doc = doc;
+                loom_core::doctype::controller::insert(&ctx, &meta, &mut doc, sb.hooks.as_ref())
+                    .await
+                    .map_err(|e| e.to_string())
+            }
+            Simulation::Update {
+                doctype,
+                name,
+                changes,
+                who,
+            } => {
+                let meta = meta(&doctype).await?;
+                let ctx = sb.person(&who).await;
+                let mut changes = changes;
+                loom_core::doctype::controller::update(
+                    &ctx,
+                    &meta,
+                    &name,
+                    &mut changes,
+                    sb.hooks.as_ref(),
+                )
+                .await
+                .map_err(|e| e.to_string())
+            }
+            Simulation::Route {
+                method,
+                path,
+                body,
+                headers,
+                who,
+            } => {
+                let p = needs_plugin()?;
+                sb.request(
+                    &p,
+                    &who,
+                    &method,
+                    &path,
+                    &json!({ "body": body, "headers": headers }),
+                )
+                .await
+                .map_err(host)
+            }
+            Simulation::Job { name, payload } => {
+                let p = needs_plugin()?;
+                sb.run_job(&p, &name, payload).await.map_err(host)
+            }
+            Simulation::Time { advance } => sb
+                .advance(&advance)
+                .await
+                .map(|ran| json!({ "jobs_ran": ran, "now": loom_queue::Clock::now(sb.clock.as_ref()) }))
+                .map_err(host),
+        };
+        let calls = recorder.map(|r| r.trace_since(before)).unwrap_or_default();
+        let (ok, value) = match out {
+            Ok(v) => (true, json!({ "ok": true, "result": v, "calls": calls })),
+            Err(e) => (
+                false,
+                json!({ "ok": false, "error": session.scrub(&e), "calls": calls }),
+            ),
+        };
+        audit(
+            &self.site,
+            id,
+            user,
+            "simulate",
+            json!({ "kind": kind, "ok": ok }),
+        )
+        .await;
+        Ok(value)
     }
 
     /// Session `id`'s audit log, oldest first.

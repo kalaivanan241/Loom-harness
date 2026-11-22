@@ -191,3 +191,149 @@ async fn a_loaded_plugin_is_inspected_with_its_calls_and_their_permission_checks
     );
     studio.close(&id, "Administrator").await.unwrap();
 }
+
+const SIM_MANIFEST: &str = r#"{
+  "name": "sims", "version": "0.1.0", "title": "Sims", "loom_api": "^1", "namespace": "sims",
+  "requires": ["docs@1", "hooks@1", "api@1", "queue@1", "scheduler@1"],
+  "permissions": ["doc:read:Studio Invoice", "doc:write:Studio Invoice", "api:auth:/webhook"]
+}"#;
+
+const SIM_SERVER: &str = r#"import { definePlugin } from "@loom/plugin-sdk";
+export default definePlugin({
+  setup(ctx) {
+    ctx.hooks.on("Studio Invoice", "before_save", async (doc) => {
+      if (Number(doc.amount) < 0) throw new Error("amount can't be negative");
+      return { amount: Math.round(Number(doc.amount)) };
+    });
+    ctx.api.post("/webhook", async (req) => ({ status: 202, body: { got: JSON.parse(req.body ?? "null") } }));
+    ctx.queue.handle("double", async (n: number) => n * 2);
+    ctx.scheduler.every("tick", "1h", async () => { await ctx.log.info("tick"); });
+  },
+});
+"#;
+
+#[tokio::test]
+async fn simulators_drive_the_loaded_plugin() {
+    skip_without_db!();
+    if !Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../packages/plugin-builder/node_modules/esbuild")
+        .exists()
+    {
+        eprintln!("Skipping: run npm ci in packages/plugin-builder");
+        return;
+    }
+    use loom_plugin::studio::Simulation;
+    let (db, registry) = TestDb::with_doctypes(metas()).await;
+    let studio = Studio::new(
+        db.pool.clone(),
+        registry,
+        StudioConfig {
+            sample_rows: 2,
+            ..StudioConfig::default()
+        },
+    );
+    let id = studio
+        .open("Administrator", OpenOptions::default())
+        .await
+        .unwrap();
+    let sim = |v: Value| -> Simulation { serde_json::from_value(v).unwrap() };
+    // Nothing loaded: a job can't run.
+    let err = studio
+        .simulate(
+            &id,
+            "Administrator",
+            sim(json!({ "kind": "job", "name": "double" })),
+        )
+        .await
+        .unwrap_err();
+    assert!(err.to_string().contains("no plugin is loaded"), "{err}");
+
+    for (path, content) in [("plugin.json", SIM_MANIFEST), ("src/server.ts", SIM_SERVER)] {
+        workspace::write(&db.pool, &id, "Administrator", path, content)
+            .await
+            .unwrap();
+    }
+    assert_eq!(
+        studio.build(&id, "Administrator").await.unwrap()["ok"],
+        true
+    );
+    assert_eq!(
+        studio.load(&id, "Administrator").await.unwrap()["loaded"],
+        true
+    );
+    let session = studio.session(&id, "Administrator").await.unwrap();
+    let customer: String = sqlx::query_scalar(&format!(
+        "SELECT id FROM {} LIMIT 1",
+        loom_core::ident::quote_ident(&loom_core::doctype::doctype_table_name("Studio Customer"))
+    ))
+    .fetch_one(&session.sandbox.pool)
+    .await
+    .unwrap();
+    drop(session);
+    let run = |v: Value| {
+        let studio = &studio;
+        let id = id.clone();
+        async move { studio.simulate(&id, "Administrator", sim(v)).await.unwrap() }
+    };
+
+    // An event: the hook's changes, nothing saved.
+    let out = run(json!({ "kind": "event", "doctype": "Studio Invoice", "event": "before_save", "doc": { "amount": 12.6 } })).await;
+    assert_eq!(out["ok"], true, "{out}");
+    assert_eq!(out["result"]["amount"], 13);
+    let out = run(json!({ "kind": "event", "doctype": "Studio Invoice", "event": "before_save", "doc": { "amount": -1 } })).await;
+    assert_eq!(out["ok"], false);
+    assert!(
+        out["error"]
+            .as_str()
+            .unwrap()
+            .contains("amount can't be negative"),
+        "{out}"
+    );
+
+    // A save goes through every hook.
+    let out = run(json!({ "kind": "insert", "doctype": "Studio Invoice", "doc": { "customer": customer, "amount": 99.4 } })).await;
+    assert_eq!(out["ok"], true, "{out}");
+    assert_eq!(out["result"]["amount"], "99.00");
+    let name = out["result"]["id"].as_str().unwrap().to_string();
+    let out = run(json!({ "kind": "update", "doctype": "Studio Invoice", "name": name, "changes": { "amount": 10.7 } })).await;
+    assert_eq!(out["result"]["amount"], "11.00", "{out}");
+
+    // A webhook payload, a job, the clock.
+    let out = run(json!({ "kind": "route", "method": "POST", "path": "/webhook", "body": { "event": "paid" } })).await;
+    assert_eq!(out["result"]["status"], 202, "{out}");
+    assert_eq!(out["result"]["body"], json!({ "got": { "event": "paid" } }));
+    let out = run(json!({ "kind": "job", "name": "double", "payload": 21 })).await;
+    assert_eq!(out["result"], 42, "{out}");
+    let out = run(json!({ "kind": "time", "advance": "3h" })).await;
+    assert_eq!(out["ok"], true, "{out}");
+    assert_eq!(
+        out["calls"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|c| c["call"] == "log.info")
+            .count(),
+        3,
+        "{out}"
+    );
+    let i = studio.inspect(&id, "Administrator").await.unwrap();
+    assert_eq!(
+        i["logs"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|l| l["message"] == "tick")
+            .count(),
+        3
+    );
+
+    let sims: Vec<Value> = studio
+        .events(&id)
+        .await
+        .unwrap()
+        .into_iter()
+        .filter(|e| e["kind"] == "simulate")
+        .collect();
+    assert_eq!(sims.len(), 7);
+    studio.close(&id, "Administrator").await.unwrap();
+}

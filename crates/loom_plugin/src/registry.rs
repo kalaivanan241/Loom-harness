@@ -130,6 +130,8 @@ pub struct Recorder {
     handlers: std::sync::Mutex<std::collections::BTreeSet<u32>>,
     /// The latest host calls with their outcomes (Studio's inspector).
     trace: std::sync::Mutex<std::collections::VecDeque<Value>>,
+    /// Every host call traced so far, including those the trace dropped.
+    traced: std::sync::atomic::AtomicU64,
 }
 
 /// Host calls kept in a recorder's trace.
@@ -175,6 +177,21 @@ impl Recorder {
             trace.pop_front();
         }
         trace.push_back(entry);
+        self.traced
+            .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    }
+
+    /// How many host calls have been traced.
+    pub fn traced_count(&self) -> u64 {
+        self.traced.load(std::sync::atomic::Ordering::Relaxed)
+    }
+
+    /// The host calls traced after the first `count` (those still kept).
+    pub fn trace_since(&self, count: u64) -> Vec<Value> {
+        let trace = self.trace.lock().unwrap_or_else(|e| e.into_inner());
+        let total = self.traced.load(std::sync::atomic::Ordering::Relaxed);
+        let new = total.saturating_sub(count).min(trace.len() as u64) as usize;
+        trace.iter().skip(trace.len() - new).cloned().collect()
     }
 
     /// The latest host calls, oldest first.
