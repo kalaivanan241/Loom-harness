@@ -243,6 +243,30 @@ async fn a_plugin_that_keeps_failing_is_disabled_and_the_admins_are_told() {
             ),
         ]
     );
+    // By email too, from the core: to each manager with an address
+    // (Administrator has none), not counted as any plugin's email.
+    let emails: Vec<(Option<String>, Value, String, String)> = sqlx::query_as(
+        "SELECT plugin, recipients, subject, text_body FROM \"__email_queue\" ORDER BY id",
+    )
+    .fetch_all(&s.db.pool)
+    .await
+    .unwrap();
+    assert_eq!(emails.len(), 1, "{emails:?}");
+    let (plugin, recipients, subject, text) = &emails[0];
+    assert_eq!(plugin, &None);
+    assert_eq!(recipients["to"], json!(["ops@example.com"]));
+    assert_eq!(subject, "The flaky plugin was disabled");
+    assert!(
+        text.contains("upstream said no") && text.contains("/app/plugins/flaky"),
+        "{text}"
+    );
+    let deliveries: i64 =
+        sqlx::query_scalar("SELECT COUNT(*) FROM \"__job_queue\" WHERE method = 'email:deliver'")
+            .fetch_one(&s.db.pool)
+            .await
+            .unwrap();
+    assert_eq!(deliveries, 1);
+
     let audit: String = sqlx::query_scalar(
         "SELECT action FROM \"__plugin_audit\" WHERE plugin = 'flaky' ORDER BY id DESC LIMIT 1",
     )

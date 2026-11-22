@@ -1,7 +1,8 @@
 //! The circuit breaker. Each process counts a plugin's failures (uncaught
 //! errors, limit hits, denied calls) in a sliding window; the first time it
 //! trips, the plugin is disabled for every process, with the reason and its
-//! last errors, an audit row and a notification to every System Manager.
+//! last errors, an audit row and a notification to every System Manager,
+//! in the desk and by email.
 
 use std::collections::VecDeque;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -124,6 +125,25 @@ pub async fn trip(
         .bind(format!("/app/plugins/{plugin}"))
         .execute(&mut *tx)
         .await?;
+    }
+    // And by email, from the core (not through a notify channel, which may
+    // be the plugin that just failed). Administrator has no address.
+    let email = loom_queue::email::Email {
+        to: Vec::new(),
+        subject: subject.clone(),
+        text: Some(format!(
+            "{message}\n\nIt is at /app/plugins/{plugin} in the desk."
+        )),
+        ..Default::default()
+    };
+    for user in managers.iter().filter(|u| u.contains('@')) {
+        let one = loom_queue::email::Email {
+            to: vec![user.clone()],
+            ..email.clone()
+        };
+        if let Err(e) = loom_queue::email::queue_in(&mut tx, &one, None, "system").await {
+            tracing::warn!(plugin, "the circuit breaker couldn't email {user}: {e}");
+        }
     }
     sqlx::query("SELECT pg_notify('loom_plugins_changed', $1)")
         .bind(plugin)
