@@ -7,6 +7,7 @@ pub mod customize;
 pub mod doctype;
 pub mod method;
 pub mod plugin;
+pub mod plugins_admin;
 pub mod resource;
 pub mod settings;
 pub mod upload;

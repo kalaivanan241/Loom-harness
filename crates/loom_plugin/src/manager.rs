@@ -12,6 +12,7 @@ use serde_json::{json, Value};
 use sqlx::PgPool;
 
 use crate::bindings::PluginBindings;
+use crate::breaker::{Breaker, BreakerConfig};
 use crate::limits::{InvocationLimits, RuntimeLimits};
 use crate::manifest::ValidManifest;
 use crate::pool::Lane;
@@ -29,6 +30,7 @@ pub struct ManagerConfig {
     pub drain: Duration,
     /// The site's encryption key, for `ctx.secrets`.
     pub secret_key: Option<Arc<SecretKey>>,
+    pub breaker: BreakerConfig,
 }
 
 impl Default for ManagerConfig {
@@ -38,6 +40,7 @@ impl Default for ManagerConfig {
             limits: RuntimeLimits::default(),
             drain: Duration::from_secs(10),
             secret_key: None,
+            breaker: BreakerConfig::default(),
         }
     }
 }
@@ -595,6 +598,7 @@ impl PluginManager {
             owned_doctypes: p.owned.clone(),
             registrations: bindings.registrations().unwrap_or_default(),
             secret_key: self.config.secret_key.clone(),
+            breaker: Arc::new(Breaker::new(self.config.breaker)),
             pool,
         });
         let regs = &active.registrations;

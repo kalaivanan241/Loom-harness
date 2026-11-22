@@ -163,6 +163,34 @@ fn parse_roles_json(val: &Value) -> Vec<String> {
     }
 }
 
+/// Every enabled user with `role`, and Administrator.
+pub async fn users_with_role(pool: &PgPool, role: &str) -> Vec<String> {
+    let user_table = crate::doctype::doctype_table_name("User");
+    let sql = format!(
+        "SELECT id, roles_json FROM {} WHERE enabled = true",
+        crate::ident::quote_ident(&user_table)
+    );
+    let mut rows: Vec<(String, Value)> = sqlx::query_as(&sql)
+        .fetch_all(pool)
+        .await
+        .unwrap_or_default();
+    let legacy: Vec<(String, Value)> =
+        sqlx::query_as("SELECT email, roles FROM \"__user\" WHERE enabled = TRUE")
+            .fetch_all(pool)
+            .await
+            .unwrap_or_default();
+    rows.extend(legacy);
+    let mut users: Vec<String> = rows
+        .into_iter()
+        .filter(|(_, roles)| parse_roles_json(roles).iter().any(|r| r == role))
+        .map(|(user, _)| user)
+        .collect();
+    users.push("Administrator".into());
+    users.sort();
+    users.dedup();
+    users
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

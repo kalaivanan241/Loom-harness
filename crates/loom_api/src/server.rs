@@ -74,6 +74,28 @@ pub fn spawn_meta_listener(state: AppState) {
     });
 }
 
+/// Forward `NOTIFY loom_notification` (a plugin disabled by the circuit
+/// breaker, from any process) to the people it names, as a realtime toast.
+pub fn spawn_notification_listener(state: AppState) {
+    tokio::spawn(async move {
+        loop {
+            match sqlx::postgres::PgListener::connect_with(&state.pool).await {
+                Ok(mut listener) => {
+                    if listener.listen("loom_notification").await.is_ok() {
+                        while let Ok(n) = listener.recv().await {
+                            if let Ok(data) = serde_json::from_str(n.payload()) {
+                                state.realtime.publish("notification", data);
+                            }
+                        }
+                    }
+                }
+                Err(e) => tracing::warn!("notification listener: {}", e),
+            }
+            tokio::time::sleep(std::time::Duration::from_secs(5)).await;
+        }
+    });
+}
+
 /// Build the Axum router with all API routes.
 pub fn build_router(state: AppState, frontend_dir: Option<String>) -> Router {
     // Build auth middleware that captures state
@@ -195,6 +217,22 @@ pub fn build_router(state: AppState, frontend_dir: Option<String>) -> Router {
         .route("/api/sidebar", get(settings::get_sidebar))
         // Plugin pages
         .route("/api/plugins/pages", get(settings::get_plugin_pages))
+        // Plugin administration (System Managers)
+        .route("/api/plugins", get(routes::plugins_admin::list))
+        .route(
+            "/api/plugins/packages",
+            post(routes::plugins_admin::upload).layer(axum::extract::DefaultBodyLimit::max(
+                loom_plugin::package::MAX_PACKAGE_BYTES,
+            )),
+        )
+        .route(
+            "/api/plugins/:name/disable",
+            post(routes::plugins_admin::disable),
+        )
+        .route(
+            "/api/plugins/:name/settings",
+            put(routes::plugins_admin::save_settings),
+        )
         // Role Permission Manager
         .route(
             "/api/role-permission/:doctype",

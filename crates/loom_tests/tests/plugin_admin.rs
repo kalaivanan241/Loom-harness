@@ -1,0 +1,303 @@
+//! Acceptance test 6 (a plugin that keeps failing is disabled and the
+//! admins are told), and the plugin admin API: upload, list, disable at
+//! once, settings.
+
+use std::collections::BTreeMap;
+use std::sync::Arc;
+use std::time::Duration;
+
+use axum::body::Body;
+use axum::http::{Request, StatusCode};
+use http_body_util::BodyExt;
+use tower::ServiceExt;
+
+use loom_api::realtime::RealtimeHub;
+use loom_api::server::{build_router, AppState};
+use loom_api::AppCache;
+use loom_core::changeset::{self, ChangesetOp};
+use loom_core::doctype::meta::Meta;
+use loom_core::doctype::RhaiHookRunner;
+use loom_core::script::{create_engine, ScriptCache};
+use loom_plugin::breaker::BreakerConfig;
+use loom_plugin::hook_runner::CompositeHookRunner;
+use loom_plugin::manager::{ManagerConfig, PluginManager};
+use loom_plugin::{package, HostConfig, PluginHost};
+use loom_tests::*;
+use serde_json::{json, Value};
+
+const FLAKY: &str = r#"
+export default {
+  setup(ctx) {
+    ctx.api.get("/work", () => { throw new Error("upstream said no"); }, { auth: "public" });
+    ctx.api.get("/greeting", () => ({ greeting: ctx.settings.greeting ?? null }), { auth: "public" });
+  },
+};
+"#;
+
+fn flaky_package() -> Vec<u8> {
+    let manifest = json!({
+        "name": "flaky", "version": "1.0.0", "title": "Flaky", "loom_api": "^1", "namespace": "flaky",
+        "requires": ["api@1"],
+        "permissions": ["api:public:/work", "api:public:/greeting"],
+    });
+    package::write(&BTreeMap::from([
+        ("plugin.json".to_string(), manifest.to_string().into_bytes()),
+        ("dist/server.js".to_string(), FLAKY.as_bytes().to_vec()),
+    ]))
+}
+
+struct Site {
+    db: TestDb,
+    registry: Arc<loom_core::doctype::DocTypeRegistry>,
+    app: axum::Router,
+    plugins: Arc<PluginManager>,
+    cookie: String,
+}
+
+async fn site() -> Site {
+    loom_plugin::register_changeset_ops();
+    let (db, registry) =
+        TestDb::with_doctypes(vec![Meta::doctype_meta(), changeset::changeset_meta()]).await;
+    sqlx::query("INSERT INTO \"__user\" (email, password_hash, roles) VALUES ('ops@example.com', '-', '[\"System Manager\"]')")
+        .execute(&db.pool)
+        .await
+        .unwrap();
+    let host = Arc::new(PluginHost::new(HostConfig::default()).unwrap());
+    let config = ManagerConfig {
+        breaker: BreakerConfig {
+            failures: 3,
+            window: Duration::from_secs(300),
+        },
+        ..ManagerConfig::default()
+    };
+    let plugins = Arc::new(PluginManager::new(host, db.pool.clone(), config));
+    let rhai = RhaiHookRunner::new(Arc::new(create_engine()), ScriptCache::new());
+    let state = AppState {
+        pool: db.pool.clone(),
+        registry: registry.clone(),
+        hook_runner: Arc::new(CompositeHookRunner::new(
+            Arc::new(rhai),
+            plugins.registry().clone(),
+        )),
+        plugins: Some(plugins.clone()),
+        realtime: RealtimeHub::new(),
+        cache: AppCache::new(),
+        assistant: Arc::new(loom_api::assistant::Assistant::disabled("tests")),
+    };
+    let app = build_router(state, None);
+    let res = app
+        .clone()
+        .oneshot(
+            Request::post("/api/auth/login")
+                .header("content-type", "application/json")
+                .body(Body::from(
+                    json!({ "email": "Administrator", "password": "admin" }).to_string(),
+                ))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    let cookie = res.headers()["set-cookie"]
+        .to_str()
+        .unwrap()
+        .split(';')
+        .next()
+        .unwrap()
+        .to_string();
+    Site {
+        db,
+        registry,
+        app,
+        plugins,
+        cookie,
+    }
+}
+
+impl Site {
+    async fn send(&self, req: Request<Body>) -> (StatusCode, Value) {
+        let res = self.app.clone().oneshot(req).await.unwrap();
+        let status = res.status();
+        let bytes = res.into_body().collect().await.unwrap().to_bytes();
+        (
+            status,
+            serde_json::from_slice(&bytes).unwrap_or(Value::Null),
+        )
+    }
+
+    async fn get(&self, uri: &str) -> (StatusCode, Value) {
+        self.send(
+            Request::get(uri)
+                .header("cookie", &self.cookie)
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+    }
+
+    /// Upload through the API, then install with a changeset.
+    async fn install_flaky(&self) {
+        let req = Request::post("/api/plugins/packages")
+            .header("cookie", &self.cookie)
+            .body(Body::from(flaky_package()))
+            .unwrap();
+        let (status, out) = self.send(req).await;
+        assert_eq!(status, StatusCode::CREATED, "{out}");
+        assert_eq!(
+            out["permissions"][0]["description"],
+            "Receive requests from anyone, without signing in, at /greeting"
+        );
+        let admin = system_ctx(&self.db.pool, self.registry.clone());
+        let mut conn = self.db.pool.acquire().await.unwrap();
+        let cs = changeset::create(&mut conn, &admin, "flaky", None)
+            .await
+            .unwrap();
+        let op = ChangesetOp::InstallPlugin {
+            package: out["sha256"].as_str().unwrap().into(),
+            approve_permissions: vec!["api:public:/work".into(), "api:public:/greeting".into()],
+        };
+        changeset::set_operations(&mut conn, &admin, &cs.name, vec![op])
+            .await
+            .unwrap();
+        changeset::approve(&mut conn, &admin, &cs.name)
+            .await
+            .unwrap();
+        let mut tx = self.db.pool.begin().await.unwrap();
+        changeset::apply(&mut tx, &admin, &cs.name, false, false)
+            .await
+            .unwrap();
+        tx.commit().await.unwrap();
+        self.plugins.sync().await.unwrap();
+        assert!(self.plugins.active("flaky").await.is_some());
+    }
+
+    async fn state(&self) -> (String, Option<String>, Value) {
+        sqlx::query_as(
+            "SELECT state, disabled_reason, last_errors FROM \"__plugin\" WHERE name = 'flaky'",
+        )
+        .fetch_one(&self.db.pool)
+        .await
+        .unwrap()
+    }
+}
+
+#[tokio::test]
+async fn a_plugin_that_keeps_failing_is_disabled_and_the_admins_are_told() {
+    skip_without_db!();
+    let s = site().await;
+    s.install_flaky().await;
+    for _ in 0..3 {
+        let (status, _) = s.get("/api/public/flaky/work").await;
+        assert_eq!(status, StatusCode::INTERNAL_SERVER_ERROR);
+    }
+    let mut disabled = None;
+    for _ in 0..200 {
+        let row = s.state().await;
+        if row.0 == "disabled" {
+            disabled = Some(row);
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    let (_, reason, errors) = disabled.expect("the breaker disabled the plugin");
+    assert_eq!(
+        reason.as_deref(),
+        Some("circuit breaker: 3 failures in 5 minutes")
+    );
+    assert!(
+        errors[0].as_str().unwrap().contains("upstream said no"),
+        "{errors}"
+    );
+
+    let told: Vec<(String, String)> =
+        sqlx::query_as("SELECT user_email, subject FROM \"__notification\" ORDER BY user_email")
+            .fetch_all(&s.db.pool)
+            .await
+            .unwrap();
+    assert_eq!(
+        told,
+        [
+            (
+                "Administrator".to_string(),
+                "The flaky plugin was disabled".to_string()
+            ),
+            (
+                "ops@example.com".to_string(),
+                "The flaky plugin was disabled".to_string()
+            ),
+        ]
+    );
+    let audit: String = sqlx::query_scalar(
+        "SELECT action FROM \"__plugin_audit\" WHERE plugin = 'flaky' ORDER BY id DESC LIMIT 1",
+    )
+    .fetch_one(&s.db.pool)
+    .await
+    .unwrap();
+    assert_eq!(audit, "circuit_breaker");
+
+    // Every process stops it.
+    s.plugins.sync().await.unwrap();
+    assert!(s.plugins.active("flaky").await.is_none());
+    assert_eq!(
+        s.get("/api/public/flaky/work").await.0,
+        StatusCode::NOT_FOUND
+    );
+    let (_, list) = s.get("/api/plugins").await;
+    assert_eq!(list["data"][0]["state"], "disabled");
+    assert_eq!(list["data"][0]["active"], false);
+}
+
+#[tokio::test]
+async fn admins_disable_at_once_and_change_settings() {
+    skip_without_db!();
+    let s = site().await;
+    let bad = Request::post("/api/plugins/packages")
+        .header("cookie", &s.cookie)
+        .body(Body::from("not a package"))
+        .unwrap();
+    let (status, out) = s.send(bad).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    assert!(
+        out["errors"][0]
+            .as_str()
+            .unwrap()
+            .contains("not a .loomplugin"),
+        "{out}"
+    );
+
+    s.install_flaky().await;
+    let settings = Request::put("/api/plugins/flaky/settings")
+        .header("cookie", &s.cookie)
+        .header("content-type", "application/json")
+        .body(Body::from(r#"{"greeting":"hello"}"#))
+        .unwrap();
+    assert_eq!(s.send(settings).await.0, StatusCode::OK);
+    assert_eq!(
+        s.get("/api/public/flaky/greeting").await.1,
+        json!({ "greeting": "hello" })
+    );
+
+    let disable = Request::post("/api/plugins/flaky/disable")
+        .header("cookie", &s.cookie)
+        .header("content-type", "application/json")
+        .body(Body::from(r#"{"reason":"incident 42"}"#))
+        .unwrap();
+    assert_eq!(s.send(disable).await.0, StatusCode::OK);
+    assert_eq!(
+        s.state().await.1.as_deref(),
+        Some("disabled by Administrator: incident 42")
+    );
+    assert!(s.plugins.active("flaky").await.is_none());
+    let actions: Vec<String> = sqlx::query_scalar(
+        "SELECT action FROM \"__plugin_audit\" WHERE plugin = 'flaky' ORDER BY id",
+    )
+    .fetch_all(&s.db.pool)
+    .await
+    .unwrap();
+    assert_eq!(actions, ["install", "settings", "disable"]);
+
+    // Without a session these are refused.
+    let anon = Request::post("/api/plugins/flaky/disable")
+        .body(Body::empty())
+        .unwrap();
+    assert_eq!(s.send(anon).await.0, StatusCode::UNAUTHORIZED);
+}

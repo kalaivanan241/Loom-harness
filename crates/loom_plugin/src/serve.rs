@@ -163,9 +163,25 @@ pub async fn invoke(
                     .unwrap_or_else(|_| {
                         Err(HostError::new("Timeout", "the invocation ran out of time"))
                     });
+                if let Err(e) = &out {
+                    if e.name == "PermissionDenied" {
+                        failed(
+                            &nested,
+                            format!(
+                                "{}.{}: {}",
+                                call.request.service, call.request.method, e.message
+                            ),
+                        );
+                    }
+                }
                 let _ = call.reply.send(out);
             }
             Event::Done(out) => {
+                if let Err(e) = &out {
+                    if !matches!(e, PluginError::Busy { .. } | PluginError::Closed) {
+                        failed(&nested, nested.scrub(&e.to_string()));
+                    }
+                }
                 return out.map_err(|e| match e {
                     PluginError::Thrown {
                         name,
@@ -177,9 +193,28 @@ pub async fn invoke(
                         stack: stack.map(|s| nested.scrub(&s)),
                     },
                     other => other,
-                })
+                });
             }
         }
+    }
+}
+
+/// Count a failure towards the plugin's circuit breaker; the first time it
+/// trips, disable the plugin everywhere (in the background: this may be
+/// inside a transaction that is about to roll back).
+fn failed(env: &CallEnv<'_>, error: String) {
+    let plugin = &env.plugin;
+    if let Some(errors) = plugin.breaker.record(&error) {
+        let (pool, name, config) = (
+            env.ctx.pool().clone(),
+            plugin.name().to_string(),
+            plugin.breaker.config(),
+        );
+        tokio::spawn(async move {
+            if let Err(e) = crate::breaker::trip(&pool, &name, config, errors).await {
+                tracing::error!(plugin = %name, "the circuit breaker could not disable it: {}", e);
+            }
+        });
     }
 }
 

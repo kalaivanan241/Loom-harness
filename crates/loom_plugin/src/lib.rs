@@ -10,7 +10,9 @@
 //! registrations are synchronous calls served by the pool's [`Bindings`];
 //! the functions it passes become handler ids that [`Invocation`]s name.
 
+pub mod admin;
 pub mod bindings;
+pub mod breaker;
 pub mod changeset_ops;
 mod error;
 pub mod helpers;

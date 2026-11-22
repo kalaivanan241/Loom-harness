@@ -90,6 +90,7 @@ pub struct ActivePlugin {
     pub registrations: Vec<Registration>,
     /// For `ctx.secrets`; `None` when the site has no encryption key.
     pub secret_key: Option<Arc<crate::secrets::SecretKey>>,
+    pub breaker: Arc<crate::breaker::Breaker>,
 }
 
 impl ActivePlugin {

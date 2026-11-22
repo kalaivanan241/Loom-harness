@@ -1,0 +1,97 @@
+//! What an admin does outside a changeset: disable a plugin at once (an
+//! incident, the one exception to "everything through a changeset") and
+//! change its settings. Both are audited and reach every process through
+//! `NOTIFY loom_plugins_changed`.
+
+use serde_json::{json, Value};
+use sqlx::PgPool;
+
+/// Disable `plugin` now. False if it isn't installed or is already off.
+pub async fn disable_now(
+    pool: &PgPool,
+    plugin: &str,
+    user: &str,
+    reason: &str,
+) -> sqlx::Result<bool> {
+    let why = match reason.trim() {
+        "" => format!("disabled by {user}"),
+        r => format!("disabled by {user}: {r}"),
+    };
+    let mut tx = pool.begin().await?;
+    let done = sqlx::query(
+        "UPDATE \"__plugin\" SET state = 'disabled', disabled_reason = $2, modified = NOW() \
+         WHERE name = $1 AND state = 'enabled'",
+    )
+    .bind(plugin)
+    .bind(&why)
+    .execute(&mut *tx)
+    .await?;
+    if done.rows_affected() == 0 {
+        return Ok(false);
+    }
+    audit(&mut tx, plugin, "disable", user, json!({ "reason": why })).await?;
+    tx.commit().await?;
+    Ok(true)
+}
+
+/// Replace `plugin`'s settings; every process runs its setup again with
+/// them. They must be an object; plugin code only reads them.
+pub async fn set_settings(
+    pool: &PgPool,
+    plugin: &str,
+    user: &str,
+    value: &Value,
+) -> Result<(), String> {
+    if !value.is_object() {
+        return Err("settings must be an object".into());
+    }
+    let db = |e: sqlx::Error| e.to_string();
+    let mut tx = pool.begin().await.map_err(db)?;
+    let exists: bool =
+        sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM \"__plugin\" WHERE name = $1)")
+            .bind(plugin)
+            .fetch_one(&mut *tx)
+            .await
+            .map_err(db)?;
+    if !exists {
+        return Err(format!("{plugin} is not installed"));
+    }
+    sqlx::query(
+        "INSERT INTO \"__plugin_settings\" (plugin, value) VALUES ($1, $2) \
+         ON CONFLICT (plugin) DO UPDATE SET value = EXCLUDED.value, modified = NOW()",
+    )
+    .bind(plugin)
+    .bind(value)
+    .execute(&mut *tx)
+    .await
+    .map_err(db)?;
+    let keys: Vec<&String> = value
+        .as_object()
+        .map(|o| o.keys().collect())
+        .unwrap_or_default();
+    audit(&mut tx, plugin, "settings", user, json!({ "keys": keys }))
+        .await
+        .map_err(db)?;
+    tx.commit().await.map_err(db)
+}
+
+async fn audit(
+    tx: &mut sqlx::PgConnection,
+    plugin: &str,
+    action: &str,
+    user: &str,
+    detail: Value,
+) -> sqlx::Result<()> {
+    sqlx::query("INSERT INTO \"__plugin_audit\" (plugin, action, user_email, detail) VALUES ($1, $2, $3, $4)")
+        .bind(plugin)
+        .bind(action)
+        .bind(user)
+        .bind(detail)
+        .execute(&mut *tx)
+        .await?;
+    sqlx::query("SELECT pg_notify('loom_plugins_changed', $1)")
+        .bind(plugin)
+        .execute(&mut *tx)
+        .await?;
+    Ok(())
+}

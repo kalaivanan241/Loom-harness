@@ -97,9 +97,13 @@ pub async fn ws_handler(
     ws.on_upgrade(move |socket| handle_socket(socket, state, user, roles))
 }
 
-/// Whether `user` may see `event`: document events only for DocTypes the
+/// Whether `user` may see `event`: one addressed to people (`for_users`)
+/// only if they are among them; document events only for DocTypes the
 /// user can read.
 async fn visible_to(state: &AppState, user: &str, roles: &[String], event: &RealtimeEvent) -> bool {
+    if let Some(users) = event.data.get("for_users").and_then(|v| v.as_array()) {
+        return users.iter().any(|u| u.as_str() == Some(user));
+    }
     let Some(doctype) = event.data.get("doctype").and_then(|v| v.as_str()) else {
         return true;
     };
