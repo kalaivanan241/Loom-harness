@@ -149,6 +149,23 @@ pub async fn run(args: ServeArgs) -> anyhow::Result<()> {
         }
     }
 
+    // Plugins run in their own executors; their hooks run after each
+    // DocType's script. Installed plugins are loaded once they are stored
+    // (P1 commit 7).
+    let rhai = hook_runner;
+    let plugin_host = Arc::new(loom_plugin::PluginHost::new(
+        loom_plugin::HostConfig::default(),
+    )?);
+    let plugins = Arc::new(loom_plugin::manager::PluginManager::new(
+        plugin_host,
+        pool.clone(),
+        loom_plugin::manager::ManagerConfig::default(),
+    ));
+    let hook_runner = Arc::new(loom_plugin::hook_runner::CompositeHookRunner::new(
+        rhai.clone(),
+        plugins.registry().clone(),
+    ));
+
     // Discover queues from app hooks.toml, always include "default"
     let mut queues: Vec<String> = vec!["default".to_string()];
     if apps_dir.exists() {
@@ -181,7 +198,7 @@ pub async fn run(args: ServeArgs) -> anyhow::Result<()> {
     // Start one worker per queue
     for queue_name in &queues {
         let worker = Worker::new(Arc::new(pool.clone()), registry.clone(), queue_name)
-            .with_hooks(hook_runner.clone());
+            .with_hooks(hook_runner.clone(), limits);
         tokio::spawn(async move { worker.run().await });
     }
     tracing::info!("Started workers for queues: {}", queues.join(", "));
@@ -196,17 +213,14 @@ pub async fn run(args: ServeArgs) -> anyhow::Result<()> {
         .and_then(|c| c.developer_mode)
         .unwrap_or(false)
     {
-        crate::file_watcher::start_watcher(
-            Arc::new(pool.clone()),
-            registry.clone(),
-            hook_runner.clone(),
-        );
+        crate::file_watcher::start_watcher(Arc::new(pool.clone()), registry.clone(), rhai.clone());
     }
 
     let state = AppState {
         pool,
         registry,
         hook_runner,
+        plugins: Some(plugins),
         realtime: RealtimeHub::new(),
         cache: AppCache::new(),
         assistant: Arc::new({

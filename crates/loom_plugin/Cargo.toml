@@ -6,6 +6,7 @@ rust-version.workspace = true
 license.workspace = true
 
 [dependencies]
+async-trait.workspace = true
 chrono.workspace = true
 hmac.workspace = true
 rand.workspace = true
@@ -13,7 +14,7 @@ rust_decimal.workspace = true
 sha2.workspace = true
 subtle.workspace = true
 loom_core.workspace = true
-loom_queue = { path = "../loom_queue" }
+loom_queue.workspace = true
 schemars.workspace = true
 semver.workspace = true
 rquickjs.workspace = true

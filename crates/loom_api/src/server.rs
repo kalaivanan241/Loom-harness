@@ -12,7 +12,9 @@ use sqlx::PgPool;
 use tower_http::services::ServeDir;
 use tower_http::trace::TraceLayer;
 
-use loom_core::doctype::{DocTypeRegistry, RhaiHookRunner};
+use loom_core::doctype::DocTypeRegistry;
+use loom_plugin::hook_runner::CompositeHookRunner;
+use loom_plugin::manager::PluginManager;
 
 use crate::cache::AppCache;
 use crate::middleware::{auth, security};
@@ -26,7 +28,11 @@ use crate::routes::{
 pub struct AppState {
     pub pool: PgPool,
     pub registry: Arc<DocTypeRegistry>,
-    pub hook_runner: Arc<RhaiHookRunner>,
+    /// Rhai scripts, then plugin hooks.
+    pub hook_runner: Arc<CompositeHookRunner>,
+    /// Installed plugins; `None` where plugins are not set up (tools,
+    /// most tests).
+    pub plugins: Option<Arc<PluginManager>>,
     pub realtime: RealtimeHub,
     pub cache: AppCache,
     pub assistant: Arc<crate::assistant::Assistant>,

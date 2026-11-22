@@ -6,6 +6,7 @@ rust-version.workspace = true
 
 [dependencies]
 loom_core.workspace = true
+loom_plugin.workspace = true
 loom_api.workspace = true
 loom_queue.workspace = true
 tokio.workspace = true

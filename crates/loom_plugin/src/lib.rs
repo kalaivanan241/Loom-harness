@@ -13,6 +13,7 @@
 pub mod bindings;
 mod error;
 pub mod helpers;
+pub mod hook_runner;
 mod limits;
 pub mod manager;
 pub mod manifest;

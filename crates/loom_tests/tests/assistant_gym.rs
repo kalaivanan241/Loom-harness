@@ -19,6 +19,7 @@ use loom_api::AppCache;
 use loom_core::changeset;
 use loom_core::doctype::{DocTypeRegistry, Meta, RhaiHookRunner};
 use loom_core::script::{create_engine, ScriptCache};
+use loom_plugin::hook_runner::CompositeHookRunner;
 
 const PROMPT: &str = "I run a small gym. Track members, membership plans and monthly payments. \
 Members can have one active plan. Show a dashboard of active members and revenue this month.";
@@ -47,10 +48,11 @@ async fn empty_site_with(configure: impl FnOnce(&mut Assistant)) -> Site {
     let state = AppState {
         pool: db.pool.clone(),
         registry: registry.clone(),
-        hook_runner: Arc::new(RhaiHookRunner::new(
+        hook_runner: Arc::new(CompositeHookRunner::without_plugins(RhaiHookRunner::new(
             Arc::new(create_engine()),
             ScriptCache::new(),
-        )),
+        ))),
+        plugins: None,
         realtime: RealtimeHub::new(),
         cache: AppCache::new(),
         assistant: Arc::new({

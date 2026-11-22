@@ -99,6 +99,7 @@ loom_core = { path = "crates/loom_core" }
 loom_api = { path = "crates/loom_api" }
 loom_queue = { path = "crates/loom_queue" }
 loom_print = { path = "crates/loom_print" }
+loom_plugin = { path = "crates/loom_plugin" }
 
 # Password hashing is deliberately slow; keep it fast enough in debug builds.
 [profile.dev.package.argon2]

@@ -17,6 +17,7 @@ use loom_core::doctype::meta::{DocFieldMeta, FieldType};
 use loom_core::doctype::{controller, crud, DocTypeRegistry, RhaiHookRunner};
 use loom_core::script::{create_engine, ScriptCache};
 use loom_core::LoomError;
+use loom_plugin::hook_runner::CompositeHookRunner;
 
 async fn build_test_app(db: &TestDb, registry: Arc<DocTypeRegistry>) -> axum::Router {
     // The server registers the meta-DocType at startup; tests must too.
@@ -29,10 +30,11 @@ async fn build_test_app(db: &TestDb, registry: Arc<DocTypeRegistry>) -> axum::Ro
     let state = AppState {
         pool: db.pool.clone(),
         registry,
-        hook_runner: Arc::new(RhaiHookRunner::new(
+        hook_runner: Arc::new(CompositeHookRunner::without_plugins(RhaiHookRunner::new(
             Arc::new(create_engine()),
             ScriptCache::new(),
-        )),
+        ))),
+        plugins: None,
         realtime: RealtimeHub::new(),
         cache: AppCache::new(),
         assistant: std::sync::Arc::new(loom_api::assistant::Assistant::disabled("tests")),

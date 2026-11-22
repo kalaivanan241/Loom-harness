@@ -20,7 +20,11 @@ async fn build_test_app(db: &TestDb, registry: Arc<DocTypeRegistry>) -> axum::Ro
     let pool = db.pool.clone();
     let engine = Arc::new(create_engine());
     let cache = ScriptCache::new();
-    let hook_runner = Arc::new(RhaiHookRunner::new(engine, cache));
+    let hook_runner = Arc::new(
+        loom_plugin::hook_runner::CompositeHookRunner::without_plugins(RhaiHookRunner::new(
+            engine, cache,
+        )),
+    );
     let realtime = RealtimeHub::new();
     let app_cache = AppCache::new();
 
@@ -28,6 +32,7 @@ async fn build_test_app(db: &TestDb, registry: Arc<DocTypeRegistry>) -> axum::Ro
         pool,
         registry,
         hook_runner,
+        plugins: None,
         realtime,
         cache: app_cache,
         assistant: std::sync::Arc::new(loom_api::assistant::Assistant::disabled("tests")),

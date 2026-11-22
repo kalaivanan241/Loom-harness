@@ -111,6 +111,12 @@ pub struct PluginManager {
     plugins: tokio::sync::Mutex<Plugins>,
 }
 
+impl std::fmt::Debug for PluginManager {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("PluginManager").finish_non_exhaustive()
+    }
+}
+
 impl PluginManager {
     pub fn new(host: Arc<PluginHost>, db: PgPool, config: ManagerConfig) -> Self {
         Self {

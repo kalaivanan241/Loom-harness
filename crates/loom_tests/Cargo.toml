@@ -11,7 +11,7 @@ publish = false
 loom_core.workspace = true
 loom_api.workspace = true
 loom_queue.workspace = true
-loom_plugin = { path = "../loom_plugin" }
+loom_plugin.workspace = true
 tokio.workspace = true
 sha2.workspace = true
 sqlx.workspace = true

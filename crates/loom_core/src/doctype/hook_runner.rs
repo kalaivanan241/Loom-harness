@@ -174,6 +174,24 @@ impl HookRunner for RhaiHookRunner {
         ctx: &RequestContext,
         conn: &mut PgConnection,
     ) -> LoomResult<()> {
+        self.run_hook_within(event, doctype, doc, ctx, conn, self)
+            .await
+    }
+}
+
+impl RhaiHookRunner {
+    /// Run the DocType's script hook. Documents the script saves run their
+    /// hooks through `outer`, so a runner that wraps this one (the plugin
+    /// host's) still sees them.
+    pub async fn run_hook_within(
+        &self,
+        event: HookEvent,
+        doctype: &str,
+        doc: &mut Value,
+        ctx: &RequestContext,
+        conn: &mut PgConnection,
+        outer: &dyn HookRunner,
+    ) -> LoomResult<()> {
         // Check if we have a script for this doctype
         let script = {
             let scripts = self.scripts.read().await;
@@ -214,7 +232,7 @@ impl HookRunner for RhaiHookRunner {
         let limits = self.limits;
         let env = HostEnv {
             ctx,
-            hooks: self,
+            hooks: outer,
             trust: script.trust,
             limits,
         };

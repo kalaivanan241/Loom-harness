@@ -1927,6 +1927,7 @@ dependencies = [
  "fred",
  "futures-util",
  "loom_core",
+ "loom_plugin",
  "reqwest",
  "rhai",
  "schemars",
@@ -1955,6 +1956,7 @@ dependencies = [
  "futures-util",
  "loom_api",
  "loom_core",
+ "loom_plugin",
  "loom_queue",
  "notify",
  "reqwest",
@@ -2018,6 +2020,7 @@ dependencies = [
 name = "loom_plugin"
 version = "0.1.0"
 dependencies = [
+ "async-trait",
  "chrono",
  "futures-util",
  "hmac",

@@ -41,10 +41,10 @@ impl Worker {
         }
     }
 
-    /// Run document hooks (and use their script limits) when a job saves
-    /// documents.
-    pub fn with_hooks(mut self, hooks: Arc<loom_core::doctype::RhaiHookRunner>) -> Self {
-        self.limits = hooks.limits();
+    /// Run document hooks when a job saves documents, and give job scripts
+    /// these limits.
+    pub fn with_hooks(mut self, hooks: Arc<dyn HookRunner>, limits: ScriptLimits) -> Self {
+        self.limits = limits;
         self.hooks = hooks;
         self
     }

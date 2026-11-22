@@ -26,6 +26,7 @@ use loom_api::AppCache;
 use loom_core::doctype::meta::{DocFieldMeta, DocPermMeta, FieldType, Meta, NamingRule};
 use loom_core::doctype::RhaiHookRunner;
 use loom_core::script::{create_engine, ScriptCache};
+use loom_plugin::hook_runner::CompositeHookRunner;
 use loom_tests::TestDb;
 
 const ROWS: i64 = 100_000;
@@ -209,10 +210,11 @@ async fn main() {
     let state = AppState {
         pool: db.pool.clone(),
         registry: registry.clone(),
-        hook_runner: Arc::new(RhaiHookRunner::new(
+        hook_runner: Arc::new(CompositeHookRunner::without_plugins(RhaiHookRunner::new(
             Arc::new(create_engine()),
             ScriptCache::new(),
-        )),
+        ))),
+        plugins: None,
         realtime: RealtimeHub::new(),
         cache: AppCache::new(),
         assistant: Arc::new(Assistant::disabled("benchmarks")),
