@@ -24,6 +24,8 @@ import { Route as AppPluginsIndexRouteImport } from './routes/app/plugins/index'
 import { Route as AppPluginsNameRouteImport } from './routes/app/plugins/$name'
 import { Route as AppRolePermissionManagerIndexRouteImport } from './routes/app/role-permission-manager/index'
 import { Route as AppRolePermissionManagerDoctypeRouteImport } from './routes/app/role-permission-manager/$doctype'
+import { Route as AppStudioIndexRouteImport } from './routes/app/studio/index'
+import { Route as AppStudioSessionRouteImport } from './routes/app/studio/$session'
 import { Route as AppPNamespaceSplatRouteImport } from './routes/app/p/$namespace/$'
 
 const IndexRoute = IndexRouteImport.update({
@@ -103,6 +105,16 @@ const AppRolePermissionManagerDoctypeRoute =
     path: '/role-permission-manager/$doctype',
     getParentRoute: () => AppRoute,
   } as any)
+const AppStudioIndexRoute = AppStudioIndexRouteImport.update({
+  id: '/studio/',
+  path: '/studio/',
+  getParentRoute: () => AppRoute,
+} as any)
+const AppStudioSessionRoute = AppStudioSessionRouteImport.update({
+  id: '/studio/$session',
+  path: '/studio/$session',
+  getParentRoute: () => AppRoute,
+} as any)
 const AppPNamespaceSplatRoute = AppPNamespaceSplatRouteImport.update({
   id: '/p/$namespace/$',
   path: '/p/$namespace/$',
@@ -122,9 +134,11 @@ export interface FileRoutesByFullPath {
   '/app/customize-form/$doctype': typeof AppCustomizeFormDoctypeRoute
   '/app/plugins/$name': typeof AppPluginsNameRoute
   '/app/role-permission-manager/$doctype': typeof AppRolePermissionManagerDoctypeRoute
+  '/app/studio/$session': typeof AppStudioSessionRoute
   '/app/$doctype/': typeof AppDoctypeIndexRoute
   '/app/plugins/': typeof AppPluginsIndexRoute
   '/app/role-permission-manager/': typeof AppRolePermissionManagerIndexRoute
+  '/app/studio/': typeof AppStudioIndexRoute
   '/app/p/$namespace/$': typeof AppPNamespaceSplatRoute
 }
 export interface FileRoutesByTo {
@@ -139,9 +153,11 @@ export interface FileRoutesByTo {
   '/app/customize-form/$doctype': typeof AppCustomizeFormDoctypeRoute
   '/app/plugins/$name': typeof AppPluginsNameRoute
   '/app/role-permission-manager/$doctype': typeof AppRolePermissionManagerDoctypeRoute
+  '/app/studio/$session': typeof AppStudioSessionRoute
   '/app/$doctype': typeof AppDoctypeIndexRoute
   '/app/plugins': typeof AppPluginsIndexRoute
   '/app/role-permission-manager': typeof AppRolePermissionManagerIndexRoute
+  '/app/studio': typeof AppStudioIndexRoute
   '/app/p/$namespace/$': typeof AppPNamespaceSplatRoute
 }
 export interface FileRoutesById {
@@ -158,9 +174,11 @@ export interface FileRoutesById {
   '/app/customize-form/$doctype': typeof AppCustomizeFormDoctypeRoute
   '/app/plugins/$name': typeof AppPluginsNameRoute
   '/app/role-permission-manager/$doctype': typeof AppRolePermissionManagerDoctypeRoute
+  '/app/studio/$session': typeof AppStudioSessionRoute
   '/app/$doctype/': typeof AppDoctypeIndexRoute
   '/app/plugins/': typeof AppPluginsIndexRoute
   '/app/role-permission-manager/': typeof AppRolePermissionManagerIndexRoute
+  '/app/studio/': typeof AppStudioIndexRoute
   '/app/p/$namespace/$': typeof AppPNamespaceSplatRoute
 }
 export interface FileRouteTypes {
@@ -178,9 +196,11 @@ export interface FileRouteTypes {
     | '/app/customize-form/$doctype'
     | '/app/plugins/$name'
     | '/app/role-permission-manager/$doctype'
+    | '/app/studio/$session'
     | '/app/$doctype/'
     | '/app/plugins/'
     | '/app/role-permission-manager/'
+    | '/app/studio/'
     | '/app/p/$namespace/$'
   fileRoutesByTo: FileRoutesByTo
   to:
@@ -195,9 +215,11 @@ export interface FileRouteTypes {
     | '/app/customize-form/$doctype'
     | '/app/plugins/$name'
     | '/app/role-permission-manager/$doctype'
+    | '/app/studio/$session'
     | '/app/$doctype'
     | '/app/plugins'
     | '/app/role-permission-manager'
+    | '/app/studio'
     | '/app/p/$namespace/$'
   id:
     | '__root__'
@@ -213,9 +235,11 @@ export interface FileRouteTypes {
     | '/app/customize-form/$doctype'
     | '/app/plugins/$name'
     | '/app/role-permission-manager/$doctype'
+    | '/app/studio/$session'
     | '/app/$doctype/'
     | '/app/plugins/'
     | '/app/role-permission-manager/'
+    | '/app/studio/'
     | '/app/p/$namespace/$'
   fileRoutesById: FileRoutesById
 }
@@ -332,6 +356,20 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AppRolePermissionManagerDoctypeRouteImport
       parentRoute: typeof AppRoute
     }
+    '/app/studio/': {
+      id: '/app/studio/'
+      path: '/studio'
+      fullPath: '/app/studio/'
+      preLoaderRoute: typeof AppStudioIndexRouteImport
+      parentRoute: typeof AppRoute
+    }
+    '/app/studio/$session': {
+      id: '/app/studio/$session'
+      path: '/studio/$session'
+      fullPath: '/app/studio/$session'
+      preLoaderRoute: typeof AppStudioSessionRouteImport
+      parentRoute: typeof AppRoute
+    }
     '/app/p/$namespace/$': {
       id: '/app/p/$namespace/$'
       path: '/p/$namespace/$'
@@ -352,9 +390,11 @@ interface AppRouteChildren {
   AppCustomizeFormDoctypeRoute: typeof AppCustomizeFormDoctypeRoute
   AppPluginsNameRoute: typeof AppPluginsNameRoute
   AppRolePermissionManagerDoctypeRoute: typeof AppRolePermissionManagerDoctypeRoute
+  AppStudioSessionRoute: typeof AppStudioSessionRoute
   AppDoctypeIndexRoute: typeof AppDoctypeIndexRoute
   AppPluginsIndexRoute: typeof AppPluginsIndexRoute
   AppRolePermissionManagerIndexRoute: typeof AppRolePermissionManagerIndexRoute
+  AppStudioIndexRoute: typeof AppStudioIndexRoute
   AppPNamespaceSplatRoute: typeof AppPNamespaceSplatRoute
 }
 
@@ -368,9 +408,11 @@ const AppRouteChildren: AppRouteChildren = {
   AppCustomizeFormDoctypeRoute: AppCustomizeFormDoctypeRoute,
   AppPluginsNameRoute: AppPluginsNameRoute,
   AppRolePermissionManagerDoctypeRoute: AppRolePermissionManagerDoctypeRoute,
+  AppStudioSessionRoute: AppStudioSessionRoute,
   AppDoctypeIndexRoute: AppDoctypeIndexRoute,
   AppPluginsIndexRoute: AppPluginsIndexRoute,
   AppRolePermissionManagerIndexRoute: AppRolePermissionManagerIndexRoute,
+  AppStudioIndexRoute: AppStudioIndexRoute,
   AppPNamespaceSplatRoute: AppPNamespaceSplatRoute,
 }
 

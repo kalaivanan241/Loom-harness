@@ -1,7 +1,7 @@
 import { useEffect } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { useNavigate } from "@tanstack/react-router";
-import { FilePlus2, LayoutGrid, List, Lock, Table2, Wrench, Puzzle } from "lucide-react";
+import { FilePlus2, LayoutGrid, List, Lock, Table2, Wrench, Puzzle, FlaskConical } from "lucide-react";
 import {
   CommandDialog,
   CommandEmpty,
@@ -97,6 +97,9 @@ export function CommandPalette() {
               </CommandItem>
               <CommandItem value="plugins" onSelect={() => go(() => navigate({ to: "/app/plugins" }))}>
                 <Puzzle /> Plugins
+              </CommandItem>
+              <CommandItem value="plugin studio" onSelect={() => go(() => navigate({ to: "/app/studio" }))}>
+                <FlaskConical /> Plugin Studio
               </CommandItem>
             </>
           )}

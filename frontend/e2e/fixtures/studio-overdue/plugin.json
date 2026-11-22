@@ -1,0 +1,10 @@
+{
+  "name": "overdue-reminders",
+  "version": "0.1.0",
+  "title": "Overdue reminders",
+  "description": "Emails customers about unpaid invoices more than 30 days old, at most once a day each, and records every reminder.",
+  "loom_api": "^1",
+  "namespace": "overdue",
+  "requires": ["docs@1", "scheduler@1", "email@1", "date@1"],
+  "permissions": ["doc:read:*", "doc:write:*", "doc:read:Demo Invoice", "doc:read:Demo Customer", "email:send"]
+}

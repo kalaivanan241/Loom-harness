@@ -1,5 +1,7 @@
 import { useQuery } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
+import { FlaskConical } from "lucide-react";
+import { Button } from "@/components/ui/button";
 import { PageHeader } from "@/components/shell/page-header";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
@@ -10,7 +12,17 @@ export function PluginList() {
   const { data, isLoading, error } = useQuery(pluginsQuery);
   return (
     <div className="flex h-full flex-col">
-      <PageHeader title="Plugins" subtitle="Installed plugins and how they're doing. Install, upgrade and enable them with changesets." />
+      <PageHeader
+        title="Plugins"
+        subtitle="Installed plugins and how they're doing. Install, upgrade and enable them with changesets."
+        actions={
+          <Button size="sm" variant="outline" asChild>
+            <Link to="/app/studio">
+              <FlaskConical className="size-4" /> Plugin Studio
+            </Link>
+          </Button>
+        }
+      />
       <div className="mx-auto w-full max-w-5xl flex-1 overflow-y-auto p-4 md:p-6">
         {error && <p className="text-sm text-destructive">{error.message}</p>}
         {isLoading && <Skeleton className="h-40 w-full" />}

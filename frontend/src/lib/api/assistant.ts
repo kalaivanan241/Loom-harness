@@ -47,6 +47,57 @@ export type AgentEvent =
 
 const enc = encodeURIComponent;
 
+/** POST `body` to `url` and call `onEvent` for each server-sent agent event,
+ * until the stream ends. */
+export async function streamAgentEvents(
+  url: string,
+  body: unknown,
+  onEvent: (e: AgentEvent) => void,
+  signal?: AbortSignal,
+) {
+  const res = await fetch(url, {
+    method: "POST",
+    headers: { "Content-Type": "application/json", Accept: "text/event-stream" },
+    credentials: "include",
+    body: JSON.stringify(body),
+    signal,
+  });
+  if (!res.ok || !res.body) {
+    let message = res.statusText;
+    try {
+      message = ((await res.json()) as { error?: string }).error ?? message;
+    } catch {
+      // not JSON
+    }
+    throw new ApiError(message, res.status, "AssistantError");
+  }
+  const reader = res.body.getReader();
+  const decoder = new TextDecoder();
+  let buf = "";
+  for (;;) {
+    const { value, done } = await reader.read();
+    if (done) break;
+    buf += decoder.decode(value, { stream: true });
+    let end: number;
+    while ((end = buf.indexOf("\n\n")) >= 0) {
+      const chunk = buf.slice(0, end);
+      buf = buf.slice(end + 2);
+      const data = chunk
+        .split("\n")
+        .filter((l) => l.startsWith("data:"))
+        .map((l) => l.slice(5).trim())
+        .join("");
+      if (!data) continue;
+      try {
+        onEvent(JSON.parse(data) as AgentEvent);
+      } catch {
+        // ignore malformed events
+      }
+    }
+  }
+}
+
+
 export const assistantApi = {
   status: async () => (await request<{ data: AssistantStatus }>("/api/assistant/status")).data,
   createSession: async (title = "") =>
@@ -57,48 +108,8 @@ export const assistantApi = {
     (await request<{ data: { id: string; messages: StoredMessage[] } }>(`/api/assistant/sessions/${enc(id)}`)).data,
 
   /** Send a message and call `onEvent` for each streamed event. */
-  async send(id: string, content: string, onEvent: (e: AgentEvent) => void, signal?: AbortSignal) {
-    const res = await fetch(`/api/assistant/sessions/${enc(id)}/messages`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json", Accept: "text/event-stream" },
-      credentials: "include",
-      body: JSON.stringify({ content }),
-      signal,
-    });
-    if (!res.ok || !res.body) {
-      let message = res.statusText;
-      try {
-        message = ((await res.json()) as { error?: string }).error ?? message;
-      } catch {
-        // not JSON
-      }
-      throw new ApiError(message, res.status, "AssistantError");
-    }
-    const reader = res.body.getReader();
-    const decoder = new TextDecoder();
-    let buf = "";
-    for (;;) {
-      const { value, done } = await reader.read();
-      if (done) break;
-      buf += decoder.decode(value, { stream: true });
-      let end: number;
-      while ((end = buf.indexOf("\n\n")) >= 0) {
-        const chunk = buf.slice(0, end);
-        buf = buf.slice(end + 2);
-        const data = chunk
-          .split("\n")
-          .filter((l) => l.startsWith("data:"))
-          .map((l) => l.slice(5).trim())
-          .join("");
-        if (!data) continue;
-        try {
-          onEvent(JSON.parse(data) as AgentEvent);
-        } catch {
-          // ignore malformed events
-        }
-      }
-    }
-  },
+  send: (id: string, content: string, onEvent: (e: AgentEvent) => void, signal?: AbortSignal) =>
+    streamAgentEvents(`/api/assistant/sessions/${enc(id)}/messages`, { content }, onEvent, signal),
 };
 
 export const changesetApi = {

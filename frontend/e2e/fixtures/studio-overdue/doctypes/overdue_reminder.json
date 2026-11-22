@@ -1,0 +1,11 @@
+{
+  "name": "OVERDUE Reminder",
+  "module": "Overdue reminders",
+  "naming_rule": "hash",
+  "fields": [
+    { "fieldname": "invoice", "fieldtype": "Data", "label": "Invoice", "reqd": true, "in_list_view": true },
+    { "fieldname": "customer", "fieldtype": "Data", "label": "Customer", "in_list_view": true },
+    { "fieldname": "sent_on", "fieldtype": "Date", "label": "Sent on", "in_list_view": true }
+  ],
+  "permissions": [{ "role": "System Manager", "read": true, "write": true, "create": true, "delete": true }]
+}

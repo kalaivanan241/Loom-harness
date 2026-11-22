@@ -25,7 +25,10 @@ mkdir -p "$site/apps" "$site/sites/e2e"
 cp -r "$here/demo-app" "$site/apps/demo"
 # The assistant replays the recorded gym transcript (no model calls).
 cat > "$site/sites/e2e/site_config.json" <<JSON
-{ "assistant": { "provider": "replay", "transcript": "$repo/crates/loom_tests/fixtures/gym_transcript.json" } }
+{
+  "assistant": { "provider": "replay", "transcript": "$repo/crates/loom_tests/fixtures/gym_transcript.json" },
+  "plugin_studio": { "dry_run_seconds": 15 }
+}
 JSON
 ln -s "$repo/core_doctypes" "$site/core_doctypes"
 cd "$site"
