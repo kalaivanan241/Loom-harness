@@ -363,7 +363,7 @@ async fn docs(
     let action = match method {
         "get" | "list" | "search" | "count" | "exists" => DocAction::Read,
         "insert" | "update" => DocAction::Write,
-        "submit" | "cancel" => DocAction::Submit,
+        "submit" | "cancel" | "applyWorkflowAction" => DocAction::Submit,
         "delete" => DocAction::Delete,
         _ => {
             return Err(HostError::new(
@@ -466,6 +466,11 @@ async fn docs(
             let out = match method {
                 "submit" => controller::submit_in(c, ctx, &meta, &name, env.hooks).await,
                 "cancel" => controller::cancel_in(c, ctx, &meta, &name, env.hooks).await,
+                "applyWorkflowAction" => {
+                    let action = a.text(2, "the action")?;
+                    controller::apply_workflow_action_in(c, ctx, &meta, &name, &action, env.hooks)
+                        .await
+                }
                 _ => controller::delete_in(c, ctx, &meta, &name, env.hooks)
                     .await
                     .map(|()| Value::Null),

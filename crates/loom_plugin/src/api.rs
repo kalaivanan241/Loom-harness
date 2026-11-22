@@ -72,6 +72,8 @@ pub const API: &[Method] = &[
       "Change some fields of a document; its hooks run."),
     m("docs", "submit", Async, "<T extends DocTypeName>(doctype: T, name: string): Promise<Doc<T>>", "doc:submit:<DocType>", true,
       "Submit a draft."),
+    m("docs", "applyWorkflowAction", Async, "<T extends DocTypeName>(doctype: T, name: string, action: string): Promise<Doc<T>>", "doc:submit:<DocType>", true,
+      "Apply a workflow action (\"Approve\", \"Reject\"…) as the person: the transition from the document's state must allow one of their roles. One to a submitted or cancelled state submits or cancels it."),
     m("docs", "cancel", Async, "<T extends DocTypeName>(doctype: T, name: string): Promise<Doc<T>>", "doc:submit:<DocType>", true,
       "Cancel a submitted document."),
     m("docs", "delete", Async, "<T extends DocTypeName>(doctype: T, name: string): Promise<void>", "doc:delete:<DocType>", true,

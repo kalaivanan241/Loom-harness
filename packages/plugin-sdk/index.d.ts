@@ -337,6 +337,8 @@ export interface DocsService {
   update<T extends DocTypeName>(doctype: T, name: string, changes: Partial<Doc<T>>): Promise<Doc<T>>;
   /** Submit a draft. Needs doc:submit:<DocType>. */
   submit<T extends DocTypeName>(doctype: T, name: string): Promise<Doc<T>>;
+  /** Apply a workflow action ("Approve", "Reject"…) as the person: the transition from the document's state must allow one of their roles. One to a submitted or cancelled state submits or cancels it. Needs doc:submit:<DocType>. */
+  applyWorkflowAction<T extends DocTypeName>(doctype: T, name: string, action: string): Promise<Doc<T>>;
   /** Cancel a submitted document. Needs doc:submit:<DocType>. */
   cancel<T extends DocTypeName>(doctype: T, name: string): Promise<Doc<T>>;
   /** Delete a document. Needs doc:delete:<DocType>. */

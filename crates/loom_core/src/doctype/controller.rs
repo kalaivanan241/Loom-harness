@@ -815,6 +815,18 @@ pub async fn submit_in(
     name: &str,
     hooks: &dyn HookRunner,
 ) -> LoomResult<Value> {
+    submit_by(conn, ctx, meta, name, hooks, "Submit").await
+}
+
+/// Submit through the workflow transition named `action`.
+async fn submit_by(
+    conn: &mut PgConnection,
+    ctx: &RequestContext,
+    meta: &Meta,
+    name: &str,
+    hooks: &dyn HookRunner,
+    action: &str,
+) -> LoomResult<Value> {
     ensure_submittable(meta)?;
     let mut doc = crud::get_doc_for_update(conn, meta, name).await?;
 
@@ -840,7 +852,7 @@ pub async fn submit_in(
                         .map(|s| s.state.as_str())
                         .unwrap_or("")
                 });
-            let transition = workflow.validate_transition(current_state, "Submit", &ctx.roles)?;
+            let transition = workflow.validate_transition(current_state, action, &ctx.roles)?;
             next_workflow_state = Some(transition.next_state.clone());
         }
     }
@@ -897,6 +909,18 @@ pub async fn cancel_in(
     name: &str,
     hooks: &dyn HookRunner,
 ) -> LoomResult<Value> {
+    cancel_by(conn, ctx, meta, name, hooks, "Cancel").await
+}
+
+/// Cancel through the workflow transition named `action`.
+async fn cancel_by(
+    conn: &mut PgConnection,
+    ctx: &RequestContext,
+    meta: &Meta,
+    name: &str,
+    hooks: &dyn HookRunner,
+    action: &str,
+) -> LoomResult<Value> {
     ensure_submittable(meta)?;
     let mut doc = crud::get_doc_for_update(conn, meta, name).await?;
 
@@ -917,7 +941,7 @@ pub async fn cancel_in(
                 .get("workflow_state")
                 .and_then(|v| v.as_str())
                 .unwrap_or("");
-            let transition = workflow.validate_transition(current_state, "Cancel", &ctx.roles)?;
+            let transition = workflow.validate_transition(current_state, action, &ctx.roles)?;
             next_workflow_state = Some(transition.next_state.clone());
         }
     }
@@ -947,6 +971,101 @@ pub async fn cancel_in(
 
     strip_for_reader(ctx, meta, &mut result);
     Ok(result)
+}
+
+// ---------------------------------------------------------------------------
+// Workflow actions
+// ---------------------------------------------------------------------------
+
+/// Apply the workflow action `action` (e.g. "Approve") to a document in its
+/// own transaction.
+pub async fn apply_workflow_action(
+    ctx: &RequestContext,
+    meta: &Meta,
+    name: &str,
+    action: &str,
+    hooks: &dyn HookRunner,
+) -> LoomResult<Value> {
+    let mut tx = ctx.pool().begin().await?;
+    let result = apply_workflow_action_in(&mut tx, ctx, meta, name, action, hooks).await?;
+    tx.commit().await?;
+    Ok(result)
+}
+
+/// Apply a workflow action on `conn`: the transition from the document's
+/// state named `action` must exist and allow one of the user's roles. A
+/// transition to a submitted state submits the draft, one to a cancelled
+/// state cancels it (with their hooks and permissions); one that keeps
+/// the docstatus only moves `workflow_state` (needing write on a draft,
+/// submit on a submitted document). Transition conditions are not
+/// evaluated, as for Submit and Cancel.
+pub async fn apply_workflow_action_in(
+    conn: &mut PgConnection,
+    ctx: &RequestContext,
+    meta: &Meta,
+    name: &str,
+    action: &str,
+    hooks: &dyn HookRunner,
+) -> LoomResult<Value> {
+    let workflow = match &meta.workflow {
+        Some(w) if w.is_active => w,
+        _ => {
+            return Err(LoomError::Validation(format!(
+                "{} has no active workflow",
+                meta.name
+            )))
+        }
+    };
+    let doc = crud::get_doc_for_update(conn, meta, name).await?;
+    check_doc_access(conn, ctx, meta, &doc, PermType::Read).await?;
+    let docstatus = docstatus_of(&doc);
+    let current = doc
+        .get("workflow_state")
+        .and_then(|v| v.as_str())
+        .filter(|s| !s.is_empty())
+        .map(String::from)
+        .or_else(|| workflow.initial_state().map(|s| s.state.clone()))
+        .unwrap_or_default();
+    let transition = workflow.validate_transition(&current, action, &ctx.roles)?;
+    let next = workflow
+        .states
+        .iter()
+        .find(|s| s.state == transition.next_state)
+        .ok_or_else(|| {
+            LoomError::Validation(format!(
+                "workflow {}: state '{}' is not defined",
+                workflow.name, transition.next_state
+            ))
+        })?;
+    match (docstatus, next.doc_status as i64) {
+        (0, 1) => submit_by(conn, ctx, meta, name, hooks, action).await,
+        (1, 2) => cancel_by(conn, ctx, meta, name, hooks, action).await,
+        (from, to) if from == to && from < 2 => {
+            let perm = if from == 0 {
+                PermType::Write
+            } else {
+                PermType::Submit
+            };
+            check_doc_access(conn, ctx, meta, &doc, perm).await?;
+            let mut update = serde_json::json!({ "workflow_state": next.state });
+            let mut result = crud::update_doc(conn, meta, name, &mut update, &ctx.user).await?;
+            child::load_children(conn, meta, &mut result, &ctx.registry).await?;
+            activity::log_activity(
+                conn,
+                &meta.name,
+                name,
+                "Workflow",
+                &ctx.user,
+                &serde_json::json!({ "action": action, "from": current, "to": next.state }),
+            )
+            .await?;
+            strip_for_reader(ctx, meta, &mut result);
+            Ok(result)
+        }
+        (from, to) => Err(LoomError::Validation(format!(
+            "'{action}' would move {name} from docstatus {from} to {to}, which a workflow can't do"
+        ))),
+    }
 }
 
 // ---------------------------------------------------------------------------
