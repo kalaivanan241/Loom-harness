@@ -41,9 +41,52 @@ async fn main() -> anyhow::Result<()> {
     tracing::info!("loom-mcp acting as {}", user);
     let registry = loom_mcp::load_registry(&pool).await?;
     loom_mcp::spawn_meta_listener(pool.clone(), registry.clone());
+    // The installed plugins: their ai.tools are offered here, and run here.
+    let secret_key = std::env::var("LOOM_ENCRYPTION_KEY")
+        .ok()
+        .and_then(|k| loom_plugin::secrets::SecretKey::from_base64(&k).ok())
+        .map(std::sync::Arc::new);
+    let plugins = std::sync::Arc::new(loom_plugin::manager::PluginManager::new(
+        std::sync::Arc::new(loom_plugin::PluginHost::new(Default::default())?),
+        pool.clone(),
+        loom_plugin::manager::ManagerConfig {
+            secret_key,
+            ..Default::default()
+        },
+    ));
+    let rhai = loom_core::doctype::RhaiHookRunner::new(
+        std::sync::Arc::new(loom_core::script::create_engine()),
+        loom_core::script::ScriptCache::new(),
+    );
+    let _ = rhai.load_scripts_from_database(&pool).await;
+    let hooks = std::sync::Arc::new(loom_plugin::hook_runner::CompositeHookRunner::new(
+        std::sync::Arc::new(rhai),
+        plugins.registry().clone(),
+    ));
+    plugins.set_event_context(
+        hooks.clone(),
+        loom_core::RequestContext::system(pool.clone(), registry.clone()),
+    );
+    plugins.spawn_sync();
+    let tools = std::sync::Arc::new(loom_plugin::tools::PluginTools::new(
+        plugins.registry().clone(),
+        hooks,
+    ));
+
     let ctx = loom_core::RequestContext::new(user, roles, "default".into(), pool, registry);
-    let server = loom_mcp::LoomMcp::new(ctx, loom_core::script::ScriptLimits::default());
+    let server =
+        loom_mcp::LoomMcp::new(ctx, loom_core::script::ScriptLimits::default()).with_tools(tools);
     let running = server.serve(rmcp::transport::stdio()).await?;
+    // Plugins coming and going change the tool list.
+    let peer = running.peer().clone();
+    let mut changed = plugins.subscribe();
+    tokio::spawn(async move {
+        while changed.recv().await.is_ok() {
+            if peer.notify_tool_list_changed().await.is_err() {
+                break;
+            }
+        }
+    });
     running.waiting().await?;
     Ok(())
 }

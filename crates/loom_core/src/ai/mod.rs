@@ -34,6 +34,22 @@ pub struct ToolEnv<'a> {
     /// Assistant session id; proposals without an explicit changeset go to
     /// this session's open draft.
     pub session: Option<String>,
+    /// Tools from outside the core (plugins'), besides the built-in ones.
+    pub tools: Option<std::sync::Arc<dyn ToolSource>>,
+}
+
+/// Tools that come and go (a plugin's `ctx.ai.tool`). Their names never
+/// clash with the built-in ones: plugins' are `<namespace>__<tool>`.
+#[async_trait::async_trait]
+pub trait ToolSource: Send + Sync {
+    fn specs(&self) -> Vec<ToolSpec>;
+    /// Run `name` as the person in `ctx`, or `None` if it isn't one of these.
+    async fn call(
+        &self,
+        ctx: &RequestContext,
+        name: &str,
+        input: Value,
+    ) -> Option<Result<Value, ToolError>>;
 }
 
 /// A structured error the model can act on.
@@ -54,7 +70,7 @@ pub struct ErrorDetail {
 }
 
 impl ToolError {
-    fn new(code: &str, message: impl Into<String>) -> Self {
+    pub fn new(code: &str, message: impl Into<String>) -> Self {
         Self {
             code: code.into(),
             message: message.into(),
@@ -94,8 +110,8 @@ impl std::fmt::Display for ToolError {
 /// A tool's definition as given to a model.
 #[derive(Debug, Clone, Serialize)]
 pub struct ToolSpec {
-    pub name: &'static str,
-    pub description: &'static str,
+    pub name: String,
+    pub description: String,
     pub input_schema: Value,
     /// Reads only; never proposes or writes.
     pub read_only: bool,
@@ -252,8 +268,8 @@ fn def<T: JsonSchema>(name: &'static str, description: &'static str, read_only: 
     let validator = jsonschema::validator_for(&schema).expect("generated schema compiles");
     Def {
         spec: ToolSpec {
-            name,
-            description,
+            name: name.into(),
+            description: description.into(),
             input_schema: schema,
             read_only,
         },
@@ -334,9 +350,18 @@ fn registry() -> &'static [Def] {
     })
 }
 
-/// All tools, for a model's tool list.
+/// The built-in tools, for a model's tool list.
 pub fn tool_specs() -> Vec<ToolSpec> {
     registry().iter().map(|d| d.spec.clone()).collect()
+}
+
+/// The built-in tools and `extra`'s.
+pub fn tool_specs_with(extra: Option<&dyn ToolSource>) -> Vec<ToolSpec> {
+    let mut specs = tool_specs();
+    if let Some(extra) = extra {
+        specs.extend(extra.specs());
+    }
+    specs
 }
 
 fn parse<T: DeserializeOwned>(def: &Def, input: &Value) -> Result<T, ToolError> {
@@ -361,12 +386,17 @@ fn parse<T: DeserializeOwned>(def: &Def, input: &Value) -> Result<T, ToolError> 
 
 /// Run a tool as the calling user.
 pub async fn call(env: &ToolEnv<'_>, name: &str, input: Value) -> Result<Value, ToolError> {
-    let def = registry()
-        .iter()
-        .find(|d| d.spec.name == name)
-        .ok_or_else(|| {
-            ToolError::new("unknown_tool", format!("there is no tool named '{}'", name))
-        })?;
+    let Some(def) = registry().iter().find(|d| d.spec.name == name) else {
+        if let Some(extra) = &env.tools {
+            if let Some(out) = extra.call(env.ctx, name, input).await {
+                return out;
+            }
+        }
+        return Err(ToolError::new(
+            "unknown_tool",
+            format!("there is no tool named '{}'", name),
+        ));
+    };
     let input = if input.is_null() { json!({}) } else { input };
     let mut conn = env
         .ctx

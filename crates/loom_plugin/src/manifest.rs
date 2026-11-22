@@ -27,6 +27,7 @@ pub const CORE_SERVICES: &[(&str, u64)] = &[
     ("date", 1),
     ("decimal", 1),
     ("http", 1),
+    ("ai", 1),
 ];
 
 /// Interfaces the core defines and any plugin may implement:

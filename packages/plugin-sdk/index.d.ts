@@ -148,6 +148,15 @@ export interface FetchResponse {
   json: unknown;
 }
 
+export interface ToolDefinition {
+  /** What the tool does, for the model. */
+  description: string;
+  /** JSON Schema of the input (an object). */
+  input?: { type: "object"; properties?: Record<string, unknown>; required?: string[]; [k: string]: unknown };
+  /** It only reads. */
+  readOnly?: boolean;
+}
+
 export interface KvEntry<V = unknown> {
   key: string;
   value: V;
@@ -324,6 +333,12 @@ export interface DateService {
   diffDays(from: string, to: string): number;
 }
 
+export interface AiService {
+  /** Offer a tool to the in-app assistant and the MCP server, as <namespace>__<name>. It runs as the person using the assistant, within this plugin's permissions; the input is checked against its schema first. */
+  /** Registers: only during setup. */
+  tool<I = Record<string, unknown>>(name: string, definition: ToolDefinition, handler: (input: I) => unknown): Disposable;
+}
+
 export interface Context {
   readonly plugin: PluginInfo;
   /** Read-only. New settings run setup again. */
@@ -342,6 +357,7 @@ export interface Context {
   readonly crypto: CryptoService;
   readonly decimal: DecimalService;
   readonly date: DateService;
+  readonly ai: AiService;
   /** Provide a service other plugins `use`. Every method takes and returns JSON; it runs in this plugin's runtime with its own permissions (see `ctx.caller`). Needs the key in provides. */
   provide<K extends keyof Services>(key: K, implementation: Services[K]): Disposable;
   /** Hear when a service this plugin uses optionally comes or goes. Needs the key in optional. */

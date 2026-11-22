@@ -181,12 +181,12 @@ fn system_prompt(ctx: &RequestContext) -> String {
     )
 }
 
-fn tool_defs() -> Vec<ToolDef> {
-    ai::tool_specs()
+fn tool_defs(tools: Option<&dyn ai::ToolSource>) -> Vec<ToolDef> {
+    ai::tool_specs_with(tools)
         .into_iter()
         .map(|s| ToolDef {
-            name: s.name.into(),
-            description: s.description.into(),
+            name: s.name,
+            description: s.description,
             input_schema: s.input_schema,
         })
         .collect()
@@ -201,6 +201,7 @@ pub async fn run(
     session: &str,
     text: String,
     script_limits: loom_core::script::ScriptLimits,
+    plugin_tools: Option<std::sync::Arc<dyn ai::ToolSource>>,
     events: &UnboundedSender<AgentEvent>,
 ) -> Result<(), String> {
     let provider = assistant.provider.clone().ok_or_else(|| {
@@ -225,9 +226,10 @@ pub async fn run(
         ctx,
         limits: script_limits,
         session: Some(session.to_string()),
+        tools: plugin_tools.clone(),
     };
     let system = system_prompt(ctx);
-    let tools = tool_defs();
+    let tools = tool_defs(plugin_tools.as_deref());
 
     for _ in 0..limits.max_turns_per_message {
         let t = totals(&pool, session).await.map_err(db)?;

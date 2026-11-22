@@ -131,7 +131,23 @@ pub async fn send_message(
     let (tx, rx) = unbounded_channel::<AgentEvent>();
     tokio::spawn(async move {
         let limits = state.hook_runner.limits();
-        match agent::run(&state.assistant, &ctx, &id, body.content, limits, &tx).await {
+        let plugin_tools = state.plugins.as_ref().map(|p| {
+            std::sync::Arc::new(loom_plugin::tools::PluginTools::new(
+                p.registry().clone(),
+                state.hook_runner.clone(),
+            )) as std::sync::Arc<dyn loom_core::ai::ToolSource>
+        });
+        match agent::run(
+            &state.assistant,
+            &ctx,
+            &id,
+            body.content,
+            limits,
+            plugin_tools,
+            &tx,
+        )
+        .await
+        {
             Ok(()) if state.assistant.auto_apply() && ctx.has_role("System Manager") => {
                 match auto_apply(&state, &ctx, &id).await {
                     Ok(Some((cs, route))) => {

@@ -576,6 +576,30 @@ impl Harness<'_> {
                 }
                 Ok(Value::Null)
             }
+            "callTool" => {
+                let ctx = self.person(&arg(0)).await;
+                let name = text(1);
+                let full = match name.contains("__") {
+                    true => name,
+                    false => format!("{}__{name}", self.plugin.manifest.namespace()),
+                };
+                let tools = crate::tools::PluginTools::new(
+                    self.manager.registry().clone(),
+                    self.hooks.clone(),
+                );
+                match loom_core::ai::ToolSource::call(&tools, &ctx, &full, arg(2)).await {
+                    None => Err(HostError::new("NotFound", format!("no tool {full}"))),
+                    Some(Ok(v)) => Ok(v),
+                    Some(Err(e)) => Err(HostError::new(
+                        match e.code.as_str() {
+                            "permission" => "PermissionDenied",
+                            "invalid_input" | "validation" => "ValidationError",
+                            _ => "ToolError",
+                        },
+                        e.message,
+                    )),
+                }
+            }
             "mockHttp" => {
                 let list = match arg(1) {
                     Value::Array(items) => items,

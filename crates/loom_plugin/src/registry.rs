@@ -39,6 +39,7 @@ pub enum Kind {
     Service,
     Event,
     Cleanup,
+    Tool,
 }
 
 impl Kind {
@@ -51,6 +52,7 @@ impl Kind {
             Kind::Service => "service",
             Kind::Event => "event",
             Kind::Cleanup => "cleanup",
+            Kind::Tool => "tool",
         }
     }
 
@@ -63,6 +65,7 @@ impl Kind {
             "service" => Kind::Service,
             "event" => Kind::Event,
             "cleanup" => Kind::Cleanup,
+            "tool" => Kind::Tool,
             _ => return None,
         })
     }
@@ -170,6 +173,18 @@ pub struct Route {
     pub max_body: usize,
 }
 
+/// A plugin's `ctx.ai.tool`, for the assistant and MCP.
+#[derive(Debug, Clone)]
+pub struct Tool {
+    pub handler: Handler,
+    /// `<namespace>__<tool>`.
+    pub name: String,
+    pub description: String,
+    /// JSON Schema of the input.
+    pub input: Value,
+    pub read_only: bool,
+}
+
 #[derive(Debug, Clone)]
 pub struct Schedule {
     pub handler: Handler,
@@ -214,6 +229,8 @@ struct Tables {
     /// (plugin, event).
     events: BTreeMap<(String, String), Handler>,
     cleanups: BTreeMap<String, Handler>,
+    /// `<namespace>__<tool>` → the tool.
+    tools: BTreeMap<String, Tool>,
 }
 
 pub struct Registry {
@@ -334,6 +351,18 @@ impl Registry {
             Kind::Cleanup => {
                 t.cleanups.insert(name, handler());
             }
+            Kind::Tool => {
+                let tool = Tool {
+                    handler: handler(),
+                    name: s("name"),
+                    description: s("description"),
+                    input: d["input"].clone(),
+                    read_only: d["read_only"].as_bool().unwrap_or(false),
+                };
+                if t.tools.insert(tool.name.clone(), tool).is_some() {
+                    return Err(format!("tool {} is already registered", reg.key));
+                }
+            }
         }
         Ok(())
     }
@@ -386,6 +415,7 @@ impl Registry {
                 .remove(&(name.to_string(), reg.key.clone()))
                 .is_some(),
             Kind::Cleanup => t.cleanups.remove(name).is_some(),
+            Kind::Tool => t.tools.remove(&s("name")).is_some(),
         }
     }
 
@@ -426,6 +456,11 @@ impl Registry {
         if t.cleanups.contains_key(plugin) {
             out.push((Kind::Cleanup, "cleanup".into()));
         }
+        for tool in t.tools.values() {
+            if tool.handler.plugin.name() == plugin {
+                out.push((Kind::Tool, tool.name.clone()));
+            }
+        }
         out
     }
 
@@ -445,6 +480,8 @@ impl Registry {
         );
         t.events.retain(|(p, _), _| p != plugin);
         t.cleanups.remove(plugin);
+        t.tools
+            .retain(|_, tool| tool.handler.plugin.name() != plugin);
     }
 
     /// Whether a provider of `key` is available (any version).
@@ -521,6 +558,15 @@ impl Registry {
             .filter(|((_, e), _)| e == event)
             .map(|(_, h)| h.clone())
             .collect()
+    }
+
+    /// Every plugin tool, by name.
+    pub fn tools(&self) -> Vec<Tool> {
+        self.read().tools.values().cloned().collect()
+    }
+
+    pub fn tool(&self, name: &str) -> Option<Tool> {
+        self.read().tools.get(name).cloned()
     }
 
     pub fn cleanup(&self, plugin: &str) -> Option<Handler> {

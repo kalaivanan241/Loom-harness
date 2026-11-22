@@ -30,6 +30,7 @@ pub const REGISTRATIONS: &[&str] = &[
     "scheduler.every",
     "ctx.provide",
     "ctx.on",
+    "ai.tool",
 ];
 
 pub struct PluginBindings {
@@ -208,6 +209,52 @@ impl PluginBindings {
                 reg(Kind::Event, event, handler(1)?, json!({}))
             }
             ("ctx", "cleanup") => reg(Kind::Cleanup, "cleanup".into(), handler(0)?, json!({})),
+            ("ai", "tool") => {
+                needs("ai")?;
+                let name = text(0, "the tool name")?;
+                let ok = name.len() <= 40
+                    && name.chars().next().is_some_and(|c| c.is_ascii_lowercase())
+                    && name
+                        .chars()
+                        .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_');
+                if !ok {
+                    return Err(type_error(&format!(
+                        "ai.tool: '{name}' must be lowercase letters, digits and _, starting with a letter"
+                    )));
+                }
+                let def = arg(1);
+                let description = def["description"]
+                    .as_str()
+                    .unwrap_or_default()
+                    .trim()
+                    .to_string();
+                if description.is_empty() {
+                    return Err(type_error(
+                        "ai.tool: the definition needs a description (the model reads it)",
+                    ));
+                }
+                let input = match &def["input"] {
+                    Value::Null => json!({ "type": "object", "properties": {} }),
+                    schema => schema.clone(),
+                };
+                if input["type"] != "object" {
+                    return Err(type_error(
+                        "ai.tool: input must be a JSON Schema with \"type\": \"object\"",
+                    ));
+                }
+                if let Err(e) = jsonschema::validator_for(&input) {
+                    return Err(type_error(&format!(
+                        "ai.tool: input is not a valid JSON Schema: {e}"
+                    )));
+                }
+                let detail = json!({
+                    "name": format!("{}__{name}", m.namespace()),
+                    "description": description,
+                    "input": input,
+                    "read_only": def["readOnly"].as_bool().unwrap_or(false),
+                });
+                reg(Kind::Tool, name, handler(2)?, detail)
+            }
             (s, m) => {
                 return Err(HostError::new(
                     "NotFound",

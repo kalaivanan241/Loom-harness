@@ -65,6 +65,7 @@ async fn examples_gym_is_the_exported_ai_built_app() {
         ctx: &ctx,
         limits: ScriptLimits::default(),
         session: Some("example".into()),
+        tools: None,
     };
 
     // Replay the recorded tool calls.

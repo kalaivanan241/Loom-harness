@@ -34,6 +34,7 @@ mod runtime;
 pub mod sdk;
 pub mod secrets;
 pub mod serve;
+pub mod tools;
 pub mod usage;
 
 pub use error::{HostError, PluginError};

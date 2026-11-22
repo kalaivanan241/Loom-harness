@@ -138,6 +138,8 @@ pub struct PluginManager {
     /// Where `service:available` / `service:unavailable` handlers run; set
     /// with [`PluginManager::set_event_context`].
     events: std::sync::RwLock<Option<EventContext>>,
+    /// Told whenever what is active changes (MCP's tool list follows it).
+    changed: tokio::sync::broadcast::Sender<()>,
 }
 
 #[derive(Clone)]
@@ -169,7 +171,13 @@ impl PluginManager {
             config,
             plugins: tokio::sync::Mutex::default(),
             events: std::sync::RwLock::default(),
+            changed: tokio::sync::broadcast::channel(16).0,
         }
+    }
+
+    /// A message each time plugins are activated or deactivated here.
+    pub fn subscribe(&self) -> tokio::sync::broadcast::Receiver<()> {
+        self.changed.subscribe()
     }
 
     /// Let `ctx.on("service:available" | "service:unavailable")` handlers
@@ -183,6 +191,7 @@ impl PluginManager {
     /// Run the handlers of plugins that use a key optionally, as each one's
     /// service user. A failing handler is logged; it changes nothing else.
     async fn notify(&self, events: Vec<ServiceEvent>) {
+        let _ = self.changed.send(());
         let Some(cx) = self
             .events
             .read()

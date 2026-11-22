@@ -140,6 +140,9 @@ pub const API: &[Method] = &[
     m("date", "now", Sync, "(): string", "", true, "The current time, RFC 3339."),
     m("date", "addDays", Sync, "(date: string, days: number): string", "", true, "A \"YYYY-MM-DD\" date `days` later (or earlier)."),
     m("date", "diffDays", Sync, "(from: string, to: string): number", "", true, "Days from one \"YYYY-MM-DD\" date to another."),
+    // ai@1
+    m("ai", "tool", Registration, "<I = Record<string, unknown>>(name: string, definition: ToolDefinition, handler: (input: I) => unknown): Disposable", "", false,
+      "Offer a tool to the in-app assistant and the MCP server, as <namespace>__<name>. It runs as the person using the assistant, within this plugin's permissions; the input is checked against its schema first."),
     // ctx itself
     m("ctx", "provide", Registration, "<K extends keyof Services>(key: K, implementation: Services[K]): Disposable", "the key in provides", false,
       "Provide a service other plugins `use`. Every method takes and returns JSON; it runs in this plugin's runtime with its own permissions (see `ctx.caller`)."),

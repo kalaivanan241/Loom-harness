@@ -53,6 +53,8 @@ export interface TestContext {
   fire<T extends DocTypeName>(doctype: T, event: HookEvent, doc: Partial<Doc<T>>): Promise<Doc<T>>;
   /** Call one of the plugin's routes (`path` relative to its namespace). */
   request(method: string, path: string, options?: { body?: unknown; headers?: Record<string, string> }): Promise<Response>;
+  /** Call one of the plugin's ai.tools as the assistant would, as this user. */
+  callTool(name: string, input?: Record<string, unknown>): Promise<unknown>;
   /** Run one of the plugin's job handlers now. */
   runJob(name: string, payload?: unknown): Promise<void>;
   /** Move the clock on ("30m", "2h", "1d"): schedules that fall due run, then every queued job of the plugin that is due. Returns how many jobs ran. */

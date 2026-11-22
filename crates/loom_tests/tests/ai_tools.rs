@@ -46,6 +46,7 @@ async fn invalid_input_returns_structured_errors() {
         ctx: &ctx,
         limits: ScriptLimits::default(),
         session: Some("s1".into()),
+        tools: None,
     };
 
     let err = ai::call(&env, "propose_doctype", json!({ "doctype": { "name": "X", "module": "Y", "fields": [{ "fieldname": "a", "fieldtype": "Money" }] } }))
@@ -88,6 +89,7 @@ async fn proposals_accumulate_in_the_session_draft() {
         ctx: &ctx,
         limits: ScriptLimits::default(),
         session: Some("sess-42".into()),
+        tools: None,
     };
 
     let r = ai::call(&env, "propose_doctype", json!({
@@ -143,6 +145,7 @@ async fn tools_act_as_the_user() {
         ctx: &clerk,
         limits: ScriptLimits::default(),
         session: None,
+        tools: None,
     };
 
     let err = ai::call(
@@ -171,6 +174,7 @@ async fn sample_records_are_created_as_test_data_and_returned_as_untrusted() {
         ctx: &ctx,
         limits: ScriptLimits::default(),
         session: None,
+        tools: None,
     };
 
     let r = ai::call(

@@ -159,6 +159,15 @@ export interface FetchResponse {
   json: unknown;
 }
 
+export interface ToolDefinition {
+  /** What the tool does, for the model. */
+  description: string;
+  /** JSON Schema of the input (an object). */
+  input?: { type: "object"; properties?: Record<string, unknown>; required?: string[]; [k: string]: unknown };
+  /** It only reads. */
+  readOnly?: boolean;
+}
+
 export interface KvEntry<V = unknown> {
   key: string;
   value: V;

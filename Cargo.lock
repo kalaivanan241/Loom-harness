@@ -2072,6 +2072,7 @@ dependencies = [
  "flate2",
  "futures-util",
  "hmac",
+ "jsonschema",
  "loom_core",
  "loom_queue",
  "rand 0.8.5",

@@ -11,6 +11,7 @@ function testContext(host, as) {
     fire: (doctype, event, doc) => host.fire(as, doctype, event, doc),
     request: (method, path, options) => host.request(as, method, path, options ?? {}),
     runJob: (name, payload) => host.runJob(name, payload ?? null),
+    callTool: (name, input) => host.callTool(as, name, input ?? {}),
     advance: (duration) => host.advance(duration),
     secrets: (values) => host.secrets(values),
     registrations: () => host.registrations(),
