@@ -43,6 +43,13 @@ export default definePlugin({
       setTimeout: typeof setTimeout, std: typeof std, os: typeof os, WebAssembly: typeof WebAssembly,
     }));
     on("plugin_info", () => [ctx.plugin.name, ctx.settings.greeting]);
+    on("sync_after_setup", () => {
+      const flag = ctx.flag();
+      try { ctx.test.handler("late", () => 1); return [flag, "registered"]; }
+      catch (e) { return [flag, e.name]; }
+    });
+    const temp = ctx.test.handler("temporary", () => 1);
+    temp.dispose();
   },
 });
 "#;
@@ -54,14 +61,17 @@ struct Recorder {
     setups: Mutex<usize>,
 }
 
-impl SetupHost for Recorder {
-    fn call(&self, r: &HostRequest) -> Result<Value, HostError> {
-        match (r.service.as_str(), r.method.as_str()) {
-            ("test", "handler") => Ok(Value::Null),
-            (s, m) => Err(HostError::new(
-                "NotAvailableDuringSetup",
-                format!("ctx.{s}.{m} cannot be called during setup()"),
-            )),
+impl Bindings for Recorder {
+    fn sync_methods(&self) -> Vec<String> {
+        vec!["test.handler".into(), "ctx.flag".into()]
+    }
+
+    fn call(&self, r: &HostRequest, in_setup: bool) -> Result<Value, HostError> {
+        match (r.service.as_str(), r.method.as_str(), in_setup) {
+            ("test", "handler", true) => Ok(json!({ "$disposable": r.args[0] })),
+            ("ctx", "flag", _) => Ok(json!(in_setup)),
+            ("ctx", "dispose", true) => Ok(Value::Null),
+            (s, m, _) => Err(HostError::new("NotFound", format!("no sync call {s}.{m}"))),
         }
     }
 
@@ -70,6 +80,7 @@ impl SetupHost for Recorder {
         if handlers.is_empty() {
             *handlers = calls
                 .iter()
+                .filter(|c| c.method == "handler")
                 .map(|c| {
                     let name = c.args[0].as_str().unwrap().to_string();
                     (name, c.args[1]["$handler"].as_u64().unwrap() as u32)
@@ -103,7 +114,7 @@ fn spec(id: &str, source: &str, rec: Arc<Recorder>) -> PluginSpec {
             memory: 16 * MB,
             stack: 256 * 1024,
         },
-        setup: rec,
+        bindings: rec,
     }
 }
 
@@ -378,6 +389,12 @@ async fn host_errors_are_js_errors_and_uncaught_errors_fail_the_invocation() {
         p.call("plugin_info", vec![], quick()).await,
         Ok(json!(["acme.test", "hi"]))
     );
+    // Synchronous calls return values, not promises, and the host knows
+    // setup is over: registering now is refused.
+    assert_eq!(
+        p.call("sync_after_setup", vec![], quick()).await,
+        Ok(json!([false, "TypeError"]))
+    );
     // A thrown error is the plugin's bug, not a limit: the runtime is kept.
     tokio::time::sleep(Duration::from_millis(50)).await;
     assert_eq!(p.pool.stats().discarded, 0);
@@ -510,7 +527,7 @@ async fn setup_errors_fail_activation() {
         ),
         (
             "export default { async setup(ctx) { await ctx.docs.get('Note', 'N-1'); } };",
-            "NotAvailableDuringSetup: ctx.docs.get cannot be called during setup()",
+            "NotAvailableDuringSetup: ctx.docs.get can't be called during setup()",
         ),
         (
             "export const setup = () => {};",

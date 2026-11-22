@@ -7,8 +7,8 @@
 //! caller serves and checks on its own connection; see [`Running`].
 //!
 //! `setup(ctx)` runs once per runtime and may only register things. Its
-//! calls go to the pool's [`SetupHost`]; the functions it passes become
-//! handler ids that [`Invocation`]s name.
+//! registrations are synchronous calls served by the pool's [`Bindings`];
+//! the functions it passes become handler ids that [`Invocation`]s name.
 
 mod error;
 mod limits;
@@ -20,4 +20,4 @@ pub use limits::{InvocationLimits, RuntimeLimits};
 pub use pool::{
     Event, HostConfig, Invocation, Lane, PluginHost, PluginPool, PoolConfig, PoolStats, Running,
 };
-pub use runtime::{HostCall, HostRequest, PluginSpec, SetupHost};
+pub use runtime::{Bindings, HostCall, HostRequest, PluginSpec};

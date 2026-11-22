@@ -42,13 +42,21 @@ pub struct HostCall {
     pub reply: oneshot::Sender<Result<Value, HostError>>,
 }
 
-/// Serves the calls `setup(ctx)` makes. Setup may only register things, so
-/// this is synchronous and never touches the database.
-pub trait SetupHost: Send + Sync {
-    fn call(&self, request: &HostRequest) -> Result<Value, HostError>;
+/// The host side of the calls plugin code makes synchronously: registering
+/// things during `setup(ctx)` (`ctx.hooks.on`, `ctx.provide`, …) and pure
+/// helpers (`ctx.has`). They never wait and never touch the database. Every
+/// other call is asynchronous and goes to the invocation's caller; during
+/// setup those are refused, since setup may only register.
+pub trait Bindings: Send + Sync {
+    /// The synchronous calls, as `service.method`; `ctx.<name>` itself is
+    /// `ctx.<name>`.
+    fn sync_methods(&self) -> Vec<String>;
 
-    /// Called once setup has succeeded, with every call it made in order. An
-    /// error fails the runtime.
+    /// Serve a synchronous call. `in_setup` is true while `setup` runs.
+    fn call(&self, request: &HostRequest, in_setup: bool) -> Result<Value, HostError>;
+
+    /// Called once setup has succeeded, with every synchronous call it made,
+    /// in order. An error fails the runtime.
     fn finish(&self, calls: &[HostRequest]) -> Result<(), String> {
         let _ = calls;
         Ok(())
@@ -65,7 +73,7 @@ pub struct PluginSpec {
     pub plugin: Value,
     pub settings: Value,
     pub limits: RuntimeLimits,
-    pub setup: Arc<dyn SetupHost>,
+    pub bindings: Arc<dyn Bindings>,
 }
 
 /// Where the current invocation's host calls go.
@@ -76,13 +84,34 @@ struct Slot {
     limit: u32,
 }
 
-#[derive(Default)]
 struct Shared {
     slot: Mutex<Slot>,
     budget: Budget,
+    bindings: Arc<dyn Bindings>,
+    /// The synchronous calls made so far, while setup runs.
+    transcript: Mutex<Option<Vec<HostRequest>>>,
 }
 
 impl Shared {
+    fn call_sync(&self, service: String, method: String, args: String) -> String {
+        let reply = serde_json::from_str(&args)
+            .map_err(|e| HostError::new("TypeError", e.to_string()))
+            .and_then(|args| {
+                let request = HostRequest {
+                    service,
+                    method,
+                    args,
+                };
+                let mut transcript = self.transcript.lock().unwrap_or_else(|e| e.into_inner());
+                let out = self.bindings.call(&request, transcript.is_some());
+                if let Some(calls) = transcript.as_mut() {
+                    calls.push(request);
+                }
+                out
+            });
+        envelope(reply)
+    }
+
     fn begin(&self, tx: mpsc::UnboundedSender<HostCall>, limit: u32) {
         *self.lock() = Slot {
             tx: Some(tx),
@@ -163,7 +192,12 @@ impl PluginRuntime {
             BuiltinLoader::default().with_module(SDK_NAME, SDK),
         )
         .await;
-        let shared = Arc::new(Shared::default());
+        let shared = Arc::new(Shared {
+            slot: Mutex::default(),
+            budget: Budget::default(),
+            bindings: spec.bindings.clone(),
+            transcript: Mutex::default(),
+        });
         let s = shared.clone();
         rt.set_interrupt_handler(Some(Box::new(move || s.budget.check())))
             .await;
@@ -196,11 +230,21 @@ impl PluginRuntime {
         Ok(me)
     }
 
-    /// Define the prelude with the host-call function.
+    /// Define the prelude with the host-call functions.
     async fn install(&self) -> Result<(), PluginError> {
         let shared = self.shared.clone();
+        let sync_shared = self.shared.clone();
+        let sync_methods = self.shared.bindings.sync_methods();
         self.ctx
             .with(|ctx| {
+                let host_sync = Function::new(
+                    ctx.clone(),
+                    move |service: String, method: String, args: String| {
+                        sync_shared.call_sync(service, method, args)
+                    },
+                )
+                .catch(&ctx)
+                .map_err(|e| e.to_string())?;
                 let host = Function::new(
                     ctx.clone(),
                     Async(move |service: String, method: String, args: String| {
@@ -222,7 +266,7 @@ impl PluginRuntime {
                 .map_err(|e| e.to_string())?;
                 let prelude: Function = ctx.eval(PRELUDE).catch(&ctx).map_err(|e| e.to_string())?;
                 prelude
-                    .call::<_, ()>((host,))
+                    .call::<_, ()>((host, host_sync, sync_methods))
                     .catch(&ctx)
                     .map_err(|e| e.to_string())
             })
@@ -230,8 +274,8 @@ impl PluginRuntime {
             .map_err(PluginError::Load)
     }
 
-    /// Evaluate the module and run `setup(ctx)`, serving its calls with the
-    /// spec's [`SetupHost`].
+    /// Evaluate the module and run `setup(ctx)`. Its registrations go to the
+    /// spec's [`Bindings`]; asynchronous calls are refused.
     async fn setup(
         &mut self,
         spec: &PluginSpec,
@@ -279,11 +323,20 @@ impl PluginRuntime {
             Ok::<_, Fault>(written)
         });
 
-        let mut transcript = Vec::new();
-        let mut serve = |call: HostCall| {
-            let out = spec.setup.call(&call.request);
-            transcript.push(call.request);
-            let _ = call.reply.send(out);
+        *self
+            .shared
+            .transcript
+            .lock()
+            .unwrap_or_else(|e| e.into_inner()) = Some(Vec::new());
+        let serve = |call: HostCall| {
+            let r = &call.request;
+            let _ = call.reply.send(Err(HostError::new(
+                "NotAvailableDuringSetup",
+                format!(
+                    "ctx.{}.{} can't be called during setup(); setup may only register handlers",
+                    r.service, r.method
+                ),
+            )));
         };
         let out = {
             let work = self.shared.budget.timed(work);
@@ -301,6 +354,13 @@ impl PluginRuntime {
             serve(call);
         }
         self.shared.end();
+        let transcript = self
+            .shared
+            .transcript
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .take()
+            .unwrap_or_default();
 
         let written = match (self.shared.budget.stopped(), out) {
             (Some(stop), _) => Err(self.stop_error(stop, &limits)),
@@ -316,7 +376,7 @@ impl PluginRuntime {
         if let Some(bytes) = written {
             let _ = bytecode.set(bytes.into());
         }
-        spec.setup.finish(&transcript).map_err(PluginError::Load)
+        spec.bindings.finish(&transcript).map_err(PluginError::Load)
     }
 
     /// Run handler `handler` with `args`. Host calls go out on `tx`.

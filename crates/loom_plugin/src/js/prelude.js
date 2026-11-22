@@ -1,11 +1,15 @@
 // Evaluated in every plugin runtime before the plugin's module. It is called
-// once with the host's call function and defines `globalThis.__loom`, which
+// once with the host's call functions and defines `globalThis.__loom`, which
 // the host uses to run `setup` and to dispatch to registered handlers.
 //
 // `ctx.<service>.<method>(...args)` becomes one host call. The host decides
 // what services exist and checks every call; nothing here is a boundary.
-(function (hostCall) {
+// Calls named in `syncMethods` (registrations, `ctx.has`) return their result
+// directly; every other call returns a promise.
+(function (hostCall, hostSync, syncMethods) {
   "use strict";
+
+  const sync = new Set(syncMethods);
 
   const handlers = [];
   let inSetup = false;
@@ -31,6 +35,21 @@
     });
   }
 
+  function unwrap(text) {
+    const reply = JSON.parse(text);
+    if ("err" in reply) throw new HostError(reply.err);
+    const out = reply.ok;
+    if (out !== null && typeof out === "object" && "$disposable" in out) {
+      const token = out.$disposable;
+      return Object.freeze({ dispose: () => callSync("ctx", "dispose", [token]) });
+    }
+    return out;
+  }
+
+  function callSync(service, method, args) {
+    return unwrap(hostSync(service, method, encode(args)));
+  }
+
   function call(service, method, args) {
     let body;
     try {
@@ -38,11 +57,13 @@
     } catch (e) {
       return Promise.reject(e);
     }
-    return hostCall(service, method, body).then((text) => {
-      const reply = JSON.parse(text);
-      if ("err" in reply) throw new HostError(reply.err);
-      return reply.ok;
-    });
+    return hostCall(service, method, body).then(unwrap);
+  }
+
+  function method(service, name) {
+    return sync.has(`${service}.${name}`)
+      ? (...args) => callSync(service, name, args)
+      : (...args) => call(service, name, args);
   }
 
   function proxy(get) {
@@ -60,7 +81,7 @@
 
   const services = Object.create(null);
   function service(name) {
-    return (services[name] ??= proxy((method) => (...args) => call(name, method, args)));
+    return (services[name] ??= proxy((m) => method(name, m)));
   }
 
   function freeze(value) {
@@ -77,11 +98,21 @@
       throw new TypeError("server.js must `export default definePlugin({ setup(ctx) { … } })`");
     }
     const input = JSON.parse(inputJson);
-    const fixed = { plugin: freeze(input.plugin), settings: freeze(input.settings) };
-    const ctx = proxy((key) => (key in fixed ? fixed[key] : service(key)));
+    const fixed = {
+      plugin: freeze(input.plugin),
+      settings: freeze(input.settings),
+      // Another plugin's service: every call runs in the provider's runtime.
+      use: (key) => service(`svc:${key}`),
+    };
+    const ctx = proxy((key) => {
+      if (key in fixed) return fixed[key];
+      if (sync.has(`ctx.${key}`)) return (...args) => callSync("ctx", key, args);
+      return service(key);
+    });
     inSetup = true;
     try {
-      await plugin.setup(ctx);
+      const cleanup = await plugin.setup(ctx);
+      if (typeof cleanup === "function") callSync("ctx", "cleanup", [cleanup]);
     } finally {
       inSetup = false;
     }
