@@ -10,11 +10,14 @@
 //! registrations are synchronous calls served by the pool's [`Bindings`];
 //! the functions it passes become handler ids that [`Invocation`]s name.
 
+pub mod bindings;
 mod error;
 mod limits;
+pub mod manager;
 pub mod manifest;
 pub mod permission;
 mod pool;
+pub mod registry;
 mod runtime;
 
 pub use error::{HostError, PluginError};

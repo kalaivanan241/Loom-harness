@@ -240,6 +240,24 @@ pub async fn migrate_system_tables(pool: &PgPool) -> LoomResult<()> {
             .map_err(|e| LoomError::Internal(format!("Failed to migrate the job queue: {}", e)))?;
     }
 
+    // __plugin_registration: what each active plugin registered (hooks,
+    // routes, jobs, schedules, services). Every process upserts the same
+    // rows; disabling a plugin must leave none.
+    sqlx::query(
+        "CREATE TABLE IF NOT EXISTS \"__plugin_registration\" (
+            plugin VARCHAR(64) NOT NULL,
+            version VARCHAR(64) NOT NULL,
+            kind VARCHAR(20) NOT NULL,
+            key VARCHAR(400) NOT NULL,
+            detail JSONB NOT NULL DEFAULT '{}',
+            created TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+            PRIMARY KEY (plugin, kind, key)
+        )",
+    )
+    .execute(pool)
+    .await
+    .map_err(|e| LoomError::Internal(format!("Failed to migrate plugin tables: {}", e)))?;
+
     // __ai_session / __ai_message: assistant conversations, for auditing
     for ddl in [
         "CREATE TABLE IF NOT EXISTS \"__ai_session\" (

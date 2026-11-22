@@ -1,0 +1,562 @@
+//! Installed plugins, their dependency graph and their lifecycle in this
+//! process. Activation runs in dependency order; deactivation stops
+//! dependents first; disabling verifies that nothing stays registered.
+
+use std::collections::{BTreeMap, HashMap};
+use std::sync::Arc;
+use std::time::Duration;
+
+use serde_json::{json, Value};
+use sqlx::PgPool;
+
+use crate::bindings::PluginBindings;
+use crate::limits::{InvocationLimits, RuntimeLimits};
+use crate::manifest::ValidManifest;
+use crate::pool::{Invocation, PluginHost, PoolConfig};
+use crate::registry::{ActivePlugin, Kind, Registry};
+use crate::runtime::PluginSpec;
+
+#[derive(Debug, Clone, Copy)]
+pub struct ManagerConfig {
+    pub pool: PoolConfig,
+    pub limits: RuntimeLimits,
+    /// How long disabling waits for running invocations before cancelling.
+    pub drain: Duration,
+}
+
+impl Default for ManagerConfig {
+    fn default() -> Self {
+        Self {
+            pool: PoolConfig::default(),
+            limits: RuntimeLimits::default(),
+            drain: Duration::from_secs(10),
+        }
+    }
+}
+
+pub struct InstallRequest {
+    pub manifest: ValidManifest,
+    /// `dist/server.js`.
+    pub source: String,
+    /// The DocTypes the package defines; `doc:<action>:*` covers these.
+    pub owned_doctypes: Vec<String>,
+    pub settings: Value,
+}
+
+/// What happens to a plugin's queued jobs when it is disabled.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum JobsOnDisable {
+    /// Leave them queued; they run if the plugin is enabled again.
+    #[default]
+    Keep,
+    Cancel,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Change {
+    Activated(String),
+    Deactivated { plugin: String, reason: String },
+    Failed { plugin: String, error: String },
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PluginStatus {
+    pub name: String,
+    pub version: String,
+    /// What the admin chose.
+    pub enabled: bool,
+    /// What is running in this process.
+    pub active: bool,
+    /// Required services with no provider, e.g. `acme.greeter@1`.
+    pub waiting_for: Vec<String>,
+    pub error: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, thiserror::Error)]
+pub enum ManagerError {
+    #[error("{0} is not installed")]
+    NotFound(String),
+    #[error("{0}")]
+    Conflict(String),
+    #[error("installing {plugin} would create a dependency cycle: {}", path.join(" → "))]
+    Cycle { plugin: String, path: Vec<String> },
+    #[error("{plugin} could not be activated: {error}")]
+    Activation { plugin: String, error: String },
+    #[error("{plugin} left registrations behind after it was disabled: {}", entries.join(", "))]
+    Leak {
+        plugin: String,
+        entries: Vec<String>,
+    },
+    #[error("database error: {0}")]
+    Db(String),
+}
+
+struct Installed {
+    manifest: Arc<ValidManifest>,
+    source: Arc<str>,
+    owned: Vec<String>,
+    settings: Value,
+    enabled: bool,
+    active: Option<Arc<ActivePlugin>>,
+    error: Option<String>,
+}
+
+type Plugins = BTreeMap<String, Installed>;
+
+pub struct PluginManager {
+    host: Arc<PluginHost>,
+    db: PgPool,
+    registry: Arc<Registry>,
+    config: ManagerConfig,
+    plugins: tokio::sync::Mutex<Plugins>,
+}
+
+impl PluginManager {
+    pub fn new(host: Arc<PluginHost>, db: PgPool, config: ManagerConfig) -> Self {
+        Self {
+            host,
+            db,
+            registry: Arc::new(Registry::new()),
+            config,
+            plugins: tokio::sync::Mutex::default(),
+        }
+    }
+
+    pub fn registry(&self) -> &Arc<Registry> {
+        &self.registry
+    }
+
+    /// Add a plugin, disabled. Refused if its name or namespace is taken or
+    /// its `requires` would create a dependency cycle.
+    pub async fn install(&self, req: InstallRequest) -> Result<(), ManagerError> {
+        let mut plugins = self.plugins.lock().await;
+        let name = req.manifest.name().to_string();
+        if plugins.contains_key(&name) {
+            return Err(ManagerError::Conflict(format!(
+                "{name} is already installed"
+            )));
+        }
+        if let Some((other, _)) = plugins
+            .iter()
+            .find(|(_, p)| p.manifest.namespace() == req.manifest.namespace())
+        {
+            return Err(ManagerError::Conflict(format!(
+                "namespace '{}' is already used by {other}",
+                req.manifest.namespace()
+            )));
+        }
+        let mut graph: Vec<&ValidManifest> = plugins.values().map(|p| &*p.manifest).collect();
+        graph.push(&req.manifest);
+        if let Some(path) = find_cycle(&graph) {
+            return Err(ManagerError::Cycle { plugin: name, path });
+        }
+        plugins.insert(
+            name,
+            Installed {
+                manifest: Arc::new(req.manifest),
+                source: req.source.into(),
+                owned: req.owned_doctypes,
+                settings: req.settings,
+                enabled: false,
+                active: None,
+                error: None,
+            },
+        );
+        Ok(())
+    }
+
+    /// Remove a disabled plugin.
+    pub async fn uninstall(&self, name: &str) -> Result<(), ManagerError> {
+        let mut plugins = self.plugins.lock().await;
+        match plugins.get(name) {
+            None => Err(ManagerError::NotFound(name.into())),
+            Some(p) if p.enabled => Err(ManagerError::Conflict(format!(
+                "disable {name} before uninstalling it"
+            ))),
+            Some(_) => {
+                plugins.remove(name);
+                Ok(())
+            }
+        }
+    }
+
+    /// Enable a plugin. It activates now if everything it requires is
+    /// available, and later (when a provider appears) if not. An error in
+    /// its module or `setup` leaves it disabled.
+    pub async fn enable(&self, name: &str) -> Result<Vec<Change>, ManagerError> {
+        let mut plugins = self.plugins.lock().await;
+        let p = plugins
+            .get_mut(name)
+            .ok_or_else(|| ManagerError::NotFound(name.into()))?;
+        p.enabled = true;
+        p.error = None;
+        let mut changes = Vec::new();
+        self.reconcile(&mut plugins, &mut changes).await;
+        let p = &plugins[name];
+        if let (None, Some(error)) = (&p.active, p.error.clone()) {
+            if let Some(p) = plugins.get_mut(name) {
+                p.enabled = false;
+            }
+            return Err(ManagerError::Activation {
+                plugin: name.into(),
+                error,
+            });
+        }
+        Ok(changes)
+    }
+
+    /// Disable a plugin, after deactivating every plugin that requires a
+    /// service it provides. Those stay enabled and come back with it.
+    pub async fn disable(
+        &self,
+        name: &str,
+        jobs: JobsOnDisable,
+    ) -> Result<Vec<Change>, ManagerError> {
+        let mut plugins = self.plugins.lock().await;
+        let p = plugins
+            .get_mut(name)
+            .ok_or_else(|| ManagerError::NotFound(name.into()))?;
+        p.enabled = false;
+        let mut changes = Vec::new();
+        let out = self
+            .deactivate_tree(&mut plugins, name, "disabled", &mut changes)
+            .await;
+        if jobs == JobsOnDisable::Cancel {
+            loom_queue::queue::cancel_owned(&self.db, &format!("plugin:{name}"))
+                .await
+                .map_err(|e| ManagerError::Db(e.to_string()))?;
+        }
+        out.map(|()| changes)
+    }
+
+    /// New settings: setup runs again with them.
+    pub async fn set_settings(
+        &self,
+        name: &str,
+        settings: Value,
+    ) -> Result<Vec<Change>, ManagerError> {
+        let mut plugins = self.plugins.lock().await;
+        let p = plugins
+            .get_mut(name)
+            .ok_or_else(|| ManagerError::NotFound(name.into()))?;
+        p.settings = settings;
+        p.error = None;
+        let mut changes = Vec::new();
+        self.deactivate_tree(&mut plugins, name, "settings changed", &mut changes)
+            .await?;
+        self.reconcile(&mut plugins, &mut changes).await;
+        Ok(changes)
+    }
+
+    pub async fn status(&self) -> Vec<PluginStatus> {
+        let plugins = self.plugins.lock().await;
+        plugins
+            .iter()
+            .map(|(name, p)| PluginStatus {
+                name: name.clone(),
+                version: p.manifest.version.to_string(),
+                enabled: p.enabled,
+                active: p.active.is_some(),
+                waiting_for: match p.active {
+                    Some(_) => Vec::new(),
+                    None => self.missing(&p.manifest),
+                },
+                error: p.error.clone(),
+            })
+            .collect()
+    }
+
+    /// The running version of `name`, if it is active.
+    pub async fn active(&self, name: &str) -> Option<Arc<ActivePlugin>> {
+        self.plugins.lock().await.get(name)?.active.clone()
+    }
+
+    fn missing(&self, m: &ValidManifest) -> Vec<String> {
+        m.requires
+            .iter()
+            .filter(|r| !self.registry.satisfies(r))
+            .map(|r| r.to_string())
+            .collect()
+    }
+
+    /// Activate every enabled plugin whose requirements are met, repeating
+    /// as providers come up, so activation follows dependency order.
+    async fn reconcile(&self, plugins: &mut Plugins, changes: &mut Vec<Change>) {
+        loop {
+            let ready: Vec<String> = plugins
+                .iter()
+                .filter(|(_, p)| p.enabled && p.active.is_none() && p.error.is_none())
+                .filter(|(_, p)| self.missing(&p.manifest).is_empty())
+                .map(|(name, _)| name.clone())
+                .collect();
+            let mut progressed = false;
+            for name in ready {
+                match self.activate_one(&plugins[&name]).await {
+                    Ok(active) => {
+                        if let Some(p) = plugins.get_mut(&name) {
+                            p.active = Some(active);
+                        }
+                        changes.push(Change::Activated(name));
+                        progressed = true;
+                    }
+                    Err(error) => {
+                        tracing::error!(plugin = %name, "activation failed: {}", error);
+                        if let Some(p) = plugins.get_mut(&name) {
+                            p.error = Some(error.clone());
+                        }
+                        changes.push(Change::Failed {
+                            plugin: name,
+                            error,
+                        });
+                    }
+                }
+            }
+            if !progressed {
+                return;
+            }
+        }
+    }
+
+    async fn activate_one(&self, p: &Installed) -> Result<Arc<ActivePlugin>, String> {
+        let m = &p.manifest;
+        let bindings = Arc::new(PluginBindings::new(
+            m.clone(),
+            p.owned.clone(),
+            self.registry.clone(),
+        ));
+        let spec = PluginSpec {
+            id: format!("{}@{}", m.name(), m.version),
+            source: p.source.clone(),
+            plugin: json!({
+                "name": m.name(),
+                "version": m.version.to_string(),
+                "namespace": m.namespace(),
+                "title": m.manifest.title,
+            }),
+            settings: p.settings.clone(),
+            limits: self.config.limits,
+            bindings: bindings.clone(),
+        };
+        let pool = self.host.pool(spec, self.config.pool);
+        pool.activate().await.map_err(|e| e.to_string())?;
+        let active = Arc::new(ActivePlugin {
+            manifest: m.clone(),
+            grant: m
+                .permissions
+                .grant(m.name(), &m.version.to_string(), &p.owned),
+            owned_doctypes: p.owned.clone(),
+            registrations: bindings.registrations().unwrap_or_default(),
+            pool,
+        });
+        let regs = &active.registrations;
+        for (i, reg) in regs.iter().enumerate() {
+            if let Err(e) = self.registry.register(&active, reg) {
+                for done in regs[..i].iter().rev() {
+                    self.registry.dispose(&active, done);
+                }
+                active.pool.close();
+                return Err(e);
+            }
+        }
+        if let Err(e) = self.persist(&active).await {
+            for reg in regs.iter().rev() {
+                self.registry.dispose(&active, reg);
+            }
+            active.pool.close();
+            return Err(format!("could not record its registrations: {e}"));
+        }
+        Ok(active)
+    }
+
+    /// Deactivate `name` and, first, every active plugin that requires a
+    /// service it provides.
+    async fn deactivate_tree(
+        &self,
+        plugins: &mut Plugins,
+        name: &str,
+        reason: &str,
+        changes: &mut Vec<Change>,
+    ) -> Result<(), ManagerError> {
+        let Some(active) = plugins.get(name).and_then(|p| p.active.clone()) else {
+            return Ok(());
+        };
+        let provided: Vec<&str> = active
+            .registrations
+            .iter()
+            .filter(|r| r.kind == Kind::Service)
+            .map(|r| r.key.as_str())
+            .collect();
+        let dependents: Vec<String> = plugins
+            .iter()
+            .filter(|(n, p)| n.as_str() != name && p.active.is_some())
+            .filter(|(_, p)| {
+                p.manifest
+                    .requires
+                    .iter()
+                    .any(|r| provided.contains(&r.key.as_str()))
+            })
+            .map(|(n, _)| n.clone())
+            .collect();
+        let why = format!("{name} stopped providing {}", provided.join(", "));
+        for dependent in dependents {
+            Box::pin(self.deactivate_tree(plugins, &dependent, &why, changes)).await?;
+        }
+        if let Some(p) = plugins.get_mut(name) {
+            p.active = None;
+        }
+        changes.push(Change::Deactivated {
+            plugin: name.into(),
+            reason: reason.into(),
+        });
+        self.deactivate_one(&active).await
+    }
+
+    /// Stop invocations, run the cleanup function, dispose registrations in
+    /// reverse order, drop the runtimes, then check nothing is left.
+    async fn deactivate_one(&self, active: &Arc<ActivePlugin>) -> Result<(), ManagerError> {
+        let name = active.name();
+        let cleanup = self
+            .registry
+            .cleanup(name)
+            .map(|h| Invocation::new(h.id, vec![], InvocationLimits::INTERACTIVE));
+        if let Some(Err(e)) = active.pool.shutdown(self.config.drain, cleanup).await {
+            tracing::warn!(plugin = %name, "cleanup() failed: {}", e);
+        }
+        for reg in active.registrations.iter().rev() {
+            self.registry.dispose(active, reg);
+        }
+        let db = |e: sqlx::Error| ManagerError::Db(e.to_string());
+        for reg in active.registrations.iter().rev() {
+            sqlx::query("DELETE FROM \"__plugin_registration\" WHERE plugin = $1 AND kind = $2 AND key = $3")
+                .bind(name)
+                .bind(reg.kind.as_str())
+                .bind(&reg.key)
+                .execute(&self.db)
+                .await
+                .map_err(db)?;
+        }
+
+        let mut leaks: Vec<String> = self
+            .registry
+            .entries_for(name)
+            .into_iter()
+            .map(|(kind, key)| format!("{} {key} (in memory)", kind.as_str()))
+            .collect();
+        let rows: Vec<(String, String)> = sqlx::query_as(
+            "SELECT kind, key FROM \"__plugin_registration\" WHERE plugin = $1 ORDER BY kind, key",
+        )
+        .bind(name)
+        .fetch_all(&self.db)
+        .await
+        .map_err(db)?;
+        leaks.extend(
+            rows.iter()
+                .map(|(kind, key)| format!("{kind} {key} (in __plugin_registration)")),
+        );
+        if leaks.is_empty() {
+            return Ok(());
+        }
+        // Remove them either way, so the next activation starts clean.
+        self.registry.purge(name);
+        sqlx::query("DELETE FROM \"__plugin_registration\" WHERE plugin = $1")
+            .bind(name)
+            .execute(&self.db)
+            .await
+            .map_err(db)?;
+        tracing::error!(plugin = %name, "registrations leaked after disable: {}", leaks.join(", "));
+        match cfg!(debug_assertions) {
+            true => Err(ManagerError::Leak {
+                plugin: name.into(),
+                entries: leaks,
+            }),
+            false => Ok(()),
+        }
+    }
+
+    /// Record the registrations. Rows this plugin no longer registers (left
+    /// by an older version or a crashed process) are removed.
+    async fn persist(&self, active: &ActivePlugin) -> Result<(), sqlx::Error> {
+        let mut tx = self.db.begin().await?;
+        let (kinds, keys): (Vec<&str>, Vec<&str>) = active
+            .registrations
+            .iter()
+            .map(|r| (r.kind.as_str(), r.key.as_str()))
+            .unzip();
+        sqlx::query(
+            "DELETE FROM \"__plugin_registration\" WHERE plugin = $1 \
+             AND (kind, key) NOT IN (SELECT * FROM UNNEST($2::text[], $3::text[]))",
+        )
+        .bind(active.name())
+        .bind(&kinds)
+        .bind(&keys)
+        .execute(&mut *tx)
+        .await?;
+        for reg in &active.registrations {
+            sqlx::query(
+                "INSERT INTO \"__plugin_registration\" (plugin, version, kind, key, detail) \
+                 VALUES ($1, $2, $3, $4, $5) \
+                 ON CONFLICT (plugin, kind, key) DO UPDATE SET version = EXCLUDED.version, detail = EXCLUDED.detail",
+            )
+            .bind(active.name())
+            .bind(active.version())
+            .bind(reg.kind.as_str())
+            .bind(&reg.key)
+            .bind(&reg.detail)
+            .execute(&mut *tx)
+            .await?;
+        }
+        tx.commit().await
+    }
+}
+
+/// A cycle in the `requires` graph, as plugin names from the first plugin
+/// back to itself.
+pub fn find_cycle(manifests: &[&ValidManifest]) -> Option<Vec<String>> {
+    let mut providers: HashMap<&str, Vec<&str>> = HashMap::new();
+    for m in manifests {
+        for (key, _) in &m.provides {
+            providers.entry(key.as_str()).or_default().push(m.name());
+        }
+    }
+    let edges: BTreeMap<&str, Vec<&str>> = manifests
+        .iter()
+        .map(|m| {
+            let to = m
+                .requires
+                .iter()
+                .flat_map(|r| providers.get(r.key.as_str()).cloned().unwrap_or_default())
+                .collect();
+            (m.name(), to)
+        })
+        .collect();
+
+    fn visit<'a>(
+        node: &'a str,
+        edges: &BTreeMap<&'a str, Vec<&'a str>>,
+        stack: &mut Vec<&'a str>,
+        done: &mut Vec<&'a str>,
+    ) -> Option<Vec<String>> {
+        if let Some(i) = stack.iter().position(|n| *n == node) {
+            let mut path: Vec<String> = stack[i..].iter().map(|s| s.to_string()).collect();
+            path.push(node.to_string());
+            return Some(path);
+        }
+        if done.contains(&node) {
+            return None;
+        }
+        stack.push(node);
+        for next in edges.get(node).into_iter().flatten() {
+            if let Some(path) = visit(next, edges, stack, done) {
+                return Some(path);
+            }
+        }
+        stack.pop();
+        done.push(node);
+        None
+    }
+
+    let (mut stack, mut done) = (Vec::new(), Vec::new());
+    edges
+        .keys()
+        .find_map(|n| visit(n, &edges, &mut stack, &mut done))
+}

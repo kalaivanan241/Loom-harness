@@ -1,15 +1,16 @@
 //! The plugin host's executors and per-plugin pools of runtimes.
 
+use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Duration;
 
 use serde_json::Value;
 use tokio::runtime::{Builder, Handle, Runtime};
-use tokio::sync::{mpsc, oneshot, OwnedSemaphorePermit, Semaphore};
+use tokio::sync::{mpsc, oneshot, Notify, OwnedSemaphorePermit, Semaphore};
 use tokio::task::AbortHandle;
 
-use crate::error::PluginError;
+use crate::error::{HostError, PluginError};
 use crate::limits::InvocationLimits;
 use crate::runtime::{HostCall, PluginRuntime, PluginSpec};
 
@@ -118,6 +119,9 @@ impl PluginHost {
                 closed: AtomicBool::new(false),
                 created: AtomicU64::new(0),
                 discarded: AtomicU64::new(0),
+                inflight: Mutex::default(),
+                next_id: AtomicU64::new(0),
+                drained: Notify::new(),
             }),
         }
     }
@@ -196,6 +200,33 @@ struct Pool {
     closed: AtomicBool,
     created: AtomicU64,
     discarded: AtomicU64,
+    /// Running invocations, so shutdown can wait for them or cancel them.
+    inflight: Mutex<HashMap<u64, Inflight>>,
+    next_id: AtomicU64,
+    drained: Notify,
+}
+
+#[derive(Default)]
+struct Inflight {
+    cancel: Arc<AtomicBool>,
+    task: Option<AbortHandle>,
+}
+
+/// Removes an invocation from `inflight` when its task ends, is aborted or
+/// is dropped before it first runs.
+struct InflightGuard {
+    pool: Arc<Pool>,
+    id: u64,
+}
+
+impl Drop for InflightGuard {
+    fn drop(&mut self) {
+        let mut inflight = self.pool.inflight();
+        inflight.remove(&self.id);
+        if inflight.is_empty() {
+            self.pool.drained.notify_waiters();
+        }
+    }
 }
 
 struct LaneState {
@@ -233,8 +264,17 @@ impl PluginPool {
 
     /// Start an invocation. Serve its host calls with [`Running::next`].
     pub async fn start(&self, lane: Lane, inv: Invocation) -> Result<Running, PluginError> {
+        self.start_inner(lane, inv, false).await
+    }
+
+    async fn start_inner(
+        &self,
+        lane: Lane,
+        inv: Invocation,
+        even_if_closed: bool,
+    ) -> Result<Running, PluginError> {
         let pool = &self.inner;
-        if pool.closed.load(Ordering::Acquire) {
+        if pool.closed.load(Ordering::Acquire) && !even_if_closed {
             return Err(PluginError::Closed);
         }
         let state = &pool.lanes[lane.index()];
@@ -247,6 +287,18 @@ impl PluginPool {
         let (done_tx, done) = oneshot::channel();
         let cancel = Arc::new(AtomicBool::new(false));
         let wall = inv.limits.wall;
+        let id = pool.next_id.fetch_add(1, Ordering::Relaxed);
+        pool.inflight().insert(
+            id,
+            Inflight {
+                cancel: cancel.clone(),
+                task: None,
+            },
+        );
+        let guard = InflightGuard {
+            pool: pool.clone(),
+            id,
+        };
         let task = state.exec.spawn(run(
             pool.clone(),
             lane,
@@ -255,8 +307,11 @@ impl PluginPool {
             tx,
             done_tx,
             cancel.clone(),
-            permit,
+            (permit, guard),
         ));
+        if let Some(entry) = pool.inflight().get_mut(&id) {
+            entry.task = Some(task.abort_handle());
+        }
         Ok(Running {
             calls,
             done,
@@ -267,6 +322,64 @@ impl PluginPool {
             task: task.abort_handle(),
             finished: false,
         })
+    }
+
+    /// Disable: refuse new invocations, give running ones up to `wait` to
+    /// finish and cancel the rest, then run `last` (the plugin's cleanup
+    /// function) with every host call refused, and drop the runtimes.
+    pub async fn shutdown(
+        &self,
+        wait: Duration,
+        last: Option<Invocation>,
+    ) -> Option<Result<Value, PluginError>> {
+        let pool = &self.inner;
+        pool.closed.store(true, Ordering::Release);
+        let deadline = tokio::time::Instant::now() + wait;
+        loop {
+            let drained = pool.drained.notified();
+            tokio::pin!(drained);
+            drained.as_mut().enable();
+            if pool.inflight().is_empty() {
+                break;
+            }
+            if tokio::time::timeout_at(deadline, drained).await.is_err() {
+                for entry in pool.inflight().values() {
+                    entry.cancel.store(true, Ordering::Relaxed);
+                    if let Some(task) = &entry.task {
+                        task.abort();
+                    }
+                }
+                break;
+            }
+        }
+        let out = match last {
+            Some(mut inv) => {
+                inv.reentrant = true;
+                Some(self.run_refusing_calls(inv).await)
+            }
+            None => None,
+        };
+        self.close();
+        out
+    }
+
+    async fn run_refusing_calls(&self, inv: Invocation) -> Result<Value, PluginError> {
+        let mut running = self.start_inner(Lane::Interactive, inv, true).await?;
+        loop {
+            match running.next().await {
+                Event::Call(call) => {
+                    let r = &call.request;
+                    let message = format!(
+                        "ctx.{}.{} can't be called from cleanup(); it runs in every process as the plugin stops",
+                        r.service, r.method
+                    );
+                    let _ = call
+                        .reply
+                        .send(Err(HostError::new("NotAvailable", message)));
+                }
+                Event::Done(out) => return out,
+            }
+        }
     }
 
     /// Stop handing out runtimes. Idle ones are dropped now; running ones
@@ -321,6 +434,10 @@ impl Pool {
         Ok(rt)
     }
 
+    fn inflight(&self) -> std::sync::MutexGuard<'_, HashMap<u64, Inflight>> {
+        self.inflight.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
     fn give_back(&self, lane: Lane, rt: PluginRuntime) {
         let state = &self.lanes[lane.index()];
         let current = !self.closed.load(Ordering::Acquire)
@@ -341,7 +458,7 @@ async fn run(
     tx: mpsc::UnboundedSender<HostCall>,
     done: oneshot::Sender<Result<Value, PluginError>>,
     cancel: Arc<AtomicBool>,
-    permit: Option<OwnedSemaphorePermit>,
+    held: (Option<OwnedSemaphorePermit>, InflightGuard),
 ) {
     let mut rt = match idle {
         Some(rt) => rt,
@@ -368,7 +485,7 @@ async fn run(
     } else {
         pool.discarded.fetch_add(1, Ordering::Relaxed);
     }
-    drop(permit);
+    drop(held);
 }
 
 /// What a running invocation wants next.

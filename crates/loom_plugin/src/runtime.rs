@@ -65,7 +65,7 @@ pub trait Bindings: Send + Sync {
 
 /// What a pool's runtimes are made from.
 pub struct PluginSpec {
-    /// `<namespace>.<name>@<version>`, used in module names and logs.
+    /// `<name>@<version>`, used in module names and logs.
     pub id: String,
     /// The bundle's `dist/server.js`.
     pub source: Arc<str>,
@@ -104,7 +104,9 @@ impl Shared {
                 };
                 let mut transcript = self.transcript.lock().unwrap_or_else(|e| e.into_inner());
                 let out = self.bindings.call(&request, transcript.is_some());
-                if let Some(calls) = transcript.as_mut() {
+                // A call that threw registered nothing, even if setup
+                // caught the error.
+                if let (Some(calls), Ok(_)) = (transcript.as_mut(), &out) {
                     calls.push(request);
                 }
                 out

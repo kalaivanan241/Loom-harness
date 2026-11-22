@@ -192,6 +192,24 @@ A plugin's pool is split the same way, so a 60 s job can never take the runtime 
 2. upserts `__plugin_registration (plugin, version, kind, key, detail, created)`, unique on `(plugin, kind, key)`. Every process upserts the same rows, which is harmless;
 3. returns a `Disposable`. Its `dispose()` removes both.
 
+**The v1 registration API** (as built in commit 5; `crates/loom_plugin/src/bindings.rs`). Registrations are **synchronous** calls, so each returns a `Disposable` and a bad one throws at its own line. They are checked when made and again when setup finishes:
+
+| Call | Key | Needs |
+|---|---|---|
+| `ctx.hooks.on(doctype, event, fn)` | `<DocType>:<event>` | `hooks@1` in `requires`; `doc:read:<DocType>` (the hook sees the document) |
+| `ctx.api.get/post/put/patch/delete(path, fn, { auth?, maxBody? })` | `<METHOD> <path>` | `api@1`; `api:auth:<path>`, or `api:public:<path>` with `auth: "public"`; `maxBody` ≤ 10 MB, default 1 MB |
+| `ctx.queue.handle(name, fn)` | name | `queue@1` |
+| `ctx.scheduler.cron(name, expr, fn)`, `.daily(name, "HH:MM", fn)`, `.every(name, "15m" \| "2h", fn)` | name | `scheduler@1`; times are UTC; `every` must divide an hour or a day; the cron is validated against the scheduler's matcher |
+| `ctx.provide(key, { method: fn, … })` | key | the key in `provides` |
+| `ctx.on("service:available" \| "service:unavailable", fn)` | event | — |
+| `return fn` from `setup` | `cleanup` | — |
+
+- A plugin registers each key once (one `before_save` hook per DocType, for example). Using a core service the manifest doesn't `require` is refused, which keeps `requires` honest for when `hooks@2` exists.
+- `Disposable.dispose()` works during setup. Afterwards registrations change only by re-running setup (re-enable or new settings), because each replica runs its own setup and they must agree.
+- `ctx.has(key)` is synchronous and needs the key in `requires` or `optional`.
+- The cleanup function runs once per process when the plugin stops, so it gets no host calls. One-time teardown belongs in a job.
+- Two plugins providing the same well-known key: until the install review lets the admin choose (commit 7), the second one fails to activate with a message naming the first.
+
 **Disable** runs in this order:
 1. Stop new invocations, so the semaphore is closed.
 2. Wait for in-flight invocations, up to the wall-clock limit, then cancel them.
