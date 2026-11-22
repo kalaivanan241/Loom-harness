@@ -409,3 +409,25 @@ pub async fn simulate(
         Err(e) => studio_error(e),
     }
 }
+
+#[derive(serde::Deserialize)]
+pub struct RunCode {
+    code: String,
+}
+
+/// POST /api/studio/:id/run: run a JavaScript snippet as the loaded plugin.
+pub async fn run_code(
+    State(state): State<AppState>,
+    Extension(ctx): Extension<RequestContext>,
+    Path(id): Path<String>,
+    Json(body): Json<RunCode>,
+) -> Response {
+    let studio = match studio(&state, &ctx) {
+        Ok(s) => s,
+        Err(r) => return *r,
+    };
+    match studio.run_code(&id, &ctx.user, &body.code).await {
+        Ok(out) => Json(out).into_response(),
+        Err(e) => studio_error(e),
+    }
+}

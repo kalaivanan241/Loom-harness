@@ -613,6 +613,67 @@ impl PluginManager {
         self.plugins.lock().await.get(name)?.active.clone()
     }
 
+    /// A one-off copy of active plugin `name` running `source` instead of
+    /// its own code (Studio's `run_code`): the same manifest, grant, owned
+    /// DocTypes, settings, secrets, HTTP and recorder, registered nowhere.
+    /// `source`'s setup may register jobs whatever the plugin requires, but
+    /// every host call is checked against the plugin's own manifest. Close
+    /// its pool when done.
+    pub async fn scratch(&self, name: &str, source: String) -> Result<Arc<ActivePlugin>, String> {
+        let (real, settings) = {
+            let plugins = self.plugins.lock().await;
+            let p = plugins
+                .get(name)
+                .ok_or_else(|| format!("{name} isn't loaded"))?;
+            let active = p
+                .active
+                .clone()
+                .ok_or_else(|| format!("{name} isn't active"))?;
+            (active, p.settings.clone())
+        };
+        let m = &real.manifest;
+        let mut for_setup = (**m).clone();
+        if !for_setup.declares("queue") {
+            for_setup.requires.push(crate::manifest::ServiceReq {
+                key: "queue".into(),
+                major: 1,
+            });
+        }
+        let bindings = Arc::new(PluginBindings::new(
+            Arc::new(for_setup),
+            real.owned_doctypes.clone(),
+            self.registry.clone(),
+        ));
+        let spec = PluginSpec {
+            id: format!("{}@{}+run", m.name(), m.version),
+            source: source.into(),
+            plugin: json!({
+                "name": m.name(),
+                "version": m.version.to_string(),
+                "namespace": m.namespace(),
+                "title": m.manifest.title,
+            }),
+            settings,
+            limits: self.config.limits,
+            bindings: bindings.clone(),
+            modules: Vec::new(),
+        };
+        let pool = self.host.pool(spec, self.config.pool);
+        pool.activate().await.map_err(|e| e.to_string())?;
+        Ok(Arc::new(ActivePlugin {
+            manifest: m.clone(),
+            grant: real.grant.clone(),
+            owned_doctypes: real.owned_doctypes.clone(),
+            registrations: bindings.registrations().unwrap_or_default(),
+            secret_key: real.secret_key.clone(),
+            breaker: real.breaker.clone(),
+            recorder: real.recorder.clone(),
+            usage: Default::default(),
+            http: real.http.clone(),
+            pool,
+        }))
+    }
+
     fn missing(&self, m: &ValidManifest) -> Vec<String> {
         m.requires
             .iter()

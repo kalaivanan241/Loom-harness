@@ -275,6 +275,13 @@ impl Simulation {
     }
 }
 
+/// The job a `run_code` snippet runs as.
+const RUN_JOB: &str = "studio.run";
+/// A `run_code` snippet's size.
+const MAX_CODE_BYTES: usize = 64 * 1024;
+/// How much of a snippet's result comes back.
+const MAX_RESULT_BYTES: usize = 32 * 1024;
+
 pub struct Studio {
     site: PgPool,
     registry: Arc<DocTypeRegistry>,
@@ -914,6 +921,112 @@ impl Studio {
             user,
             "simulate",
             json!({ "kind": kind, "ok": ok }),
+        )
+        .await;
+        Ok(value)
+    }
+
+    /// Run a JavaScript snippet as the loaded plugin, in the sandbox: the
+    /// body of an `async` function with `ctx` in scope, whose return value
+    /// comes back. Every call it makes goes through the plugin's own
+    /// permission checks: it can do only what the plugin could.
+    pub async fn run_code(&self, id: &str, user: &str, code: &str) -> Result<Value, StudioError> {
+        if code.len() > MAX_CODE_BYTES {
+            return Err(StudioError::Refused(format!(
+                "a snippet is {} KB at most",
+                MAX_CODE_BYTES / 1024
+            )));
+        }
+        let session = self.session(id, user).await?;
+        let sb = &session.sandbox;
+        let name = session.plugin().ok_or_else(|| {
+            StudioError::Refused(
+                "no plugin is loaded: run_code runs as the plugin, so build and load it first"
+                    .into(),
+            )
+        })?;
+        let source = format!(
+            "import {{ definePlugin }} from \"@loom/plugin-sdk\";\n\
+             export default definePlugin({{ setup(ctx) {{ ctx.queue.handle(\"{RUN_JOB}\", async () => {{\n{code}\n}}); }} }});\n"
+        );
+        let recorder = sb
+            .manager
+            .active(&name)
+            .await
+            .and_then(|p| p.recorder.clone());
+        let before = recorder.as_ref().map(|r| r.traced_count()).unwrap_or(0);
+        let out: Result<Value, String> = match sb.manager.scratch(&name, source).await {
+            Err(e) => Err(format!("the snippet didn't load: {e}")),
+            Ok(scratch) => {
+                let handler = scratch
+                    .registrations
+                    .iter()
+                    .find(|r| r.kind == crate::registry::Kind::Job && r.key == RUN_JOB)
+                    .and_then(|r| r.handler);
+                let out = match handler {
+                    None => Err("the snippet didn't load".to_string()),
+                    Some(handler) => {
+                        let env = crate::serve::CallEnv::new(
+                            crate::serve::service_user(&sb.system(), &scratch),
+                            sb.hooks.as_ref(),
+                            crate::serve::Phase::Free,
+                            scratch.clone(),
+                            sb.manager.registry(),
+                        );
+                        let inv = crate::pool::Invocation::new(
+                            handler,
+                            vec![Value::Null, json!({ "jobId": 0, "attempt": 1 })],
+                            crate::serve::Phase::Free.limits(crate::pool::Lane::Background),
+                        );
+                        crate::serve::invoke(
+                            &mut crate::serve::Conn::Pool(&sb.pool),
+                            &env,
+                            crate::pool::Lane::Background,
+                            inv,
+                        )
+                        .await
+                        .map_err(|e| e.to_string())
+                    }
+                };
+                scratch.pool.close();
+                out
+            }
+        };
+        let calls = recorder.map(|r| r.trace_since(before)).unwrap_or_default();
+        let denied: Vec<Value> = calls
+            .iter()
+            .filter(|c| c["outcome"] == "PermissionDenied")
+            .map(|c| c["permission"].clone())
+            .collect();
+        let value = match out {
+            Ok(v) => {
+                let mut text = v.to_string();
+                if text.len() > MAX_RESULT_BYTES {
+                    let mut cut = MAX_RESULT_BYTES;
+                    while !text.is_char_boundary(cut) {
+                        cut -= 1;
+                    }
+                    text.truncate(cut);
+                    json!({ "ok": true, "truncated": session.scrub(&text), "calls": calls })
+                } else {
+                    let scrubbed = session.scrub(&text);
+                    let result = serde_json::from_str(&scrubbed).unwrap_or(json!(scrubbed));
+                    json!({ "ok": true, "result": result, "calls": calls })
+                }
+            }
+            Err(e) => json!({ "ok": false, "error": session.scrub(&e), "calls": calls }),
+        };
+        audit(
+            &self.site,
+            id,
+            user,
+            "run_code",
+            json!({
+                "sha256": crate::package::sha256_hex(code.as_bytes()),
+                "bytes": code.len(),
+                "ok": value["ok"],
+                "denied": denied,
+            }),
         )
         .await;
         Ok(value)
