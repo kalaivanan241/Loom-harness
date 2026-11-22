@@ -393,6 +393,16 @@ pub async fn migrate_system_tables(pool: &PgPool) -> LoomResult<()> {
             created TIMESTAMPTZ NOT NULL DEFAULT NOW()
         )",
         "CREATE INDEX IF NOT EXISTS idx_studio_event_session ON \"__studio_event\" (session_id, id)",
+        // What a Studio proposal was proven with, shown beside its changeset.
+        "CREATE TABLE IF NOT EXISTS \"__studio_proposal\" (
+            changeset VARCHAR(140) PRIMARY KEY,
+            session_id VARCHAR(32) NOT NULL,
+            plugin VARCHAR(64) NOT NULL,
+            version VARCHAR(40) NOT NULL,
+            test_report JSONB NOT NULL,
+            dry_run JSONB NOT NULL,
+            created TIMESTAMPTZ NOT NULL DEFAULT NOW()
+        )",
         // What each plugin used, per minute (observability, quotas).
         "CREATE TABLE IF NOT EXISTS \"__plugin_usage\" (
             plugin VARCHAR(64) NOT NULL,

@@ -141,6 +141,12 @@ pub fn specs() -> Vec<ToolSpec> {
             false,
         ),
         spec(
+            "propose_changeset",
+            "Propose the plugin for installation (or as an upgrade). It builds and runs the tests again, refuses unless every test passes and every registration is covered, dry-runs a week of sample activity, and drafts a changeset with the permissions, the test report and the dry run for the administrator to approve.",
+            json!({ "type": "object", "properties": { "title": text("The changeset's title; \"Install <title> <version>\" when left out") }, "additionalProperties": false }),
+            false,
+        ),
+        spec(
             "run_code",
             "Run JavaScript (not TypeScript) as the loaded plugin: the body of an async function with `ctx` in scope; `return` a value to see it. It has the plugin's permissions and no others.",
             json!({ "type": "object", "properties": { "code": text("e.g. const rows = await ctx.docs.list(\"Sales Invoice\", { limit: 5 }); return rows;") }, "required": ["code"], "additionalProperties": false }),
@@ -227,7 +233,12 @@ pub fn sdk_reference(topic: Option<&str>) -> String {
 }
 
 impl StudioTools {
-    async fn dispatch(&self, name: &str, input: &Value) -> Option<Result<Value, ToolError>> {
+    async fn dispatch(
+        &self,
+        ctx: &RequestContext,
+        name: &str,
+        input: &Value,
+    ) -> Option<Result<Value, ToolError>> {
         let (studio, id, user) = (&self.studio, self.session.as_str(), self.user.as_str());
         let pool = studio.site();
         let out = match name {
@@ -316,6 +327,10 @@ impl StudioTools {
                 Ok(code) => studio.run_code(id, user, &code).await.map_err(tool_error),
                 Err(e) => Err(e),
             },
+            "propose_changeset" => studio
+                .propose(ctx, id, input["title"].as_str())
+                .await
+                .map_err(tool_error),
             _ => return None,
         };
         Some(out)
@@ -330,11 +345,11 @@ impl ToolSource for StudioTools {
 
     async fn call(
         &self,
-        _ctx: &RequestContext,
+        ctx: &RequestContext,
         name: &str,
         input: Value,
     ) -> Option<Result<Value, ToolError>> {
-        let out = self.dispatch(name, &input).await?;
+        let out = self.dispatch(ctx, name, &input).await?;
         // Nothing the model sees may hold a secret, fake or not.
         let session = self.studio.session(&self.session, &self.user).await.ok();
         let scrub = |text: &str| match &session {

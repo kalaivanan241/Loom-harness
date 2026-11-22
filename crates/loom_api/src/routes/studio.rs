@@ -520,3 +520,50 @@ pub async fn messages(
     };
     Json(json!({ "messages": messages })).into_response()
 }
+
+#[derive(Deserialize, Default)]
+pub struct Propose {
+    #[serde(default)]
+    title: Option<String>,
+}
+
+/// POST /api/studio/:id/propose: build, test, dry-run and draft the
+/// changeset that installs (or upgrades) the session's plugin.
+pub async fn propose(
+    State(state): State<AppState>,
+    Extension(ctx): Extension<RequestContext>,
+    Path(id): Path<String>,
+    body: Option<Json<Propose>>,
+) -> Response {
+    let studio = match studio(&state, &ctx) {
+        Ok(s) => s,
+        Err(r) => return *r,
+    };
+    let body = body.map(|b| b.0).unwrap_or_default();
+    match studio.propose(&ctx, &id, body.title.as_deref()).await {
+        Ok(out) => Json(out).into_response(),
+        Err(e) => studio_error(e),
+    }
+}
+
+/// GET /api/studio/proposals/:changeset: the test report and dry run a
+/// Studio proposal was made with (404 when Studio didn't propose it).
+pub async fn proposal(
+    State(state): State<AppState>,
+    Extension(ctx): Extension<RequestContext>,
+    Path(changeset): Path<String>,
+) -> Response {
+    let studio = match studio(&state, &ctx) {
+        Ok(s) => s,
+        Err(r) => return *r,
+    };
+    match studio.proposal(&changeset).await {
+        Ok(Some(p)) => Json(p).into_response(),
+        Ok(None) => refuse(
+            StatusCode::NOT_FOUND,
+            "Studio didn't propose this changeset",
+            "NotFound",
+        ),
+        Err(e) => studio_error(e),
+    }
+}

@@ -9,6 +9,8 @@
 //! that happens in one is recorded in `__studio_event`.
 
 pub mod build;
+pub mod dryrun;
+mod propose;
 pub mod sample;
 pub mod workspace;
 

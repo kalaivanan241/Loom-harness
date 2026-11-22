@@ -331,6 +331,24 @@ pub async fn set_operations(
     refresh(conn, ctx, &cs).await
 }
 
+/// Rename a draft.
+pub async fn set_title(
+    conn: &mut PgConnection,
+    ctx: &RequestContext,
+    name: &str,
+    title: &str,
+) -> LoomResult<Changeset> {
+    require_manager(ctx)?;
+    let cs = load(conn, ctx, name).await?;
+    if cs.status != Status::Draft {
+        return Err(LoomError::Validation(format!(
+            "changeset {} is not a draft",
+            name
+        )));
+    }
+    save(conn, ctx, name, json!({ "title": title })).await
+}
+
 /// Run the script tests and store the results.
 pub async fn run_tests(
     conn: &mut PgConnection,

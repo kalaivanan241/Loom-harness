@@ -302,6 +302,11 @@ pub fn build_router(state: AppState, frontend_dir: Option<String>) -> Router {
         .route("/api/studio/:id/tests", post(routes::studio::tests))
         .route("/api/studio/:id/simulate", post(routes::studio::simulate))
         .route("/api/studio/:id/run", post(routes::studio::run_code))
+        .route("/api/studio/:id/propose", post(routes::studio::propose))
+        .route(
+            "/api/studio/proposals/:changeset",
+            get(routes::studio::proposal),
+        )
         .route(
             "/api/studio/:id/messages",
             get(routes::studio::messages).post(routes::studio::send_message),

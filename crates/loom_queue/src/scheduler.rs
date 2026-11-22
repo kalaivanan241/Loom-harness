@@ -94,12 +94,15 @@ impl Scheduler {
                 enqueued += 1;
             }
         }
-        // Slots this old can no longer be claimed; keep the table small.
-        sqlx::query("DELETE FROM \"__scheduler_run\" WHERE slot < $1")
-            .bind(slot - chrono::Duration::days(7))
-            .execute(self.pool.as_ref())
-            .await
-            .map_err(internal)?;
+        // Slots this old can no longer be claimed; keep the table small (on
+        // the hour is often enough, and makes an idle minute free).
+        if slot.minute() == 0 {
+            sqlx::query("DELETE FROM \"__scheduler_run\" WHERE slot < $1")
+                .bind(slot - chrono::Duration::days(7))
+                .execute(self.pool.as_ref())
+                .await
+                .map_err(internal)?;
+        }
         Ok(enqueued)
     }
 
