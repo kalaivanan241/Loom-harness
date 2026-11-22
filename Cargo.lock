@@ -2018,13 +2018,21 @@ dependencies = [
 name = "loom_plugin"
 version = "0.1.0"
 dependencies = [
+ "chrono",
  "futures-util",
+ "hmac",
  "loom_core",
+ "loom_queue",
+ "rand 0.8.5",
  "rquickjs",
+ "rust_decimal",
  "schemars",
  "semver",
  "serde",
  "serde_json",
+ "sha2 0.10.9",
+ "sqlx",
+ "subtle",
  "thiserror 2.0.18",
  "tokio",
  "tracing",

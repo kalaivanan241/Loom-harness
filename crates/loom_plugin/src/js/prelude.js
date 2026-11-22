@@ -13,6 +13,8 @@
 
   const handlers = [];
   let inSetup = false;
+  // Who is calling, for a provider's service method: { plugin, user }.
+  let caller = null;
 
   class HostError extends Error {
     constructor(e) {
@@ -98,13 +100,18 @@
       throw new TypeError("server.js must `export default definePlugin({ setup(ctx) { … } })`");
     }
     const input = JSON.parse(inputJson);
+    const settings = input.settings ?? {};
+    Object.defineProperty(settings, "get", {
+      value: () => JSON.parse(JSON.stringify(settings)),
+    });
     const fixed = {
       plugin: freeze(input.plugin),
-      settings: freeze(input.settings),
+      settings: freeze(settings),
       // Another plugin's service: every call runs in the provider's runtime.
       use: (key) => service(`svc:${key}`),
     };
     const ctx = proxy((key) => {
+      if (key === "caller") return caller;
       if (key in fixed) return fixed[key];
       if (sync.has(`ctx.${key}`)) return (...args) => callSync("ctx", key, args);
       return service(key);
@@ -119,11 +126,16 @@
     return handlers.length;
   }
 
-  async function dispatch(id, argsJson) {
+  async function dispatch(id, argsJson, callerJson) {
     const handler = handlers[id];
     if (handler === undefined) throw new TypeError(`no handler ${id}`);
-    const out = await handler(...JSON.parse(argsJson));
-    return JSON.stringify(out === undefined ? null : out) ?? "null";
+    caller = freeze(JSON.parse(callerJson));
+    try {
+      const out = await handler(...JSON.parse(argsJson));
+      return JSON.stringify(out === undefined ? null : out) ?? "null";
+    } finally {
+      caller = null;
+    }
   }
 
   Object.defineProperty(globalThis, "__loom", {

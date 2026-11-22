@@ -258,6 +258,34 @@ pub async fn migrate_system_tables(pool: &PgPool) -> LoomResult<()> {
     .await
     .map_err(|e| LoomError::Internal(format!("Failed to migrate plugin tables: {}", e)))?;
 
+    // __plugin_kv: ctx.kv, per plugin. __plugin_log: ctx.log, the last
+    // 10,000 lines per plugin, for the observability page.
+    for ddl in [
+        "CREATE TABLE IF NOT EXISTS \"__plugin_kv\" (
+            plugin VARCHAR(64) NOT NULL,
+            key VARCHAR(200) NOT NULL,
+            value JSONB NOT NULL,
+            expires_at TIMESTAMPTZ,
+            modified TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+            PRIMARY KEY (plugin, key)
+        )",
+        "CREATE TABLE IF NOT EXISTS \"__plugin_log\" (
+            id BIGSERIAL PRIMARY KEY,
+            plugin VARCHAR(64) NOT NULL,
+            level VARCHAR(10) NOT NULL,
+            message TEXT NOT NULL,
+            fields JSONB NOT NULL DEFAULT 'null',
+            user_email VARCHAR(140) NOT NULL DEFAULT '',
+            created TIMESTAMPTZ NOT NULL DEFAULT NOW()
+        )",
+        "CREATE INDEX IF NOT EXISTS idx_plugin_log_plugin ON \"__plugin_log\" (plugin, id)",
+    ] {
+        sqlx::query(ddl)
+            .execute(pool)
+            .await
+            .map_err(|e| LoomError::Internal(format!("Failed to migrate plugin tables: {}", e)))?;
+    }
+
     // __ai_session / __ai_message: assistant conversations, for auditing
     for ddl in [
         "CREATE TABLE IF NOT EXISTS \"__ai_session\" (

@@ -155,6 +155,9 @@ pub struct Invocation {
     pub handler: u32,
     pub args: Vec<Value>,
     pub limits: InvocationLimits,
+    /// `ctx.caller` while it runs: `{ plugin, user }` for a service method
+    /// another plugin called, `null` otherwise.
+    pub caller: Value,
     /// Started from inside one of this plugin's own invocations (a hook
     /// whose save fires the same plugin's hook). It skips the semaphore,
     /// which the outer invocation may be holding; `script_depth` bounds it.
@@ -167,6 +170,7 @@ impl Invocation {
             handler,
             args,
             limits,
+            caller: Value::Null,
             reentrant: false,
         }
     }
@@ -471,7 +475,7 @@ async fn run(
         },
     };
     let out = rt
-        .invoke(inv.handler, &inv.args, &inv.limits, cancel, tx)
+        .invoke(inv.handler, &inv.args, &inv.caller, &inv.limits, cancel, tx)
         .await;
     if let Err(e) = &out {
         if e.is_limit() {

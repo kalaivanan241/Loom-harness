@@ -12,6 +12,7 @@
 
 pub mod bindings;
 mod error;
+pub mod helpers;
 mod limits;
 pub mod manager;
 pub mod manifest;
@@ -19,6 +20,7 @@ pub mod permission;
 mod pool;
 pub mod registry;
 mod runtime;
+pub mod serve;
 
 pub use error::{HostError, PluginError};
 pub use limits::{InvocationLimits, RuntimeLimits};

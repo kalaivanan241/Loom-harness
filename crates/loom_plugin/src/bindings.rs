@@ -222,12 +222,16 @@ impl Bindings for PluginBindings {
     fn sync_methods(&self) -> Vec<String> {
         REGISTRATIONS
             .iter()
+            .chain(crate::helpers::SYNC_HELPERS)
             .map(|s| s.to_string())
             .chain(["ctx.has".to_string()])
             .collect()
     }
 
     fn call(&self, r: &HostRequest, in_setup: bool) -> Result<Value, HostError> {
+        if let Some(out) = crate::helpers::call(&r.service, &r.method, &r.args) {
+            return out;
+        }
         match (r.service.as_str(), r.method.as_str()) {
             ("ctx", "has") => {
                 let key = r.args.first().and_then(Value::as_str).unwrap_or_default();
@@ -263,8 +267,9 @@ impl Bindings for PluginBindings {
                 regs.retain(|r| Some(r.kind.as_str()) != kind || Some(r.key.as_str()) != key);
                 continue;
             }
-            if (call.service.as_str(), call.method.as_str()) == ("ctx", "has") {
-                continue;
+            let name = format!("{}.{}", call.service, call.method);
+            if !REGISTRATIONS.contains(&name.as_str()) && name != "ctx.cleanup" {
+                continue; // ctx.has and the helpers register nothing
             }
             let reg = self.registration(call).map_err(|e| e.message)?;
             if regs.iter().any(|r| r.kind == reg.kind && r.key == reg.key) {

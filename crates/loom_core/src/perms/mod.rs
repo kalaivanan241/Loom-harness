@@ -6,7 +6,7 @@ pub mod roles;
 pub mod user_perm;
 
 pub use access::{
-    check_for, has_permission_for, is_protected, levels_for, requires_owner_for,
+    check_for, check_grant, has_permission_for, is_protected, levels_for, requires_owner_for,
     row_restrictions_apply,
 };
 pub use check::{

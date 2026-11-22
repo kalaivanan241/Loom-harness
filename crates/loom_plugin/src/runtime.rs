@@ -386,17 +386,22 @@ impl PluginRuntime {
         &mut self,
         handler: u32,
         args: &[Value],
+        caller: &Value,
         limits: &InvocationLimits,
         cancel: Arc<AtomicBool>,
         tx: mpsc::UnboundedSender<HostCall>,
     ) -> Result<Value, PluginError> {
         let args = serde_json::to_string(args).map_err(|e| PluginError::Crashed(e.to_string()))?;
+        let caller = caller.to_string();
         self.shared.begin(tx, limits.host_calls);
         self.shared.budget.start(limits.cpu, Some(cancel));
         let work = self.ctx.async_with(async move |ctx: Ctx<'_>| {
             let loom: Object = ctx.globals().get("__loom").catch(&ctx).map_err(fault)?;
             let dispatch: Function = loom.get("dispatch").catch(&ctx).map_err(fault)?;
-            let promise: Promise = dispatch.call((handler, args)).catch(&ctx).map_err(fault)?;
+            let promise: Promise = dispatch
+                .call((handler, args, caller))
+                .catch(&ctx)
+                .map_err(fault)?;
             promise
                 .into_future::<String>()
                 .await

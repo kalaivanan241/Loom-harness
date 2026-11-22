@@ -36,25 +36,34 @@ pub fn check_for(
     doc: Option<&Value>,
     ptype: PermType,
 ) -> LoomResult<()> {
-    if let Some(grant) = &ctx.plugin {
-        let action = DocAction::for_ptype(ptype);
-        if action != DocAction::Read && is_protected(meta) {
-            return Err(LoomError::PermissionDenied(format!(
-                "plugins cannot change {} documents",
-                meta.name
-            )));
-        }
-        if !grant.allows(&meta.name, action) {
-            return Err(LoomError::NotGranted {
-                plugin: grant.plugin.clone(),
-                permission: doc_permission(action, &meta.name),
-            });
-        }
-        if grant.service_user {
-            return Ok(());
-        }
+    check_grant(ctx, meta, DocAction::for_ptype(ptype))?;
+    if ctx.is_service_user() {
+        return Ok(());
     }
     check_permission(meta, doc, ptype, &ctx.user, &ctx.roles)
+}
+
+/// The plugin part of [`check_for`] alone: protected DocTypes, then the
+/// grant. Nothing to check when the call isn't a plugin's. A plugin's
+/// request is checked with this before any document is looked up, so a
+/// missing grant is reported as such, never as "not found".
+pub fn check_grant(ctx: &RequestContext, meta: &Meta, action: DocAction) -> LoomResult<()> {
+    let Some(grant) = &ctx.plugin else {
+        return Ok(());
+    };
+    if action != DocAction::Read && is_protected(meta) {
+        return Err(LoomError::PermissionDenied(format!(
+            "plugins cannot change {} documents",
+            meta.name
+        )));
+    }
+    if !grant.allows(&meta.name, action) {
+        return Err(LoomError::NotGranted {
+            plugin: grant.plugin.clone(),
+            permission: doc_permission(action, &meta.name),
+        });
+    }
+    Ok(())
 }
 
 /// [`check_for`] as a yes/no answer.
