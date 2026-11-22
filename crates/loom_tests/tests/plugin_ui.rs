@@ -226,6 +226,7 @@ async fn site() -> Site {
         cache: AppCache::new(),
         assistant: Arc::new(loom_api::assistant::Assistant::disabled("tests")),
         studio: None,
+        studio_assistant: None,
     };
     let app = build_router(state, None);
     let admin = login(&app, "Administrator", "admin").await;

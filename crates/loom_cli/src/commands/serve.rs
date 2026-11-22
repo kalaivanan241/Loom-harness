@@ -290,6 +290,10 @@ pub async fn run(args: ServeArgs) -> anyhow::Result<()> {
             a
         }),
         studio: Some(studio),
+        studio_assistant: crate::site_config::load_site_config(args.site.as_deref())
+            .and_then(|c| c.assistant)
+            .and_then(|a| a.build_studio())
+            .map(Arc::new),
     };
     if let Some(reason) = &state.assistant.disabled_reason {
         tracing::info!("Assistant disabled: {}", reason);

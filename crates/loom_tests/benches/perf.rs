@@ -219,6 +219,7 @@ async fn main() {
         cache: AppCache::new(),
         assistant: Arc::new(Assistant::disabled("benchmarks")),
         studio: None,
+        studio_assistant: None,
     };
     let app = build_router(state, None);
 

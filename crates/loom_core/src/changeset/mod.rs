@@ -393,7 +393,7 @@ pub async fn run_tests(
 }
 
 /// Installing or upgrading a plugin runs its tests first.
-fn needs_plugin_tests(op: &ChangesetOp) -> bool {
+pub fn needs_plugin_tests(op: &ChangesetOp) -> bool {
     matches!(
         op,
         ChangesetOp::InstallPlugin { .. } | ChangesetOp::UpgradePlugin { .. }

@@ -462,9 +462,12 @@ pub async fn send_message(
             "ValidationError",
         );
     }
-    if state.assistant.provider.is_none() {
-        let reason = state
-            .assistant
+    let assistant = state
+        .studio_assistant
+        .clone()
+        .unwrap_or_else(|| state.assistant.clone());
+    if assistant.provider.is_none() {
+        let reason = assistant
             .disabled_reason
             .clone()
             .unwrap_or_else(|| "The assistant is not configured".into());
@@ -473,15 +476,9 @@ pub async fn send_message(
     let studio = state.studio.clone().expect("checked by studio()");
     let (tx, rx) = tokio::sync::mpsc::unbounded_channel::<AgentEvent>();
     tokio::spawn(async move {
-        if let Err(message) = crate::assistant::studio::message(
-            &state.assistant,
-            studio,
-            &ctx,
-            &id,
-            body.content,
-            &tx,
-        )
-        .await
+        if let Err(message) =
+            crate::assistant::studio::message(&assistant, studio, &ctx, &id, body.content, &tx)
+                .await
         {
             let _ = tx.send(AgentEvent::Error { message });
         }

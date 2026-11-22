@@ -37,6 +37,7 @@ async fn build_test_app(db: &TestDb, registry: Arc<DocTypeRegistry>) -> axum::Ro
         cache: app_cache,
         assistant: std::sync::Arc::new(loom_api::assistant::Assistant::disabled("tests")),
         studio: None,
+        studio_assistant: None,
     };
 
     build_router(state, None)

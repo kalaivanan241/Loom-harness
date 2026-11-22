@@ -356,6 +356,7 @@ async fn the_api_is_for_system_managers() {
         cache: loom_api::AppCache::new(),
         assistant: Arc::new(loom_api::assistant::Assistant::disabled("tests")),
         studio: Some(studio),
+        studio_assistant: None,
     };
     let app = loom_api::server::build_router(state, None);
     let pw = loom_core::auth::hash_password("pw-12345678");

@@ -190,13 +190,25 @@ impl Scheduler {
     }
 
     /// Run the scheduler loop. Checks every minute for tasks to execute.
+    /// Whether there's nothing that could ever be due: no tasks, and no
+    /// source (plugins) that could add some.
+    pub fn is_idle(&self) -> bool {
+        self.tasks.is_empty() && self.sources.is_empty()
+    }
+
     pub async fn run(&self) {
-        if self.tasks.is_empty() {
+        // Plugins' schedules come and go, so a source keeps it running even
+        // with no app tasks.
+        if self.is_idle() {
             tracing::info!("No scheduled tasks configured");
             return;
         }
 
-        tracing::info!("Scheduler started with {} task(s)", self.tasks.len());
+        tracing::info!(
+            "Scheduler started with {} app task(s) and {} dynamic source(s)",
+            self.tasks.len(),
+            self.sources.len()
+        );
 
         loop {
             let now = chrono::Utc::now();
@@ -307,6 +319,27 @@ fn internal(e: sqlx::Error) -> QueueError {
 #[cfg(test)]
 mod tests {
     use super::validate_cron;
+
+    struct NoTasks;
+    impl super::TaskSource for NoTasks {
+        fn tasks(&self) -> Vec<super::ScheduledTask> {
+            Vec::new()
+        }
+    }
+
+    /// A site whose apps schedule nothing still runs plugins' schedules.
+    #[tokio::test]
+    async fn a_source_keeps_the_scheduler_running_without_app_tasks() {
+        let pool = std::sync::Arc::new(
+            sqlx::postgres::PgPoolOptions::new()
+                .connect_lazy("postgres://localhost/unused")
+                .unwrap(),
+        );
+        let mut s = super::Scheduler::new(pool);
+        assert!(s.is_idle());
+        s.add_source(std::sync::Arc::new(NoTasks));
+        assert!(!s.is_idle());
+    }
 
     #[test]
     fn validates_what_the_matcher_understands() {

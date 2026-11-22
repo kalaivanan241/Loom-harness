@@ -84,6 +84,7 @@ async fn app(db: &TestDb) -> (axum::Router, Arc<PluginManager>) {
         cache: AppCache::new(),
         assistant: Arc::new(loom_api::assistant::Assistant::disabled("tests")),
         studio: None,
+        studio_assistant: None,
     };
     (build_router(state, None), plugins)
 }

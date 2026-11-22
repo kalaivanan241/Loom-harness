@@ -42,7 +42,10 @@ fn view(cs: &changeset::Changeset) -> Value {
         "destructive": cs.destructive,
         "test_results": cs.test_results,
         "tests_passed": cs.tests_passed,
-        "has_tests": cs.operations.iter().any(|o| matches!(o, ChangesetOp::SetScript { .. })),
+        // Scripts' tests, and the tests of a plugin it installs or upgrades.
+        "has_tests": cs.operations.iter().any(|o| {
+            matches!(o, ChangesetOp::SetScript { .. }) || changeset::needs_plugin_tests(o)
+        }),
         "proposed_by": cs.proposed_by,
         "approved_by": cs.approved_by,
         "session": cs.session,

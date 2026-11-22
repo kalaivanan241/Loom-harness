@@ -123,6 +123,9 @@ pub struct AssistantSettings {
     /// For `replay`: a JSON transcript of model responses.
     #[serde(default)]
     pub transcript: Option<String>,
+    /// For `replay`: Plugin Studio's agent's own transcript.
+    #[serde(default)]
+    pub studio_transcript: Option<String>,
     #[serde(default)]
     pub max_tool_calls: Option<u32>,
     #[serde(default)]
@@ -138,6 +141,19 @@ pub struct AssistantSettings {
 }
 
 impl AssistantSettings {
+    /// Plugin Studio's agent, when it replays a transcript of its own;
+    /// otherwise it uses the assistant's model.
+    pub fn build_studio(&self) -> Option<Assistant> {
+        let transcript = self.studio_transcript.clone()?;
+        (self.provider.as_deref() == Some("replay")).then(|| {
+            AssistantSettings {
+                transcript: Some(transcript),
+                ..self.clone()
+            }
+            .build()
+        })
+    }
+
     pub fn build(&self) -> Assistant {
         let d = SessionLimits::default();
         let limits = SessionLimits {

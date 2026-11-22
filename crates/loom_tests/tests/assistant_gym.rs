@@ -61,6 +61,7 @@ async fn empty_site_with(configure: impl FnOnce(&mut Assistant)) -> Site {
             a
         }),
         studio: None,
+        studio_assistant: None,
     };
     Site {
         app: build_router(state, None),

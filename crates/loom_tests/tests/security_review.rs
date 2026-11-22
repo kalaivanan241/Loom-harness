@@ -70,6 +70,7 @@ async fn site() -> Site {
         cache: AppCache::new(),
         assistant: Arc::new(Assistant::disabled("not configured")),
         studio: None,
+        studio_assistant: None,
     };
     Site {
         app: build_router(state.clone(), None),

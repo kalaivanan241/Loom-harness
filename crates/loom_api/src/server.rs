@@ -42,6 +42,9 @@ pub struct AppState {
     pub assistant: Arc<crate::assistant::Assistant>,
     /// Plugin Studio; `None` where it isn't set up.
     pub studio: Option<Arc<loom_plugin::studio::Studio>>,
+    /// Plugin Studio's agent's model, when it isn't the assistant's (a
+    /// replay transcript of its own).
+    pub studio_assistant: Option<Arc<crate::assistant::Assistant>>,
 }
 
 /// Reload DocTypes and scripts when another process applies or rolls back

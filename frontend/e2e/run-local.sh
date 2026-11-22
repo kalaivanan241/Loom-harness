@@ -23,10 +23,15 @@ export DATABASE_URL="$pg/loom_e2e"
 
 mkdir -p "$site/apps" "$site/sites/e2e"
 cp -r "$here/demo-app" "$site/apps/demo"
-# The assistant replays the recorded gym transcript (no model calls).
+# The assistant replays the recorded gym transcript, and Plugin Studio's
+# agent the overdue-reminders one (no model calls).
 cat > "$site/sites/e2e/site_config.json" <<JSON
 {
-  "assistant": { "provider": "replay", "transcript": "$repo/crates/loom_tests/fixtures/gym_transcript.json" },
+  "assistant": {
+    "provider": "replay",
+    "transcript": "$repo/crates/loom_tests/fixtures/gym_transcript.json",
+    "studio_transcript": "$repo/crates/loom_tests/fixtures/studio_overdue_transcript.json"
+  },
   "plugin_studio": { "dry_run_seconds": 15 }
 }
 JSON
