@@ -178,7 +178,7 @@ async fn the_templates_tests_pass() {
     {
         build_and_test(&db, &packages, &entry.path()).await;
     }
-    for (template, namespace) in [("hook", "tpl"), ("integration", "hk")] {
+    for (template, namespace) in [("hook", "tpl"), ("integration", "hk"), ("ui", "tui")] {
         let dir =
             std::env::temp_dir().join(format!("loom-template-{template}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);

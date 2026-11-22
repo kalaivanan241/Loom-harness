@@ -11,14 +11,20 @@
 //    admin's allowlist directory (there is no npm install at build time).
 //
 // 3. ui/ → dist/ui/: the module scripts ui/*.html reference (pages and
-//    widgets) and top-level ui/*.ts (slots and field types) are type-checked
-//    against the DOM and bundled for the browser, with @loom/plugin-ui;
-//    other files are copied as they are.
+//    widgets) and top-level ui/*.ts(x) (slots and field types) are
+//    type-checked against the DOM and bundled for the browser, with
+//    @loom/plugin-ui and the UI kit below; ui/*.css that imports Tailwind
+//    is compiled (scanning ui/ for classes); other files are copied.
+//
+// The UI kit comes with the builder, pinned: React, react-dom and what
+// shadcn components use (class-variance-authority, clsx, tailwind-merge,
+// radix-ui, lucide-react). Other packages need the site's allowlist.
 //
 // With --json the result is one line on stdout:
 //   { "ok": bool, "errors": [{ file, line, col, code, message }], "outputs": [...] }
 
 import { copyFileSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { spawnSync } from "node:child_process";
 import { builtinModules } from "node:module";
 import { dirname, join, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -32,6 +38,10 @@ const SDK_TYPES = join(packages, "plugin-sdk", "index.d.ts");
 const TEST_TYPES = join(packages, "plugin-test", "index.d.ts");
 const UI_TYPES = join(packages, "plugin-ui", "index.d.ts");
 const UI_LIB = join(packages, "plugin-ui", "index.js");
+const KIT_MODULES = join(here, "node_modules");
+const UI_KIT = new Set(["react", "react-dom", "class-variance-authority", "clsx", "tailwind-merge", "radix-ui", "lucide-react"]);
+const TAILWIND = join(KIT_MODULES, ".bin", "tailwindcss");
+const TAILWIND_CSS = join(KIT_MODULES, "tailwindcss", "index.css");
 const VIRTUAL = new Set(["@loom/plugin-sdk", "@loom/plugin-test", "@loom/plugin-test/runner"]);
 const BUILTINS = new Set([...builtinModules, ...builtinModules.map((m) => `node:${m}`)]);
 
@@ -111,6 +121,8 @@ function sandbox(deps, ui = false) {
         }
         if (p.startsWith(".") || p.startsWith("/")) return undefined;
         const name = p.startsWith("@") ? p.split("/").slice(0, 2).join("/") : p.split("/")[0];
+        // The kit itself, and what the kit imports in turn.
+        if (ui && (UI_KIT.has(name) || a.importer.startsWith(KIT_MODULES))) return undefined;
         if (!deps || !existsSync(join(deps, "node_modules", name))) {
           return { errors: [{ text: `package "${name}" isn't in the site's plugin-deps allowlist` }] };
         }
@@ -212,8 +224,13 @@ async function buildUi(dir, deps) {
       jsx: ts.JsxEmit.ReactJSX,
       skipLibCheck: true,
       allowImportingTsExtensions: true,
-      paths: { "@loom/plugin-ui": [UI_TYPES], "@loom/plugin-sdk": [SDK_TYPES] },
-      typeRoots: deps ? [join(deps, "node_modules", "@types")] : [],
+      paths: {
+        "@loom/plugin-ui": [UI_TYPES],
+        "@loom/plugin-sdk": [SDK_TYPES],
+        // The UI kit, then the site's allowlist.
+        "*": [join(KIT_MODULES, "@types", "*"), join(KIT_MODULES, "*"), ...(deps ? [join(deps, "node_modules", "@types", "*"), join(deps, "node_modules", "*")] : [])],
+      },
+      typeRoots: [join(KIT_MODULES, "@types"), ...(deps ? [join(deps, "node_modules", "@types")] : [])],
     });
     errors.push(...diagnostics(dir, program));
   }
@@ -235,7 +252,9 @@ async function buildUi(dir, deps) {
       platform: "browser",
       target: "es2022",
       jsx: "automatic",
-      nodePaths: deps ? [join(deps, "node_modules")] : [],
+      define: { "process.env.NODE_ENV": '"production"' },
+      minify: true,
+      nodePaths: [KIT_MODULES, ...(deps ? [join(deps, "node_modules")] : [])],
       legalComments: "inline",
       logLevel: "silent",
       plugins: [sandbox(deps, true)],
@@ -252,8 +271,28 @@ async function buildUi(dir, deps) {
       outputs: [],
     };
   }
+  // Stylesheets that use Tailwind: compiled, with ui/ scanned for classes.
+  const tailwind = new Set();
+  for (const css of files(uiDir, (n) => n.endsWith(".css"))) {
+    const text = readFileSync(css, "utf8");
+    if (!/@import\s+["']tailwindcss["']/.test(text)) continue;
+    const input = join(dir, "dist", ".tailwind", relative(uiDir, css));
+    mkdirSync(dirname(input), { recursive: true });
+    writeFileSync(
+      input,
+      `@source ${JSON.stringify(uiDir)};\n` + text.replace(/@import\s+["']tailwindcss["']/, `@import ${JSON.stringify(TAILWIND_CSS)}`),
+    );
+    const output = join(out, relative(uiDir, css));
+    const run = spawnSync(TAILWIND, ["-i", input, "-o", output, "--minify"], { cwd: uiDir, encoding: "utf8" });
+    rmSync(join(dir, "dist", ".tailwind"), { recursive: true, force: true });
+    if (run.status !== 0) {
+      return { errors: [{ file: relative(dir, css), line: null, col: null, code: "TAILWIND", message: (run.stderr || run.error?.message || "tailwind failed").trim() }], outputs: [] };
+    }
+    tailwind.add(css);
+  }
   for (const f of files(uiDir, () => true)) {
     const rel = relative(uiDir, f);
+    if (tailwind.has(f)) continue;
     if (SOURCE.test(f) && (entries.has(f) || !f.endsWith(".js"))) continue;
     mkdirSync(dirname(join(out, rel)), { recursive: true });
     if (rewritten.has(f)) writeFileSync(join(out, rel), rewritten.get(f));

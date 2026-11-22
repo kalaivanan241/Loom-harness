@@ -1,0 +1,17 @@
+{
+  "name": "{{name}}",
+  "version": "0.1.0",
+  "title": "{{title}}",
+  "description": "A page in the desk, built with React and shadcn components on the desk's theme.",
+  "loom_api": "^1.0",
+  "namespace": "{{namespace}}",
+  "requires": ["ui@1", "docs@1", "api@1"],
+  "permissions": [
+    "ui:page",
+    "ui:read:{{NAMESPACE}} Task",
+    "api:auth:/tasks",
+    "api:auth:/tasks/:id/done",
+    "doc:read:*",
+    "doc:write:*"
+  ]
+}

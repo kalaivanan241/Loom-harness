@@ -10,7 +10,9 @@
 // Needs DATABASE_URL (the site's database) so the fixture plugins can be
 // installed with `loom plugin install`; LOOM_BIN overrides the binary.
 import { execFileSync } from "node:child_process";
-import { dirname, resolve } from "node:path";
+import { mkdtempSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { expect, test, type APIRequestContext, type Frame, type Page } from "@playwright/test";
 
@@ -29,13 +31,12 @@ async function login(page: Page) {
   await expect(page).toHaveURL(/\/app/);
 }
 
-/** Pack a fixture plugin and install it with a changeset, once. */
-async function install(request: APIRequestContext, plugin: string) {
+/** Pack a plugin (a fixture by default) and install it with a changeset, once. */
+async function install(request: APIRequestContext, plugin: string, dir = resolve(here, "fixtures", plugin), version = "1.0.0") {
   const plugins = (await (await request.get("/api/plugins")).json()) as { data: { name: string }[] };
   if (plugins.data.some((p) => p.name === plugin)) return;
-  const dir = resolve(here, "fixtures", plugin);
   execFileSync(bin, ["plugin", "pack", "--dir", dir], { stdio: "pipe" });
-  const out = execFileSync(bin, ["plugin", "install", resolve(dir, `${plugin}-1.0.0.loomplugin`)], { encoding: "utf8" });
+  const out = execFileSync(bin, ["plugin", "install", resolve(dir, `${plugin}-${version}.loomplugin`)], { encoding: "utf8" });
   const name = out.match(/Drafted changeset (\S+):/)?.[1];
   expect(name, out).toBeTruthy();
   for (const step of ["test", "approve", "apply"]) {
@@ -146,6 +147,42 @@ test("a page that leaves the plugin's files is closed, and its plugin disabled a
   const plugin = await (await page.request.get("/api/plugins/nav-probe")).json();
   expect(plugin.state).toBe("disabled");
   expect(plugin.audit.map((a: { action: string }) => a.action)).toContain("ui_navigated");
+});
+
+test("`loom plugin new --template ui` makes a React and shadcn page on the desk's theme", async ({ page, playwright, baseURL }) => {
+  // What Studio starts generated pages from: the real CLI, packed and installed.
+  const work = mkdtempSync(join(tmpdir(), "loom-ui-template-"));
+  execFileSync(bin, ["plugin", "new", "team-tasks", "--template", "ui"], { cwd: work, stdio: "pipe" });
+  const request = await playwright.request.newContext({ baseURL });
+  await request.post("/api/auth/login", { data: ADMIN });
+  await install(request, "team-tasks", join(work, "team-tasks"), "0.1.0");
+  await expect.poll(async () => JSON.stringify(await (await request.get("/api/plugins/ui")).json())).toContain('"teamtasks"');
+  await request.dispose();
+
+  await login(page);
+  await page.goto("/app/p/teamtasks/tasks");
+  const frame = page.frameLocator('iframe[title="Tasks"]');
+  await expect(frame.getByText("No tasks yet.")).toBeVisible();
+
+  // shadcn's Button in the desk's primary colour.
+  const deskPrimary = await page.evaluate(() => {
+    const probe = document.createElement("div");
+    probe.style.backgroundColor = "var(--primary)";
+    document.body.append(probe);
+    const colour = getComputedStyle(probe).backgroundColor;
+    probe.remove();
+    return colour;
+  });
+  const add = frame.getByRole("button", { name: "Add" });
+  expect(await add.evaluate((b) => getComputedStyle(b).backgroundColor)).toBe(deskPrimary);
+
+  // Read through the desk, changed through its routes.
+  await frame.getByLabel("New task").fill("Write the release notes");
+  await add.click();
+  await expect(frame.getByRole("cell", { name: "Write the release notes" })).toBeVisible();
+  await expect(page.getByText("Task added")).toBeVisible();
+  await frame.getByRole("button", { name: "Done" }).click();
+  await expect(frame.getByText("0 open of 1")).toBeVisible();
 });
 
 test("slots and field types run only while their plugin is trusted and enabled, and leave nothing mounted", async ({ page }) => {

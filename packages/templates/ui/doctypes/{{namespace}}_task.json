@@ -1,0 +1,13 @@
+{
+  "name": "{{NAMESPACE}} Task",
+  "module": "{{title}}",
+  "naming_rule": "hash",
+  "fields": [
+    { "fieldname": "title", "fieldtype": "Data", "label": "Title", "reqd": true, "in_list_view": true },
+    { "fieldname": "done", "fieldtype": "Check", "label": "Done", "in_list_view": true }
+  ],
+  "permissions": [
+    { "role": "System Manager", "read": true, "write": true, "create": true, "delete": true },
+    { "role": "All", "read": true, "write": true, "create": true }
+  ]
+}

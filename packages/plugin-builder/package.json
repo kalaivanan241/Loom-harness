@@ -5,9 +5,22 @@
   "license": "AGPL-3.0-only",
   "type": "module",
   "private": true,
-  "bin": { "loom-plugin-build": "./build.mjs" },
+  "bin": {
+    "loom-plugin-build": "./build.mjs"
+  },
   "dependencies": {
+    "@tailwindcss/cli": "4.3.5",
+    "@types/react": "19.3.0",
+    "@types/react-dom": "19.3.0",
+    "class-variance-authority": "0.7.1",
+    "clsx": "2.1.1",
     "esbuild": "0.25.12",
+    "lucide-react": "1.77.0",
+    "radix-ui": "1.8.1",
+    "react": "19.3.1",
+    "react-dom": "19.3.1",
+    "tailwind-merge": "3.7.1",
+    "tailwindcss": "4.3.5",
     "typescript": "5.9.3"
   }
 }

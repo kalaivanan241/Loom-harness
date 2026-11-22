@@ -35,8 +35,9 @@ enum PluginCommand {
     New {
         /// The plugin's name: lowercase letters, digits and -.
         name: String,
-        /// `hook` (a before_save hook on its own DocType) or `integration`
-        /// (a signed webhook and a background job).
+        /// `hook` (a before_save hook on its own DocType), `integration`
+        /// (a signed webhook and a background job) or `ui` (a page in the
+        /// desk with React and shadcn components on the desk's theme).
         #[arg(long, default_value = "hook")]
         template: String,
         /// Short prefix for its DocTypes and routes (default: from the name).
@@ -209,6 +210,71 @@ const TEMPLATES: &[(&str, &[(&str, &str)])] = &[
             ),
         ],
     ),
+    (
+        "ui",
+        &[
+            (
+                "README.md",
+                include_str!("../../../../packages/templates/ui/README.md"),
+            ),
+            (
+                "doctypes/{{namespace}}_task.json",
+                include_str!("../../../../packages/templates/ui/doctypes/{{namespace}}_task.json"),
+            ),
+            (
+                "plugin.json",
+                include_str!("../../../../packages/templates/ui/plugin.json"),
+            ),
+            (
+                "src/server.ts",
+                include_str!("../../../../packages/templates/ui/src/server.ts"),
+            ),
+            (
+                "tests/tasks.test.ts",
+                include_str!("../../../../packages/templates/ui/tests/tasks.test.ts"),
+            ),
+            (
+                "ui/app/App.tsx",
+                include_str!("../../../../packages/templates/ui/ui/app/App.tsx"),
+            ),
+            (
+                "ui/components/ui/badge.tsx",
+                include_str!("../../../../packages/templates/ui/ui/components/ui/badge.tsx"),
+            ),
+            (
+                "ui/components/ui/button.tsx",
+                include_str!("../../../../packages/templates/ui/ui/components/ui/button.tsx"),
+            ),
+            (
+                "ui/components/ui/card.tsx",
+                include_str!("../../../../packages/templates/ui/ui/components/ui/card.tsx"),
+            ),
+            (
+                "ui/components/ui/input.tsx",
+                include_str!("../../../../packages/templates/ui/ui/components/ui/input.tsx"),
+            ),
+            (
+                "ui/components/ui/table.tsx",
+                include_str!("../../../../packages/templates/ui/ui/components/ui/table.tsx"),
+            ),
+            (
+                "ui/index.html",
+                include_str!("../../../../packages/templates/ui/ui/index.html"),
+            ),
+            (
+                "ui/lib/utils.ts",
+                include_str!("../../../../packages/templates/ui/ui/lib/utils.ts"),
+            ),
+            (
+                "ui/main.tsx",
+                include_str!("../../../../packages/templates/ui/ui/main.tsx"),
+            ),
+            (
+                "ui/styles.css",
+                include_str!("../../../../packages/templates/ui/ui/styles.css"),
+            ),
+        ],
+    ),
 ];
 
 fn new(
@@ -218,7 +284,7 @@ fn new(
     title: Option<String>,
 ) -> anyhow::Result<()> {
     let Some((_, files)) = TEMPLATES.iter().find(|(t, _)| *t == template) else {
-        bail!("no template '{template}'; use hook or integration");
+        bail!("no template '{template}'; use hook, integration or ui");
     };
     let namespace = namespace.unwrap_or_else(|| {
         let ns: String = name
@@ -695,4 +761,40 @@ async fn secret(plugin: &str, name: &str, site: &Site) -> anyhow::Result<()> {
     loom_plugin::secrets::set(&pool, &key, plugin, name, value).await?;
     println!("Set {plugin}'s secret {name}.");
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::TEMPLATES;
+
+    /// Every file in packages/templates/<template> is in the binary.
+    #[test]
+    fn the_templates_are_embedded_whole() {
+        let root =
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../packages/templates");
+        for (template, files) in TEMPLATES {
+            let dir = root.join(template);
+            let mut on_disk = Vec::new();
+            let mut stack = vec![dir.clone()];
+            while let Some(d) = stack.pop() {
+                for e in std::fs::read_dir(&d).unwrap().flatten() {
+                    if e.path().is_dir() {
+                        stack.push(e.path());
+                    } else {
+                        let rel = e
+                            .path()
+                            .strip_prefix(&dir)
+                            .unwrap()
+                            .to_string_lossy()
+                            .replace('\\', "/");
+                        on_disk.push(rel);
+                    }
+                }
+            }
+            on_disk.sort();
+            let mut embedded: Vec<String> = files.iter().map(|(p, _)| p.to_string()).collect();
+            embedded.sort();
+            assert_eq!(embedded, on_disk, "template {template}");
+        }
+    }
 }

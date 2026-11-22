@@ -9,6 +9,7 @@ need Node.js 18 or later and, once per Loom checkout,
 ```bash
 loom plugin new note-tidy                         # a hook (the default)
 loom plugin new hooks-in --template integration   # a signed webhook and a job
+loom plugin new team-tasks --template ui          # a page: React and shadcn on the desk's theme
 ```
 
 `note-tidy/` holds `plugin.json`, `src/server.ts`, a DocType of its own in
@@ -147,7 +148,11 @@ reloading.
 
 `loom plugin build` bundles each page's scripts; inline scripts and
 scripts from elsewhere are refused, because the page's CSP would block
-them.
+them. React, react-dom and what shadcn components use
+(class-variance-authority, clsx, tailwind-merge, radix-ui, lucide-react)
+come with the builder, and a `ui/*.css` that imports Tailwind is compiled.
+`loom plugin new --template ui` starts a page with shadcn components whose
+colours are the desk's theme variables.
 
 ## Code in the desk (trusted plugins)
 
