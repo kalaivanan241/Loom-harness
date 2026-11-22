@@ -35,12 +35,15 @@ short of it:
 - `frame-ancestors` is set only when plugin files come from the site's
   own host; with a separate `plugin_ui_origin` the desk's origin isn't
   known to that response.
-- **Not done:** the circuit breaker still tells admins in the desk only,
-  not by email; the first-party plugins live in `plugins/` and are not yet
-  embedded in the binary or installed automatically; the admin can't yet
-  choose between two providers of one well-known key at install (the
-  `llm_provider` setting covers LLMs); `docs.applyWorkflowAction` (moved
-  from P1) is still missing.
+- **P2.1** (`1144f68` … `5f0bb2e`) added `docs.applyWorkflowAction`,
+  breaker emails, the refusal of a second provider, `ui:read`, a read-only
+  bridge, closing and disabling a page that navigates away, required
+  unmounts for trusted modules, field fallback, and the `ui` template.
+  See `PLAN_REVIEW_CHECKLIST.md` for every review item and its commits.
+- **Later:** choosing between two providers of a well-known key at install
+  (P4; a second one is refused meanwhile); the first-party plugins shipped
+  in the binary (P4); the build sandbox (Q3) with server-side builds in
+  P3; an export before deleting a plugin's data (Q8) is not done.
 
 **P1 is done** (commits `1fac6d3` … this one). All seven P1 acceptance
 tests have integration tests: `crates/loom_tests/tests/plugin_*.rs` and

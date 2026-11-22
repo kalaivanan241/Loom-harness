@@ -128,16 +128,20 @@ None of these work inside a document's transaction; use a job or
 
 A plugin's **pages** (`/app/p/<namespace>/<route>`) and home-page
 **widgets** are its own HTML in a sandboxed iframe: an opaque origin, no
-network of its own, no access to the desk. Through `@loom/plugin-ui` it
-reads and writes documents as the person using the desk, within the
-plugin's permissions, calls its own routes, hears its realtime topics,
-and follows the desk's theme. Their files are public and served with a
-strict CSP, from the site or a separate `plugin_ui_origin`.
+network of its own, no access to the desk, no forms or popups. Through
+`@loom/plugin-ui` it reads the DocTypes in its `ui:read:<DocType>`
+permissions as the person using the desk (within the plugin's grant),
+changes data through the plugin's own routes, hears its realtime topics,
+and follows the desk's theme. A page that loads another document in its
+frame is closed and its plugin disabled. Their files are public and served
+with a strict CSP, from the site or a separate `plugin_ui_origin`.
 
 **Slots** (in the navbar, form header and sidebar, list rows) and **field
 types** (a field's `widget`) run in the desk itself, so they load only
 for a plugin a System Manager has trusted on its page. Trust is audited,
-can't come from a changeset, and an upgrade clears it.
+can't come from a changeset, and an upgrade clears it. They must say how
+to unmount, and are unmounted when the page changes or the plugin is
+disabled or untrusted; a field then uses its own control.
 
 ## Installing, upgrading and removing
 

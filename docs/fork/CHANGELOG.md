@@ -3,6 +3,33 @@
 All changes on top of upstream Loom (`08d59c2`, AGPL-3.0, by Shridar
 Patil). Newest phase first.
 
+## Plugins P2.1 — follow-ups before P3
+
+- `ctx.docs.applyWorkflowAction(doctype, name, action)` and the core
+  `controller::apply_workflow_action`: any workflow transition, submitting
+  or cancelling when the next state says so (`workflow_actions.rs`).
+- The circuit breaker also emails System Managers, through the core's
+  email queue rather than a notify channel.
+- An install or upgrade providing a key another plugin provides is
+  refused at review, naming both (choosing between providers: P4).
+- Pages and widgets: `ui:read:<DocType>` names what they may read, and the
+  bridge serves reads of those only (writes go through the plugin's
+  routes); the iframe and the CSP's sandbox are `allow-scripts` only; a
+  second document loading in a frame closes it and disables the plugin,
+  audited (`ui_navigated`); the approval says a page "can send any data
+  it shows to other websites".
+- Trusted modules must return how to unmount; the desk unmounts them on
+  page change and when the plugin is disabled or untrusted (a realtime
+  `plugins_changed` event), with a leak test; a field with a plugin widget
+  falls back to its own control meanwhile.
+- `loom plugin new --template ui`: React and shadcn components on the
+  desk's theme variables, the base for Studio's generated pages. The
+  builder supplies the UI kit (pinned) and compiles Tailwind.
+- The test-database cleanup accepts only its own exact name shape, shown
+  by a unit test and a test with real decoy databases.
+- `docs/fork/PLAN_REVIEW_CHECKLIST.md` maps the plan review's changes and
+  answers to commits.
+
 ## Plugins P2 — integration services, packaging, desk UI
 
 What plugins can reach beyond their own data, how packages are trusted
