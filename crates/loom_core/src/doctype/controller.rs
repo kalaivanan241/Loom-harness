@@ -191,6 +191,7 @@ pub async fn insert_in(
     doc: &mut Value,
     hooks: &dyn HookRunner,
 ) -> LoomResult<Value> {
+    crate::perms::access::check_changeset_writer(ctx, meta)?;
     if !ctx.ignore_permissions() {
         sanitize_new_doc(meta, doc)?;
     }
@@ -580,6 +581,7 @@ pub async fn update_in(
     doc: &mut Value,
     hooks: &dyn HookRunner,
 ) -> LoomResult<Value> {
+    crate::perms::access::check_changeset_writer(ctx, meta)?;
     // Lock the row for the rest of the transaction: concurrent saves of the
     // same document queue up instead of overwriting each other's child rows.
     let mut existing = crud::get_doc_for_update(conn, meta, name).await?;
@@ -746,6 +748,7 @@ pub async fn delete_in(
     name: &str,
     hooks: &dyn HookRunner,
 ) -> LoomResult<()> {
+    crate::perms::access::check_changeset_writer(ctx, meta)?;
     let mut doc = crud::get_doc_for_update(conn, meta, name).await?;
     check_doc_access(conn, ctx, meta, &doc, PermType::Delete).await?;
     if docstatus_of(&doc) == 1 {
@@ -815,6 +818,7 @@ pub async fn submit_in(
     name: &str,
     hooks: &dyn HookRunner,
 ) -> LoomResult<Value> {
+    crate::perms::access::check_changeset_writer(ctx, meta)?;
     submit_by(conn, ctx, meta, name, hooks, "Submit").await
 }
 
@@ -909,6 +913,7 @@ pub async fn cancel_in(
     name: &str,
     hooks: &dyn HookRunner,
 ) -> LoomResult<Value> {
+    crate::perms::access::check_changeset_writer(ctx, meta)?;
     cancel_by(conn, ctx, meta, name, hooks, "Cancel").await
 }
 
@@ -1007,6 +1012,7 @@ pub async fn apply_workflow_action_in(
     action: &str,
     hooks: &dyn HookRunner,
 ) -> LoomResult<Value> {
+    crate::perms::access::check_changeset_writer(ctx, meta)?;
     let workflow = match &meta.workflow {
         Some(w) if w.is_active => w,
         _ => {
@@ -1096,6 +1102,7 @@ pub async fn amend_in(
     name: &str,
     hooks: &dyn HookRunner,
 ) -> LoomResult<Value> {
+    crate::perms::access::check_changeset_writer(ctx, meta)?;
     ensure_submittable(meta)?;
     let mut original = crud::get_doc_for_update(conn, meta, name).await?;
     check_doc_access(conn, ctx, meta, &original, PermType::Amend).await?;

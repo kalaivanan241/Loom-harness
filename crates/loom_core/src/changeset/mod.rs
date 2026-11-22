@@ -168,6 +168,8 @@ pub fn changeset_meta() -> Meta {
 fn system(ctx: &RequestContext) -> RequestContext {
     let mut c = RequestContext::system(ctx.pool().clone(), ctx.registry.clone());
     c.user = ctx.user.clone();
+    c.flags
+        .insert(crate::perms::access::CHANGESET_WRITER.into(), true);
     c
 }
 

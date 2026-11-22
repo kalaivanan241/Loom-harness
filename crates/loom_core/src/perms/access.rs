@@ -22,6 +22,24 @@ use crate::error::{LoomError, LoomResult};
 use super::grant::{doc_permission, DocAction};
 use super::{allowed_permlevels, check_permission, has_permission, requires_owner, PermType};
 
+/// The flag the changeset module sets on the context it writes with: only
+/// it changes Changeset documents.
+pub const CHANGESET_WRITER: &str = "changeset_writer";
+
+/// A changeset changes only through its own actions (draft, test, approve,
+/// apply, reject, roll back), never as a document, even for Administrator:
+/// otherwise `tests_passed` or `status` could be set by hand.
+pub fn check_changeset_writer(ctx: &RequestContext, meta: &Meta) -> LoomResult<()> {
+    if meta.name == crate::changeset::CHANGESET
+        && !ctx.flags.get(CHANGESET_WRITER).copied().unwrap_or(false)
+    {
+        return Err(LoomError::PermissionDenied(
+            "changesets change only through their actions (test, approve, apply, reject, roll back), not as documents".into(),
+        ));
+    }
+    Ok(())
+}
+
 /// Core DocTypes and DocTypes marked `protected`.
 pub fn is_protected(meta: &Meta) -> bool {
     meta.protected || CORE_DOCTYPES.contains(&meta.name.as_str())
