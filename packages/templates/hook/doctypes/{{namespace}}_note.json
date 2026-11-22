@@ -1,0 +1,13 @@
+{
+  "name": "{{NAMESPACE}} Note",
+  "module": "{{title}}",
+  "naming_rule": "hash",
+  "title_field": "title",
+  "fields": [
+    { "fieldname": "title", "fieldtype": "Data", "label": "Title", "in_list_view": true },
+    { "fieldname": "body", "fieldtype": "Text", "label": "Body" }
+  ],
+  "permissions": [
+    { "role": "System Manager", "read": true, "write": true, "create": true, "delete": true }
+  ]
+}

@@ -1,0 +1,183 @@
+#!/usr/bin/env node
+// Type-check and bundle a Loom plugin:
+//
+//   node build.mjs <plugin dir> [--deps <plugin-deps dir>] [--json]
+//
+// 1. `tsc --noEmit` over src/ and tests/ against the SDK, the test harness
+//    and the site's types (loom-site.d.ts, from `loom plugin types`).
+// 2. esbuild bundles src/server.ts into dist/server.js (one ES module,
+//    es2022, platform neutral) and tests/*.test.ts into dist/tests.js.
+//    Node built-ins are refused, and so is any package that isn't in the
+//    admin's allowlist directory (there is no npm install at build time).
+//
+// With --json the result is one line on stdout:
+//   { "ok": bool, "errors": [{ file, line, col, code, message }], "outputs": [...] }
+
+import { existsSync, readdirSync, statSync } from "node:fs";
+import { builtinModules } from "node:module";
+import { dirname, join, relative, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
+
+import { build } from "esbuild";
+import ts from "typescript";
+
+const here = dirname(fileURLToPath(import.meta.url));
+const packages = process.env.LOOM_PACKAGES_DIR ?? resolve(here, "..");
+const SDK_TYPES = join(packages, "plugin-sdk", "index.d.ts");
+const TEST_TYPES = join(packages, "plugin-test", "index.d.ts");
+const VIRTUAL = new Set(["@loom/plugin-sdk", "@loom/plugin-test", "@loom/plugin-test/runner"]);
+const BUILTINS = new Set([...builtinModules, ...builtinModules.map((m) => `node:${m}`)]);
+
+function args() {
+  const argv = process.argv.slice(2);
+  const out = { dir: null, deps: null, json: false };
+  for (let i = 0; i < argv.length; i++) {
+    if (argv[i] === "--json") out.json = true;
+    else if (argv[i] === "--deps") out.deps = resolve(argv[++i]);
+    else out.dir = resolve(argv[i]);
+  }
+  if (!out.dir) {
+    console.error("usage: build.mjs <plugin dir> [--deps <dir>] [--json]");
+    process.exit(2);
+  }
+  return out;
+}
+
+function files(dir, test) {
+  if (!existsSync(dir)) return [];
+  return readdirSync(dir).flatMap((name) => {
+    const path = join(dir, name);
+    if (statSync(path).isDirectory()) return files(path, test);
+    return test(name) ? [path] : [];
+  });
+}
+
+function typecheck(dir, deps) {
+  const sources = [
+    ...files(join(dir, "src"), (n) => /\.tsx?$/.test(n)),
+    ...files(join(dir, "tests"), (n) => /\.tsx?$/.test(n)),
+    ...files(dir, (n) => n === "loom-site.d.ts").slice(0, 1),
+  ];
+  const options = {
+    strict: true,
+    noEmit: true,
+    target: ts.ScriptTarget.ES2022,
+    module: ts.ModuleKind.ESNext,
+    moduleResolution: ts.ModuleResolutionKind.Bundler,
+    // The sandbox has no DOM and no Node: only the language.
+    lib: ["lib.es2022.d.ts"],
+    types: [],
+    skipLibCheck: true,
+    allowImportingTsExtensions: true,
+    paths: { "@loom/plugin-sdk": [SDK_TYPES], "@loom/plugin-test": [TEST_TYPES] },
+    typeRoots: deps ? [join(deps, "node_modules", "@types")] : [],
+  };
+  const program = ts.createProgram(sources, options);
+  return ts.getPreEmitDiagnostics(program).map((d) => {
+    const at = d.file && d.start !== undefined ? d.file.getLineAndCharacterOfPosition(d.start) : null;
+    return {
+      file: d.file ? relative(dir, d.file.fileName) : null,
+      line: at ? at.line + 1 : null,
+      col: at ? at.character + 1 : null,
+      code: `TS${d.code}`,
+      message: ts.flattenDiagnosticMessageText(d.messageText, "\n"),
+    };
+  });
+}
+
+/** Only the language and allowed pure-JS packages get into a bundle. */
+function sandbox(deps) {
+  return {
+    name: "loom-sandbox",
+    setup(b) {
+      b.onResolve({ filter: /.*/ }, (a) => {
+        if (a.kind === "entry-point") return undefined;
+        const p = a.path;
+        if (VIRTUAL.has(p)) return { path: p, external: true };
+        if (BUILTINS.has(p) || p.startsWith("node:")) {
+          return { errors: [{ text: `"${p}" is a Node.js module; plugins run in Loom's sandbox, which has none` }] };
+        }
+        if (p.startsWith(".") || p.startsWith("/")) return undefined;
+        const name = p.startsWith("@") ? p.split("/").slice(0, 2).join("/") : p.split("/")[0];
+        if (!deps || !existsSync(join(deps, "node_modules", name))) {
+          return { errors: [{ text: `package "${name}" isn't in the site's plugin-deps allowlist` }] };
+        }
+        return undefined;
+      });
+    },
+  };
+}
+
+async function bundle(dir, deps, entry, outfile, write = true) {
+  try {
+    await build({
+      ...entry,
+      absWorkingDir: dir,
+      bundle: true,
+      format: "esm",
+      platform: "neutral",
+      target: "es2022",
+      mainFields: ["module", "main"],
+      conditions: ["import", "default"],
+      nodePaths: deps ? [join(deps, "node_modules")] : [],
+      outfile,
+      write,
+      legalComments: "inline",
+      logLevel: "silent",
+      plugins: [sandbox(deps)],
+    });
+    return [];
+  } catch (e) {
+    return (e.errors ?? [{ text: String(e) }]).map((m) => ({
+      file: m.location ? relative(dir, resolve(dir, m.location.file)) : null,
+      line: m.location?.line ?? null,
+      col: m.location ? m.location.column + 1 : null,
+      code: "BUNDLE",
+      message: m.text,
+    }));
+  }
+}
+
+async function main() {
+  const { dir, deps, json } = args();
+  const server = ["ts", "js"].map((e) => join(dir, "src", `server.${e}`)).find(existsSync);
+  let errors = [{ file: "src/server.ts", line: null, col: null, code: "MISSING", message: "src/server.ts is missing" }];
+  const outputs = [];
+  if (server) {
+    const typeErrors = typecheck(dir, deps);
+    // Bundle either way: the sandbox explains a refused import better than
+    // TypeScript's "cannot find module". Only write when it all passed.
+    const bundleErrors = await bundle(dir, deps, { entryPoints: [server] }, join(dir, "dist", "server.js"), typeErrors.length === 0);
+    const refused = bundleErrors.map((e) => (e.message.match(/^"([^"]+)" is a Node|^package "([^"]+)"/) ?? []).slice(1).find(Boolean)).filter(Boolean);
+    errors = [
+      ...typeErrors.filter((e) => !(e.code === "TS2307" && refused.some((m) => e.message.includes(`'${m}'`)))),
+      ...bundleErrors,
+    ];
+    outputs.push("dist/server.js");
+    const tests = files(join(dir, "tests"), (n) => /\.test\.[tj]s$/.test(n)).sort();
+    if (errors.length === 0 && tests.length > 0) {
+      // The runner (provided by Loom) is the bundle's default export: it
+      // hands every test to the harness.
+      const contents = [
+        ...tests.map((t) => `import ${JSON.stringify("./" + relative(dir, t))};`),
+        'export { default } from "@loom/plugin-test/runner";',
+      ].join("\n");
+      errors = await bundle(dir, deps, { stdin: { contents, resolveDir: dir, loader: "ts", sourcefile: "tests" } }, join(dir, "dist", "tests.js"));
+      outputs.push("dist/tests.js");
+    }
+  }
+  const ok = errors.length === 0;
+  if (json) {
+    process.stdout.write(JSON.stringify({ ok, errors, outputs: ok ? outputs : [] }) + "\n");
+  } else if (ok) {
+    for (const o of outputs) console.log(`built ${o}`);
+  } else {
+    for (const e of errors) {
+      const at = e.file ? `${e.file}${e.line ? `:${e.line}:${e.col}` : ""}: ` : "";
+      console.error(`${at}${e.code} ${e.message}`);
+    }
+  }
+  process.exit(ok ? 0 : 1);
+}
+
+main();

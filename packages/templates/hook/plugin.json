@@ -1,0 +1,10 @@
+{
+  "name": "{{name}}",
+  "version": "0.1.0",
+  "title": "{{title}}",
+  "description": "Tidies note titles before they are saved.",
+  "loom_api": "^1.0",
+  "namespace": "{{namespace}}",
+  "requires": ["hooks@1", "docs@1"],
+  "permissions": ["doc:read:*", "doc:write:*"]
+}

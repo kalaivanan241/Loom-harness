@@ -49,6 +49,9 @@ enum Command {
 
     /// Create, list or revoke per-user API tokens (for the API and loom-mcp)
     ApiKey(commands::api_key::ApiKeyArgs),
+
+    /// Write, type, build, pack, test and install plugins
+    Plugin(commands::plugin::PluginArgs),
 }
 
 #[tokio::main]
@@ -80,5 +83,6 @@ async fn main() -> anyhow::Result<()> {
         Command::ExportFixtures(args) => commands::export_fixtures::run(args).await,
         Command::ApiKey(args) => commands::api_key::run(args).await,
         Command::ExportApp(args) => commands::export_app::run(args).await,
+        Command::Plugin(args) => commands::plugin::run(args).await,
     }
 }

@@ -1,0 +1,13 @@
+{
+  "name": "@loom/plugin-builder",
+  "version": "1.0.0",
+  "description": "Type-checks and bundles a Loom plugin (used by `loom plugin build`)",
+  "license": "AGPL-3.0-only",
+  "type": "module",
+  "private": true,
+  "bin": { "loom-plugin-build": "./build.mjs" },
+  "dependencies": {
+    "esbuild": "0.25.12",
+    "typescript": "5.9.3"
+  }
+}

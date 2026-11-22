@@ -1,0 +1,59 @@
+// @loom/plugin-test: tests for a Loom plugin. `loom plugin test` (and a
+// changeset's "Run tests") runs them inside Loom's own plugin runtime,
+// against a temporary copy of the site's schema, with the plugin installed
+// and its approved permissions, so they exercise the real host.
+
+import type { Doc, DocTypeName, HookEvent, NewDoc } from "@loom/plugin-sdk";
+
+export declare function describe(name: string, body: () => void): void;
+export declare function it(name: string, body: (t: TestContext) => unknown): void;
+export declare function expect<V>(actual: V): Expectation<V>;
+
+export interface Expectation<V> {
+  /** `===`. */
+  toBe(expected: V): void;
+  /** Deep equality, as JSON. */
+  toEqual(expected: unknown): void;
+  /** Every key of `expected` matches (deeply). */
+  toMatchObject(expected: Record<string, unknown>): void;
+  toBeNull(): void;
+  toBeTruthy(): void;
+  toBeFalsy(): void;
+  /** A string containing, or an array including, `item`. */
+  toContain(item: unknown): void;
+  toBeGreaterThan(n: number): void;
+  /** For a function: calling it throws, with `text` in the message. */
+  toThrow(text?: string): void;
+  readonly not: Expectation<V>;
+  /** For a promise: it rejects, with `text` in the message. */
+  readonly rejects: { toThrow(text?: string): Promise<void> };
+}
+
+export interface Response {
+  status: number;
+  headers: Record<string, string>;
+  body: unknown;
+}
+
+export interface TestContext {
+  /** Act as `user` with `roles` (tests start as Administrator). */
+  as(user: string, roles?: string[]): TestContext;
+  /** Save a document through Loom: every hook runs, the plugin's included. */
+  insert<T extends DocTypeName>(doc: NewDoc<T> & { doctype: T }): Promise<Doc<T>>;
+  /** Documents as Administrator sees them, newest first. */
+  list<T extends DocTypeName>(doctype: T, options?: { filters?: Record<string, unknown>; limit?: number }): Promise<Doc<T>[]>;
+  /** Run the plugin's hooks for `event` on `doc` without saving anything; returns the doc with their changes. */
+  fire<T extends DocTypeName>(doctype: T, event: HookEvent, doc: Partial<Doc<T>>): Promise<Doc<T>>;
+  /** Call one of the plugin's routes (`path` relative to its namespace). */
+  request(method: string, path: string, options?: { body?: unknown; headers?: Record<string, string> }): Promise<Response>;
+  /** Run one of the plugin's job handlers now. */
+  runJob(name: string, payload?: unknown): Promise<void>;
+  /** Move the clock on ("30m", "2h", "1d"): schedules that fall due run, then every queued job of the plugin that is due. Returns how many jobs ran. */
+  advance(duration: string): Promise<number>;
+  /** Set the plugin's secrets for the rest of this test. */
+  secrets(values: Record<string, string>): Promise<void>;
+  /** What the plugin registered. */
+  registrations(): Promise<{ kind: string; key: string }[]>;
+  /** The host calls the plugin made in this test, in order. */
+  calls(): Promise<{ service: string; method: string }[]>;
+}

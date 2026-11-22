@@ -1,0 +1,9 @@
+{
+  "name": "@loom/plugin-test",
+  "version": "1.0.0",
+  "description": "Tests for Loom plugins, run in Loom's plugin runtime by `loom plugin test`",
+  "license": "AGPL-3.0-only",
+  "type": "module",
+  "types": "index.d.ts",
+  "files": ["index.d.ts", "runtime.js", "runner.js"]
+}

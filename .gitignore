@@ -8,6 +8,10 @@
 /frontend/dist
 /frontend-vue/dist
 
+# Plugin tooling
+/packages/*/node_modules
+*.loomplugin
+
 # Sites (per-site data, not framework)
 sites/*/site_config.json
 sites/uploads/

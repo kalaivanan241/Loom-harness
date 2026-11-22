@@ -1,0 +1,10 @@
+{
+  "name": "{{name}}",
+  "version": "0.1.0",
+  "title": "{{title}}",
+  "description": "Receives signed webhooks and records them in the background.",
+  "loom_api": "^1.0",
+  "namespace": "{{namespace}}",
+  "requires": ["api@1", "queue@1", "secrets@1", "docs@1"],
+  "permissions": ["api:public:/webhook", "secret:webhook_secret", "doc:read:*", "doc:write:*"]
+}

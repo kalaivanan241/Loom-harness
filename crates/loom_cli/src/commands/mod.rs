@@ -7,6 +7,7 @@ pub mod install_app;
 pub mod migrate;
 pub mod new_app;
 pub mod new_site;
+pub mod plugin;
 pub mod serve;
 pub mod sync;
 pub mod worker;

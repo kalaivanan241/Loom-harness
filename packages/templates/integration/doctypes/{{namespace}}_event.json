@@ -1,0 +1,12 @@
+{
+  "name": "{{NAMESPACE}} Event",
+  "module": "{{title}}",
+  "naming_rule": "hash",
+  "fields": [
+    { "fieldname": "delivery", "fieldtype": "Data", "label": "Delivery", "in_list_view": true },
+    { "fieldname": "payload", "fieldtype": "JSON", "label": "Payload" }
+  ],
+  "permissions": [
+    { "role": "System Manager", "read": true, "write": true, "create": true, "delete": true }
+  ]
+}
