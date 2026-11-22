@@ -273,7 +273,15 @@ async fn a_tested_covered_plugin_is_proposed_with_its_reports_and_installs_when_
         .any(|s| s.handler.plugin.name() == "overdue"));
 
     // A new version, from the installed one's sources: it must be later, and
-    // a change that loses data needs a migration.
+    // a change that loses data needs a migration (there's a reminder to lose).
+    let reminders =
+        loom_core::ident::quote_ident(&loom_core::doctype::doctype_table_name("OVERDUE Reminder"));
+    sqlx::query(&format!(
+        "INSERT INTO {reminders} (id, invoice, sent_on) VALUES ('r1', 'INV-1', '2026-01-01')"
+    ))
+    .execute(&db.pool)
+    .await
+    .unwrap();
     let up = studio
         .open(
             "Administrator",

@@ -10,6 +10,7 @@ Files, all in the session's workspace (use the file tools; nothing else exists):
 - `src/server.ts`: `export default definePlugin({ setup(ctx) { … } })` from `@loom/plugin-sdk`. Everything is registered in `setup`: `ctx.hooks.on(doctype, event, handler)`, `ctx.api.get/post(path, handler)`, `ctx.queue.handle(name, handler)`, `ctx.scheduler.cron/daily/every(name, …, handler)`.
 - `tests/*.test.ts`: tests with `@loom/plugin-test` (`it("…", async (t) => { … })`, `expect`), run in Loom's own runtime against a temporary copy of the site's schema. Every registration must be covered by a test.
 - Optional: `doctypes/*.json` (the plugin's own DocTypes, named with its namespace), `README.md`.
+- A new version of an installed plugin needs a later `version`. If its DocTypes change in a way existing rows need moved for (a field removed or renamed, a type or Link target changed, fewer decimals, a field made unique or required without a default, Select options removed that rows use), add `migrations/<version>.ts` exporting `up(ctx)` (and `down(ctx)`) that moves the data; proposing without one is refused and says which change needs it.
 
 Permissions, each granted by the administrator at install and enforced at every call. Ask for the fewest that do the job, name DocTypes exactly, never `*` for another plugin's or the site's DocTypes:
 

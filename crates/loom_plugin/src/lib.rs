@@ -42,6 +42,7 @@ pub mod signature;
 pub mod studio;
 pub mod tools;
 pub mod ui;
+pub mod upgrade;
 pub mod usage;
 
 pub use error::{HostError, PluginError};

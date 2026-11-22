@@ -285,6 +285,35 @@ impl PluginOps for PluginChangesetOps {
                         )));
                     }
                     let migrations = crate::migrate::between(&pkg, &old.manifest.version);
+                    // The site's definitions, or the installed package's.
+                    let installed_pkg = installed_packages(conn)
+                        .await?
+                        .into_iter()
+                        .find(|p| p.manifest.name() == plugin);
+                    let mut installed_metas = Vec::new();
+                    for d in &old.doctypes {
+                        match registry.get_meta(d).await {
+                            Ok(meta) => installed_metas.push(meta),
+                            Err(_) => installed_metas.extend(
+                                installed_pkg
+                                    .iter()
+                                    .flat_map(|p| p.doctypes.iter())
+                                    .filter(|m| &m.name == d)
+                                    .cloned(),
+                            ),
+                        }
+                    }
+                    let affected =
+                        crate::upgrade::needs_migration(conn, &installed_metas, &pkg.doctypes)
+                            .await;
+                    if !affected.is_empty() && migrations.is_empty() {
+                        return Err(bad(format!(
+                            "upgrading {plugin} to {} affects existing data: {}; add migrations/{}.ts with up(ctx) (and down(ctx)) to move it",
+                            m.version,
+                            affected.join("; "),
+                            m.version
+                        )));
+                    }
                     check_approval(m, approve_permissions)?;
                     check_provides(m, &rows)?;
                     let mut graph: Vec<&ValidManifest> = rows

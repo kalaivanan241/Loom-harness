@@ -189,9 +189,9 @@ impl Studio {
     }
 
     /// A new version of an installed plugin must be a later version, and
-    /// DocType changes that touch existing data (a field removed or given
-    /// another type) need a migration for it. Adding fields or DocTypes
-    /// doesn't: the schema change does that.
+    /// DocType changes that existing data needs moved for (see
+    /// [`crate::upgrade`]) need a migration. The upgrade changeset enforces
+    /// the same; this says so before the dry run.
     async fn check_upgrade(&self, pkg: &crate::package::Package) -> Result<(), StudioError> {
         let mut conn = self.site.acquire().await.map_err(internal)?;
         let installed = crate::changeset_ops::installed_packages(&mut conn)
@@ -213,20 +213,18 @@ impl Studio {
                 from.patch + 1
             )));
         }
-        let mut touched = Vec::new();
+        // The site's definitions, or the installed package's.
+        let mut installed_metas = Vec::new();
         for was in &old.doctypes {
-            let now = pkg.doctypes.iter().find(|d| d.name == was.name);
-            for f in was.fields.iter().filter(|f| f.fieldtype.has_column()) {
-                match now.and_then(|d| d.fields.iter().find(|n| n.fieldname == f.fieldname)) {
-                    None => touched.push(format!("{}.{} is removed", was.name, f.fieldname)),
-                    Some(n) if n.fieldtype != f.fieldtype => touched.push(format!(
-                        "{}.{} changes from {:?} to {:?}",
-                        was.name, f.fieldname, f.fieldtype, n.fieldtype
-                    )),
-                    Some(_) => {}
-                }
-            }
+            installed_metas.push(
+                self.registry
+                    .get_meta(&was.name)
+                    .await
+                    .unwrap_or_else(|_| was.clone()),
+            );
         }
+        let touched =
+            crate::upgrade::needs_migration(&mut conn, &installed_metas, &pkg.doctypes).await;
         if !touched.is_empty() && crate::migrate::between(pkg, from).is_empty() {
             return Err(StudioError::Refused(format!(
                 "these changes affect existing data: {}; add migrations/{to}.ts with up(ctx) (and down(ctx)) to move it",
