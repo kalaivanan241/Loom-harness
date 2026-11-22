@@ -43,7 +43,8 @@ short of it:
 - **Later:** choosing between two providers of a well-known key at install
   (P4; a second one is refused meanwhile); the first-party plugins shipped
   in the binary (P4); the build sandbox (Q3) with server-side builds in
-  P3; an export before deleting a plugin's data (Q8) is not done.
+  P3. The export before deleting a plugin's data (Q8) is the first P3
+  commit.
 
 **P1 is done** (commits `1fac6d3` … this one). All seven P1 acceptance
 tests have integration tests: `crates/loom_tests/tests/plugin_*.rs` and
@@ -585,6 +586,28 @@ Packages are stored in `__plugin_package` (bytea), deduplicated by SHA-256, with
 ---
 
 ## 6. P3 design: Plugin Studio
+
+### P3 commit order
+
+0. The Q8 export before deleting a plugin's data.
+1. Studio sessions and the preview sandbox: a schema per session (the test
+   harness's sandbox, factored out and kept alive), the site's DocTypes,
+   generated sample data, fake secrets, mock HTTP, a test clock, the
+   session cap and idle teardown, `__studio_session` and `__studio_event`.
+2. The virtual workspace (`__studio_file`) and server-side builds in the
+   build sandbox (Q3).
+3. Loading in memory and the inspector: registrations, the service graph,
+   host calls with their permission results, logs, usage, the test report.
+4. Simulators: document events, routes, jobs, time.
+5. `run_code` (acceptance test P3.2).
+6. The agent: tools, prompts, the repair loop and budget, untrusted data,
+   secret scrubbing, the audit log (P3.3).
+7. `propose_changeset`: build, tests and coverage, the dry-run report, the
+   permission diff, then a changeset.
+8. The workbench in the desk: editor, inspector, simulators, the agent.
+9. The overdue-invoices end-to-end test over a recorded transcript (P3.1,
+   P3.4).
+10. Docs and the changelog.
 
 ### 6.1 Preview sandbox
 
