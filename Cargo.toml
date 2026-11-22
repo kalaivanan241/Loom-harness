@@ -81,6 +81,7 @@ semver = "1"
 sha2 = "0.10"
 base64 = "0.22"
 hmac = "0.12"
+aes-gcm = "0.10"
 argon2 = { version = "0.5", features = ["std"] }
 subtle = "2.6"
 regex = "1"

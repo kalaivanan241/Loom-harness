@@ -82,13 +82,13 @@ impl CompositeHookRunner {
         conn: &mut PgConnection,
     ) -> LoomResult<()> {
         let plugin = &handler.plugin;
-        let env = CallEnv {
-            ctx: serve::acting_for(ctx, plugin),
-            hooks: self,
-            phase: Phase::InTransaction,
-            plugin: plugin.clone(),
-            registry: &self.registry,
-        };
+        let env = CallEnv::new(
+            serve::acting_for(ctx, plugin),
+            self,
+            Phase::InTransaction,
+            plugin.clone(),
+            &self.registry,
+        );
         let info = json!({ "event": event, "doctype": doctype, "user": ctx.user });
         let inv = Invocation::new(
             handler.id,

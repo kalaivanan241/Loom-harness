@@ -279,6 +279,15 @@ pub async fn migrate_system_tables(pool: &PgPool) -> LoomResult<()> {
             created TIMESTAMPTZ NOT NULL DEFAULT NOW()
         )",
         "CREATE INDEX IF NOT EXISTS idx_plugin_log_plugin ON \"__plugin_log\" (plugin, id)",
+        // ctx.secrets: AES-256-GCM under the site's encryption_key.
+        "CREATE TABLE IF NOT EXISTS \"__plugin_secret\" (
+            plugin VARCHAR(64) NOT NULL,
+            name VARCHAR(64) NOT NULL,
+            nonce BYTEA NOT NULL,
+            value BYTEA NOT NULL,
+            modified TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+            PRIMARY KEY (plugin, name)
+        )",
     ] {
         sqlx::query(ddl)
             .execute(pool)

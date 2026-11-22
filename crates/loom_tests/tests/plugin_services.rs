@@ -183,13 +183,7 @@ impl Fx {
             Some(p) => serve::acting_for(p, &plugin),
             None => serve::service_user(&system_ctx(&self.db.pool, self.registry.clone()), &plugin),
         };
-        let env = CallEnv {
-            ctx,
-            hooks: &NoopHookRunner,
-            phase,
-            plugin,
-            registry: self.m.registry(),
-        };
+        let env = CallEnv::new(ctx, &NoopHookRunner, phase, plugin, self.m.registry());
         let inv = Invocation::new(handler.id, args, phase.limits(Lane::Interactive));
         serve::invoke(conn, &env, Lane::Interactive, inv).await
     }
@@ -432,4 +426,93 @@ async fn kv_log_helpers_and_another_plugins_service() {
         .await
         .unwrap();
     assert_eq!(out["error"], "NotDeclared");
+}
+
+const VAULT: &str = r#"
+import { definePlugin } from "@loom/plugin-sdk";
+export default definePlugin({
+  setup(ctx) {
+    ctx.queue.handle("use", async () => {
+      const token = await ctx.secrets.get("token");
+      await ctx.log.warn("calling with " + token, { token });
+      throw new Error("the API refused " + token);
+    });
+    ctx.queue.handle("other", async () => {
+      try { return await ctx.secrets.get("other"); } catch (e) { return { error: e.name, permission: e.permission }; }
+    });
+    ctx.queue.handle("missing", () => ctx.secrets.get("unset"));
+  },
+});
+"#;
+
+#[tokio::test]
+async fn secrets_need_their_permission_and_never_reach_logs_or_errors() {
+    skip_without_db!();
+    let (db, registry) = TestDb::with_doctypes(metas()).await;
+    let (key, _) = loom_plugin::secrets::SecretKey::generate();
+    let key = Arc::new(key);
+    let host = Arc::new(PluginHost::new(HostConfig::default()).unwrap());
+    let config = ManagerConfig {
+        secret_key: Some(key.clone()),
+        ..ManagerConfig::default()
+    };
+    let m = PluginManager::new(host, db.pool.clone(), config);
+    m.install(install(
+        "vault",
+        json!({ "requires": ["queue@1", "secrets@1"], "permissions": ["secret:token", "secret:unset"] }),
+        VAULT,
+    ))
+    .await
+    .unwrap();
+    m.enable("vault").await.unwrap();
+    loom_plugin::secrets::set(&db.pool, &key, "vault", "token", "tok-12345")
+        .await
+        .unwrap();
+    loom_plugin::secrets::set(&db.pool, &key, "vault", "other", "nope-6789")
+        .await
+        .unwrap();
+    let stored: Vec<u8> =
+        sqlx::query_scalar("SELECT value FROM \"__plugin_secret\" WHERE name = 'token'")
+            .fetch_one(&db.pool)
+            .await
+            .unwrap();
+    assert!(!String::from_utf8_lossy(&stored).contains("tok-12345"));
+
+    let run = |job: &'static str| {
+        let (m, db, registry) = (&m, &db, &registry);
+        async move {
+            let handler = m.registry().job("vault", job).unwrap();
+            let ctx = serve::service_user(&system_ctx(&db.pool, registry.clone()), &handler.plugin);
+            let env = CallEnv::new(
+                ctx,
+                &NoopHookRunner,
+                Phase::Free,
+                handler.plugin.clone(),
+                m.registry(),
+            );
+            let inv = Invocation::new(handler.id, vec![], Phase::Free.limits(Lane::Interactive));
+            serve::invoke(&mut Conn::Pool(&db.pool), &env, Lane::Interactive, inv).await
+        }
+    };
+
+    match run("use").await {
+        Err(PluginError::Thrown { message, stack, .. }) => {
+            assert_eq!(message, "the API refused ●●●●");
+            assert!(!stack.unwrap_or_default().contains("tok-12345"));
+        }
+        other => panic!("{other:?}"),
+    }
+    let (message, fields): (String, Value) =
+        sqlx::query_as("SELECT message, fields FROM \"__plugin_log\" WHERE plugin = 'vault'")
+            .fetch_one(&db.pool)
+            .await
+            .unwrap();
+    assert_eq!(message, "calling with ●●●●");
+    assert_eq!(fields, json!({ "token": "●●●●" }));
+
+    assert_eq!(
+        run("other").await.unwrap(),
+        json!({ "error": "PermissionDenied", "permission": "secret:other" })
+    );
+    assert_eq!(run("missing").await.unwrap(), Value::Null);
 }

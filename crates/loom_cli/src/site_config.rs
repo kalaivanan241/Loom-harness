@@ -31,6 +31,10 @@ pub struct SiteConfig {
 
     /// The in-app assistant (provider, model, limits).
     pub assistant: Option<loom_api::assistant::AssistantSettings>,
+
+    /// Base64 of 32 bytes: the key plugin secrets are encrypted with.
+    /// Generated the first time it's needed; see [`encryption_key`].
+    pub encryption_key: Option<String>,
 }
 
 impl SiteConfig {
@@ -73,11 +77,15 @@ impl SiteConfig {
 /// Load site config from the first site found in the sites/ directory,
 /// or from a specific site if provided.
 pub fn load_site_config(site: Option<&str>) -> Option<SiteConfig> {
+    load_config_file(&site_config_path(site)?)
+}
+
+/// The `site_config.json` [`load_site_config`] reads.
+fn site_config_path(site: Option<&str>) -> Option<std::path::PathBuf> {
     let sites_dir = find_sites_dir()?;
 
     if let Some(site_name) = site {
-        let path = sites_dir.join(site_name).join("site_config.json");
-        return load_config_file(&path);
+        return Some(sites_dir.join(site_name).join("site_config.json"));
     }
 
     // Auto-detect: use the first (or only) site
@@ -88,8 +96,7 @@ pub fn load_site_config(site: Option<&str>) -> Option<SiteConfig> {
         .collect();
 
     if entries.len() == 1 {
-        let path = entries[0].path().join("site_config.json");
-        return load_config_file(&path);
+        return Some(entries[0].path().join("site_config.json"));
     }
 
     if entries.len() > 1 {
@@ -104,6 +111,51 @@ pub fn load_site_config(site: Option<&str>) -> Option<SiteConfig> {
     }
 
     None
+}
+
+/// The key plugin secrets are encrypted with: `LOOM_ENCRYPTION_KEY`, or
+/// `encryption_key` in `site_config.json`, generated and saved there the
+/// first time. `None` (secrets unavailable) when neither exists and the
+/// file can't be written, since a key that isn't kept would lose every
+/// secret set with it.
+pub fn encryption_key(site: Option<&str>) -> Option<loom_plugin::secrets::SecretKey> {
+    use loom_plugin::secrets::SecretKey;
+    let parse = |text: &str| {
+        SecretKey::from_base64(text)
+            .map_err(|e| tracing::error!("plugin secrets are unavailable: {}", e))
+            .ok()
+    };
+    if let Ok(text) = std::env::var("LOOM_ENCRYPTION_KEY") {
+        return parse(&text);
+    }
+    let path = site_config_path(site)?;
+    let mut config: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(&path).ok()?).ok()?;
+    if let Some(text) = config.get("encryption_key").and_then(|v| v.as_str()) {
+        return parse(text);
+    }
+    let (key, text) = SecretKey::generate();
+    config["encryption_key"] = serde_json::Value::String(text);
+    let written = serde_json::to_string_pretty(&config)
+        .map_err(|e| e.to_string())
+        .and_then(|json| std::fs::write(&path, json + "\n").map_err(|e| e.to_string()));
+    match written {
+        Ok(()) => {
+            tracing::info!(
+                "Generated encryption_key for plugin secrets in {}",
+                path.display()
+            );
+            Some(key)
+        }
+        Err(e) => {
+            tracing::error!(
+                "plugin secrets are unavailable: can't save encryption_key to {}: {}",
+                path.display(),
+                e
+            );
+            None
+        }
+    }
 }
 
 /// Resolve the database URL: explicit --db-url > site_config.json > DATABASE_URL env > default.

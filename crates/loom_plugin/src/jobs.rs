@@ -93,13 +93,13 @@ impl PluginJobs {
             }
             _ => serve::service_user(&self.base, &plugin),
         };
-        let env = CallEnv {
+        let env = CallEnv::new(
             ctx,
-            hooks: self.hooks.as_ref(),
-            phase: Phase::Free,
+            self.hooks.as_ref(),
+            Phase::Free,
             plugin,
-            registry: &self.registry,
-        };
+            &self.registry,
+        );
         let inv = Invocation::new(handler.id, args, Phase::Free.limits(lane));
         let pool = self.base.pool().clone();
         match serve::invoke(&mut Conn::Pool(&pool), &env, lane, inv).await {

@@ -15,13 +15,16 @@ use crate::manifest::ValidManifest;
 use crate::pool::{Invocation, PluginHost, PoolConfig};
 use crate::registry::{ActivePlugin, Kind, Registry};
 use crate::runtime::PluginSpec;
+use crate::secrets::SecretKey;
 
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone)]
 pub struct ManagerConfig {
     pub pool: PoolConfig,
     pub limits: RuntimeLimits,
     /// How long disabling waits for running invocations before cancelling.
     pub drain: Duration,
+    /// The site's encryption key, for `ctx.secrets`.
+    pub secret_key: Option<Arc<SecretKey>>,
 }
 
 impl Default for ManagerConfig {
@@ -30,6 +33,7 @@ impl Default for ManagerConfig {
             pool: PoolConfig::default(),
             limits: RuntimeLimits::default(),
             drain: Duration::from_secs(10),
+            secret_key: None,
         }
     }
 }
@@ -356,6 +360,7 @@ impl PluginManager {
                 .grant(m.name(), &m.version.to_string(), &p.owned),
             owned_doctypes: p.owned.clone(),
             registrations: bindings.registrations().unwrap_or_default(),
+            secret_key: self.config.secret_key.clone(),
             pool,
         });
         let regs = &active.registrations;

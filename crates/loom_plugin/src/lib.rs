@@ -22,6 +22,7 @@ pub mod permission;
 mod pool;
 pub mod registry;
 mod runtime;
+pub mod secrets;
 pub mod serve;
 
 pub use error::{HostError, PluginError};

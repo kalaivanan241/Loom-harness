@@ -154,13 +154,13 @@ async fn handle(
             &plugin,
         ),
     };
-    let env = CallEnv {
+    let env = CallEnv::new(
         ctx,
-        hooks: state.hook_runner.as_ref(),
-        phase: Phase::Free,
-        plugin: plugin.clone(),
+        state.hook_runner.as_ref(),
+        Phase::Free,
+        plugin.clone(),
         registry,
-    };
+    );
     let inv = Invocation::new(
         route.handler.id,
         vec![req],

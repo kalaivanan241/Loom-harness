@@ -88,6 +88,8 @@ pub struct ActivePlugin {
     pub grant: PluginGrant,
     pub owned_doctypes: Vec<String>,
     pub registrations: Vec<Registration>,
+    /// For `ctx.secrets`; `None` when the site has no encryption key.
+    pub secret_key: Option<Arc<crate::secrets::SecretKey>>,
 }
 
 impl ActivePlugin {

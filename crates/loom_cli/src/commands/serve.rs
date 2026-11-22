@@ -159,7 +159,10 @@ pub async fn run(args: ServeArgs) -> anyhow::Result<()> {
     let plugins = Arc::new(loom_plugin::manager::PluginManager::new(
         plugin_host,
         pool.clone(),
-        loom_plugin::manager::ManagerConfig::default(),
+        loom_plugin::manager::ManagerConfig {
+            secret_key: crate::site_config::encryption_key(args.site.as_deref()).map(Arc::new),
+            ..Default::default()
+        },
     ));
     let hook_runner = Arc::new(loom_plugin::hook_runner::CompositeHookRunner::new(
         rhai.clone(),

@@ -3,7 +3,7 @@
 //! the core services `docs`, `queue`, `kv` and `log`, plus calls into
 //! another plugin's service.
 
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 
 use loom_core::context::RequestContext;
 use loom_core::doctype::controller::{self, HookRunner};
@@ -73,6 +73,35 @@ pub struct CallEnv<'a> {
     pub phase: Phase,
     pub plugin: Arc<ActivePlugin>,
     pub registry: &'a Registry,
+    /// Secret values fetched in this invocation: scrubbed from its log
+    /// lines and error text.
+    secrets_seen: Arc<Mutex<Vec<String>>>,
+}
+
+impl<'a> CallEnv<'a> {
+    pub fn new(
+        ctx: RequestContext,
+        hooks: &'a dyn HookRunner,
+        phase: Phase,
+        plugin: Arc<ActivePlugin>,
+        registry: &'a Registry,
+    ) -> Self {
+        Self {
+            ctx,
+            hooks,
+            phase,
+            plugin,
+            registry,
+            secrets_seen: Arc::default(),
+        }
+    }
+
+    fn scrub(&self, text: &str) -> String {
+        let seen = self.secrets_seen.lock().unwrap_or_else(|e| e.into_inner());
+        seen.iter()
+            .filter(|s| s.len() >= 4)
+            .fold(text.to_string(), |t, s| t.replace(s.as_str(), "●●●●"))
+    }
 }
 
 /// The context for a plugin acting on `person`'s behalf: their user and
@@ -124,13 +153,7 @@ pub async fn invoke(
     let mut ctx = env.ctx.clone();
     ctx.script_depth += 1;
     ctx.flags.insert(running_flag, true);
-    let nested = CallEnv {
-        ctx,
-        hooks: env.hooks,
-        phase: env.phase,
-        plugin: env.plugin.clone(),
-        registry: env.registry,
-    };
+    let nested = CallEnv::new(ctx, env.hooks, env.phase, env.plugin.clone(), env.registry);
     loop {
         match running.next().await {
             Event::Call(call) => {
@@ -142,7 +165,20 @@ pub async fn invoke(
                     });
                 let _ = call.reply.send(out);
             }
-            Event::Done(out) => return out,
+            Event::Done(out) => {
+                return out.map_err(|e| match e {
+                    PluginError::Thrown {
+                        name,
+                        message,
+                        stack,
+                    } => PluginError::Thrown {
+                        name,
+                        message: nested.scrub(&message),
+                        stack: stack.map(|s| nested.scrub(&s)),
+                    },
+                    other => other,
+                })
+            }
         }
     }
 }
@@ -202,6 +238,7 @@ pub async fn serve(
         "docs" => on_conn!(conn, |c| docs(c, env, method, args)),
         "kv" => on_conn!(conn, |c| kv(c, env, method, args)),
         "queue" => queue(conn, env, method, args).await,
+        "secrets" => secret(conn, env, method, args).await,
         "log" => log(env, method, args).await,
         _ => Err(HostError::new(
             "NotFound",
@@ -534,11 +571,14 @@ async fn log(env: &CallEnv<'_>, method: &str, args: &[Value]) -> Result<Value, H
         args,
     };
     let plugin = env.plugin.name();
-    let message = match a.get(0) {
+    let message = env.scrub(&match a.get(0) {
         Value::String(s) => s,
         other => other.to_string(),
+    });
+    let fields = match a.get(1) {
+        Value::Null => Value::Null,
+        f => serde_json::from_str(&env.scrub(&f.to_string())).unwrap_or(Value::Null),
     };
-    let fields = a.get(1);
     match method {
         "debug" => tracing::debug!(plugin, %fields, "{}", message),
         "info" => tracing::info!(plugin, %fields, "{}", message),
@@ -640,19 +680,63 @@ async fn call_service(
         caller,
         ..Invocation::new(handler, args.to_vec(), env.phase.limits(Lane::Interactive))
     };
-    let provider_env = CallEnv {
-        ctx,
-        hooks: env.hooks,
-        phase: env.phase,
-        plugin: provider,
-        registry: env.registry,
-    };
+    let provider_env = CallEnv::new(ctx, env.hooks, env.phase, provider, env.registry);
     Box::pin(invoke(conn, &provider_env, Lane::Interactive, inv))
         .await
         .map_err(|e| match e {
             PluginError::Thrown { name, message, .. } => HostError::new(name, message),
             other => HostError::new("ServiceError", format!("{key}.{method}: {other}")),
         })
+}
+
+/// `secrets.get(name)`: needs `secret:<name>`. The value is remembered so
+/// the rest of the invocation's log and errors never show it.
+async fn secret(
+    conn: &mut Conn<'_>,
+    env: &CallEnv<'_>,
+    method: &str,
+    args: &[Value],
+) -> Result<Value, HostError> {
+    if method != "get" {
+        return Err(HostError::new(
+            "NotFound",
+            format!("ctx.secrets.{method} does not exist"),
+        ));
+    }
+    let a = Args {
+        call: "secrets.get".into(),
+        args,
+    };
+    let name = a.text(0, "the secret name")?;
+    let perm = Permission::Secret(name.clone());
+    if !env.plugin.manifest.permissions.contains(&perm) {
+        return Err(HostError::not_granted(
+            perm.to_string(),
+            format!("reading this secret needs \"{perm}\" in permissions in plugin.json"),
+        ));
+    }
+    let Some(key) = env.plugin.secret_key.as_ref() else {
+        return Err(HostError::new(
+            "SecretsUnavailable",
+            "this site has no encryption_key, so it can't store secrets",
+        ));
+    };
+    let plugin = env.plugin.name();
+    let value = match conn {
+        Conn::Tx(tx) => crate::secrets::get(tx, key, plugin, &name).await,
+        Conn::Pool(pool) => {
+            let mut c = pool.acquire().await.map_err(db_error)?;
+            crate::secrets::get(&mut c, key, plugin, &name).await
+        }
+    }
+    .map_err(|e| HostError::new("SecretError", e))?;
+    if let Some(v) = &value {
+        env.secrets_seen
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .push(v.clone());
+    }
+    Ok(json!(value))
 }
 
 /// What plugin code sees for a failed core call.
