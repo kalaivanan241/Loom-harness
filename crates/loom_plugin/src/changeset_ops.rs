@@ -79,6 +79,26 @@ fn check_approval(m: &ValidManifest, approve: &[String]) -> LoomResult<()> {
     Ok(())
 }
 
+/// One plugin per service key: a package may not provide a key another
+/// installed plugin provides. (Letting the admin choose between providers
+/// of a well-known key comes later.)
+fn check_provides(m: &ValidManifest, rows: &BTreeMap<String, Row>) -> LoomResult<()> {
+    for (key, _) in &m.provides {
+        let other = rows
+            .values()
+            .find(|r| r.name != m.name() && r.manifest.provides.iter().any(|(k, _)| k == key));
+        if let Some(other) = other {
+            return Err(LoomError::Validation(format!(
+                "{} provides {key}, which {} already provides; only one installed plugin may provide a service, so uninstall {} first",
+                m.name(),
+                other.name,
+                other.name
+            )));
+        }
+    }
+    Ok(())
+}
+
 /// Permission lines for the review, and flags for the risky ones.
 fn describe_permissions(
     old: Option<&PermissionSet>,
@@ -185,6 +205,7 @@ impl PluginOps for PluginChangesetOps {
                         )));
                     }
                     check_approval(m, approve_permissions)?;
+                    check_provides(m, &rows)?;
                     for d in pkg.doctype_names() {
                         if registry.get_meta(&d).await.is_ok() {
                             return Err(bad(format!("DocType {d} already exists")));
@@ -262,6 +283,7 @@ impl PluginOps for PluginChangesetOps {
                     }
                     let migrations = crate::migrate::between(&pkg, &old.manifest.version);
                     check_approval(m, approve_permissions)?;
+                    check_provides(m, &rows)?;
                     let mut graph: Vec<&ValidManifest> = rows
                         .values()
                         .filter(|r| r.name != *plugin)

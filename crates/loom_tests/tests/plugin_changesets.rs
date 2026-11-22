@@ -554,3 +554,101 @@ async fn an_upgrade_migrates_data_and_rolling_back_loses_none() {
         .unwrap_err()
         .contains("needs a later version"));
 }
+
+/// A plugin that provides `provides` (nothing else; its tests just load).
+fn provider(name: &str, version: &str, provides: &[&str]) -> Vec<u8> {
+    let provides: Vec<Value> = provides
+        .iter()
+        .map(|k| json!({ "key": k, "version": "1.0.0" }))
+        .collect();
+    let manifest = json!({
+        "name": name, "version": version, "title": name, "loom_api": "^1", "namespace": name.replace('-', ""),
+        "provides": provides,
+    });
+    let calls: String = provides
+        .iter()
+        .map(|p| {
+            format!(
+                "ctx.provide({}, {{ complete: () => null, send: () => null }});",
+                p["key"]
+            )
+        })
+        .collect();
+    let server = format!("export default {{ setup(ctx) {{ {calls} }} }};");
+    package::write(&BTreeMap::from([
+        ("plugin.json".to_string(), manifest.to_string().into_bytes()),
+        ("dist/server.js".to_string(), server.into_bytes()),
+        ("dist/tests.js".to_string(), LOADS.as_bytes().to_vec()),
+    ]))
+}
+
+#[tokio::test]
+async fn a_second_provider_of_a_key_is_refused_at_review() {
+    skip_without_db!();
+    let s = site(vec![]).await;
+    let first = s
+        .upload(&provider("llm-one", "1.0.0", &["llm.provider.fake"]))
+        .await;
+    s.install(&first, &[]).await;
+    assert!(s.plugins.active("llm-one").await.is_some());
+
+    // Another plugin providing the same key: refused, naming both.
+    let second = s
+        .upload(&provider("llm-two", "1.0.0", &["llm.provider.fake"]))
+        .await;
+    let op = |sha: &str| ChangesetOp::InstallPlugin {
+        package: sha.into(),
+        approve_permissions: vec![],
+    };
+    let err = s.draft(vec![op(&second)]).await.unwrap_err();
+    assert!(
+        err.contains("llm-two provides llm.provider.fake, which llm-one already provides"),
+        "{err}"
+    );
+    assert!(err.contains("uninstall llm-one first"), "{err}");
+
+    // Two in one changeset, neither installed yet: the second is refused.
+    let a = s
+        .upload(&provider("chan-a", "1.0.0", &["notify.channel.sms"]))
+        .await;
+    let b = s
+        .upload(&provider("chan-b", "1.0.0", &["notify.channel.sms"]))
+        .await;
+    let err = s.draft(vec![op(&a), op(&b)]).await.unwrap_err();
+    assert!(
+        err.contains("chan-b provides notify.channel.sms, which chan-a already provides"),
+        "{err}"
+    );
+
+    // An upgrade that starts providing a key another plugin has: refused.
+    let other = s.upload(&provider("llm-three", "1.0.0", &[])).await;
+    s.install(&other, &[]).await;
+    let upgrade = s
+        .upload(&provider("llm-three", "1.1.0", &["llm.provider.fake"]))
+        .await;
+    let err = s
+        .draft(vec![ChangesetOp::UpgradePlugin {
+            plugin: "llm-three".into(),
+            package: upgrade,
+            approve_permissions: vec![],
+        }])
+        .await
+        .unwrap_err();
+    assert!(
+        err.contains("llm-three provides llm.provider.fake, which llm-one already provides"),
+        "{err}"
+    );
+
+    // Its own key, on its own upgrade: fine.
+    let again = s
+        .upload(&provider("llm-one", "1.1.0", &["llm.provider.fake"]))
+        .await;
+    let ok = s
+        .draft(vec![ChangesetOp::UpgradePlugin {
+            plugin: "llm-one".into(),
+            package: again,
+            approve_permissions: vec![],
+        }])
+        .await;
+    assert!(ok.is_ok(), "{ok:?}");
+}
