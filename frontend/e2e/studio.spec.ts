@@ -24,6 +24,19 @@ export function fixtureFiles(dir = FIXTURE): Record<string, string> {
   return out;
 }
 
+/** The fixture as a plugin of this spec's own: studio-agent.spec.ts installs
+ * overdue-reminders on the same server. */
+function workbenchFiles(): Record<string, string> {
+  const out: Record<string, string> = {};
+  for (const [path, content] of Object.entries(fixtureFiles())) {
+    out[path] = content
+      .replaceAll('"overdue-reminders"', '"overdue-workbench"')
+      .replaceAll('"namespace": "overdue"', '"namespace": "overduewb"')
+      .replaceAll("OVERDUE Reminder", "OVERDUEWB Reminder");
+  }
+  return out;
+}
+
 async function login(page: Page) {
   await page.goto("/login");
   await page.getByLabel("Email").fill(ADMIN.email);
@@ -60,7 +73,7 @@ test("a plugin is built, tried and proposed in the workbench", async ({ page }) 
   const session = page.url().split("/").pop()!;
 
   // The workspace, written as the builder would.
-  for (const [path, content] of Object.entries(fixtureFiles())) {
+  for (const [path, content] of Object.entries(workbenchFiles())) {
     const res = await page.request.put(`/api/studio/${session}/files/${path}`, { data: { content } });
     expect(res.ok(), `${path}: ${await res.text()}`).toBeTruthy();
   }
@@ -103,7 +116,7 @@ test("a plugin is built, tried and proposed in the workbench", async ({ page }) 
   expect(errors).toEqual([]);
 
   // A wrong DocType name shows in Problems (with what follows from it), at its line.
-  const broken = fixtureFiles()["src/server.ts"]!.replace('ctx.docs.list("Demo Invoice"', 'ctx.docs.list("Demo Invoices"');
+  const broken = workbenchFiles()["src/server.ts"]!.replace('ctx.docs.list("Demo Invoice"', 'ctx.docs.list("Demo Invoices"');
   await page.request.put(`/api/studio/${session}/files/src/server.ts`, { data: { content: broken } });
   await page.reload();
   await page.getByRole("button", { name: "Build" }).click();
@@ -112,7 +125,7 @@ test("a plugin is built, tried and proposed in the workbench", async ({ page }) 
   await expect(page.getByTestId("problems")).toContainText("src/server.ts:");
 
   // Fixed, it builds and loads, and the inspector shows its schedule.
-  await page.request.put(`/api/studio/${session}/files/src/server.ts`, { data: { content: fixtureFiles()["src/server.ts"] } });
+  await page.request.put(`/api/studio/${session}/files/src/server.ts`, { data: { content: workbenchFiles()["src/server.ts"] } });
   await page.getByRole("button", { name: "Build" }).click();
   await expect(page.getByText("built", { exact: true })).toBeVisible({ timeout: 60_000 });
   await page.getByRole("button", { name: "Load" }).click();
@@ -151,7 +164,7 @@ test("a plugin is built, tried and proposed in the workbench", async ({ page }) 
   await dialog.getByRole("link", { name: "Review changeset" }).click();
   await expect(page).toHaveURL(/\/app\/Changeset\//);
   const proposal = page.getByTestId("studio-proposal");
-  await expect(proposal).toContainText("Proven in Plugin Studio: overdue-reminders 0.1.0");
+  await expect(proposal).toContainText("Proven in Plugin Studio: overdue-workbench 0.1.0");
   await expect(proposal.getByTestId("test-report")).toContainText("schedule remind");
 
   // Leave room for the other sessions: a site has three.
