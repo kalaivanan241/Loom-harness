@@ -255,7 +255,7 @@ where `PluginGrant { plugin, version, approved: PermissionSet, service_user: boo
   - `after_commit` (`Free`, through the outbox).
   - `after_insert`, `on_update` and `on_trash` aren't exposed in v1. They can be added later, but not changed.
 - **`after_commit` through the outbox:**
-  - The composite runner, at the existing `after_save`, `on_submit`, `on_cancel` and `on_trash` points, writes **one** row to `__plugin_outbox (id, event, doctype, docname, doc jsonb, user, created, delivered_at, attempts)` **in the same transaction**, only if some active plugin has an `after_commit` hook for that DocType.
+  - The composite runner, at the existing `after_save`, `on_submit`, `on_cancel` and `on_trash` points, writes **one** row to `__outbox (id, event, doctype, docname, doc jsonb, user_email, created, dispatched_at)` **in the same transaction**, only if some active plugin has an `after_commit` hook for that DocType.
   - A rollback discards the row, so after_commit never fires for a rolled-back save.
   - After commit, `NOTIFY loom_outbox` wakes a dispatcher in the worker process, which claims rows with `FOR UPDATE SKIP LOCKED` and turns each (row, subscribed plugin) pair into a queue job, `plugin:<name>/after_commit:<key>`, with a dedupe key `outbox:<id>:<plugin>`.
   - The handler runs **as the user who made the change**, with a `Free` phase and the job CPU limit. Delivery is at-least-once, and the handler gets `event.id` for idempotency.
@@ -442,7 +442,7 @@ All are system tables (`__*`), never writable by plugins:
 | `__plugin_package` | sha256 (primary key), package bytes. Identical packages are stored once. Packages over **20 MB** are refused at upload |
 | `__plugin_registration` | §3.4 |
 | `__plugin_settings`, `__plugin_secret`, `__plugin_kv` | §3.9 |
-| `__plugin_outbox` | §3.6 |
+| `__outbox` | §3.6 (generic: after_commit now, webhooks later) |
 | `__plugin_log`, `__plugin_usage`, `__plugin_audit` | observability and audit |
 | `__studio_session`, `__studio_file`, `__studio_event` | §6 |
 

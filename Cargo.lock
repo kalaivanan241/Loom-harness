@@ -2030,6 +2030,7 @@ dependencies = [
  "async-trait",
  "axum",
  "chrono",
+ "futures-util",
  "http-body-util",
  "loom_api",
  "loom_core",

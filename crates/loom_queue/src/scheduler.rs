@@ -1,11 +1,13 @@
 use std::sync::Arc;
 use std::time::Duration;
 
-use chrono::Timelike;
+use chrono::{DateTime, Timelike, Utc};
 use serde::{Deserialize, Serialize};
 use sqlx::PgPool;
 
-use crate::queue;
+use crate::clock::{Clock, SystemClock};
+use crate::error::{QueueError, QueueResult};
+use crate::queue::{self, EnqueueOptions};
 
 /// A scheduled task definition (from app hooks.toml).
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -14,11 +16,23 @@ pub struct ScheduledTask {
     pub method: String,
 }
 
+impl ScheduledTask {
+    /// Identifies the task across processes and restarts.
+    pub fn id(&self) -> String {
+        format!("app:{}:{}", self.method, self.cron)
+    }
+}
+
 /// Scheduler — runs scheduled tasks based on simple interval matching.
 /// Checks every minute which tasks should run.
+///
+/// Every `serve` process runs one. A task runs **once per minute slot**
+/// however many there are: the process that records the slot in
+/// `__scheduler_run` enqueues the job, in the same transaction.
 pub struct Scheduler {
     pool: Arc<PgPool>,
     tasks: Vec<ScheduledTask>,
+    clock: Arc<dyn Clock>,
 }
 
 impl Scheduler {
@@ -26,7 +40,73 @@ impl Scheduler {
         Self {
             pool,
             tasks: Vec::new(),
+            clock: Arc::new(SystemClock),
         }
+    }
+
+    /// Run on another clock (tests, Plugin Studio).
+    pub fn with_clock(mut self, clock: Arc<dyn Clock>) -> Self {
+        self.clock = clock;
+        self
+    }
+
+    /// Add a task (app tasks come from `load_from_apps`).
+    pub fn add_task(&mut self, task: ScheduledTask) {
+        self.tasks.push(task);
+    }
+
+    /// Enqueue every task due in the clock's current minute that no process
+    /// has enqueued for that minute yet. Returns how many this call
+    /// enqueued.
+    pub async fn tick(&self) -> QueueResult<usize> {
+        let now = self.clock.now();
+        let slot = now
+            .with_second(0)
+            .and_then(|t| t.with_nanosecond(0))
+            .unwrap_or(now);
+        let mut enqueued = 0;
+        for task in self.tasks.iter().filter(|t| should_run(&t.cron, &slot)) {
+            if self.run_once(task, slot).await? {
+                enqueued += 1;
+            }
+        }
+        // Slots this old can no longer be claimed; keep the table small.
+        sqlx::query("DELETE FROM \"__scheduler_run\" WHERE slot < $1")
+            .bind(slot - chrono::Duration::days(7))
+            .execute(self.pool.as_ref())
+            .await
+            .map_err(internal)?;
+        Ok(enqueued)
+    }
+
+    /// Claim `slot` for `task` and enqueue it, or do nothing if another
+    /// process already has.
+    async fn run_once(&self, task: &ScheduledTask, slot: DateTime<Utc>) -> QueueResult<bool> {
+        let mut tx = self.pool.begin().await.map_err(internal)?;
+        let claimed = sqlx::query(
+            "INSERT INTO \"__scheduler_run\" (task_id, slot) VALUES ($1, $2) \
+             ON CONFLICT DO NOTHING",
+        )
+        .bind(task.id())
+        .bind(slot)
+        .execute(&mut *tx)
+        .await
+        .map_err(internal)?
+        .rows_affected()
+            == 1;
+        if !claimed {
+            return Ok(false);
+        }
+        tracing::info!("Scheduling task: {}", task.method);
+        queue::enqueue_in(
+            &mut tx,
+            &task.method,
+            &serde_json::json!({}),
+            EnqueueOptions::default(),
+        )
+        .await?;
+        tx.commit().await.map_err(internal)?;
+        Ok(true)
     }
 
     /// Load scheduled tasks from all apps' hooks.toml files.
@@ -74,7 +154,7 @@ impl Scheduler {
                             .to_string();
                         if !cron.is_empty() && !method.is_empty() {
                             tracing::info!("Registered scheduled task: {} ({})", method, cron);
-                            self.tasks.push(ScheduledTask { cron, method });
+                            self.add_task(ScheduledTask { cron, method });
                         }
                     }
                 }
@@ -93,25 +173,8 @@ impl Scheduler {
 
         loop {
             let now = chrono::Utc::now();
-
-            for task in &self.tasks {
-                if should_run(&task.cron, &now) {
-                    tracing::info!("Scheduling task: {}", task.method);
-                    if let Err(e) = queue::enqueue(
-                        &self.pool,
-                        &task.method,
-                        &serde_json::json!({}),
-                        Default::default(),
-                    )
-                    .await
-                    {
-                        tracing::error!(
-                            "Failed to enqueue scheduled task '{}': {}",
-                            task.method,
-                            e
-                        );
-                    }
-                }
+            if let Err(e) = self.tick().await {
+                tracing::error!("Scheduler tick failed: {}", e);
             }
 
             // Sleep until the next minute boundary
@@ -173,4 +236,8 @@ fn matches_cron_field(pattern: &str, value: u32) -> bool {
             .any(|p| p.trim().parse::<u32>().ok() == Some(value));
     }
     false
+}
+
+fn internal(e: sqlx::Error) -> QueueError {
+    QueueError::Internal(e.to_string())
 }

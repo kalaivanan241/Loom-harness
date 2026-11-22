@@ -203,6 +203,43 @@ pub async fn migrate_system_tables(pool: &PgPool) -> LoomResult<()> {
     .await
     .ok();
 
+    // Delayed, deduplicated and owned jobs. A dedupe key is unique among
+    // queued and running jobs only, so the same key can run again later.
+    for ddl in [
+        "ALTER TABLE \"__job_queue\" ADD COLUMN IF NOT EXISTS run_at TIMESTAMPTZ NOT NULL DEFAULT NOW()",
+        "ALTER TABLE \"__job_queue\" ADD COLUMN IF NOT EXISTS dedupe_key VARCHAR(280)",
+        "ALTER TABLE \"__job_queue\" ADD COLUMN IF NOT EXISTS owner VARCHAR(140)",
+        "CREATE UNIQUE INDEX IF NOT EXISTS idx_job_queue_dedupe ON \"__job_queue\" (dedupe_key) \
+         WHERE dedupe_key IS NOT NULL AND status IN ('queued', 'running')",
+        "CREATE INDEX IF NOT EXISTS idx_job_queue_owner ON \"__job_queue\" (owner) WHERE owner IS NOT NULL",
+        // One row per scheduled task and minute: whichever process inserts
+        // it enqueues the job, so N processes still run a task once.
+        "CREATE TABLE IF NOT EXISTS \"__scheduler_run\" (
+            task_id VARCHAR(280) NOT NULL,
+            slot TIMESTAMPTZ NOT NULL,
+            created TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+            PRIMARY KEY (task_id, slot)
+        )",
+        // Events written in a document's transaction and delivered after it
+        // commits (after_commit hooks, later webhooks).
+        "CREATE TABLE IF NOT EXISTS \"__outbox\" (
+            id BIGSERIAL PRIMARY KEY,
+            event VARCHAR(40) NOT NULL,
+            doctype VARCHAR(140) NOT NULL,
+            docname VARCHAR(140) NOT NULL,
+            doc JSONB NOT NULL DEFAULT '{}',
+            user_email VARCHAR(140) NOT NULL,
+            created TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+            dispatched_at TIMESTAMPTZ
+        )",
+        "CREATE INDEX IF NOT EXISTS idx_outbox_pending ON \"__outbox\" (id) WHERE dispatched_at IS NULL",
+    ] {
+        sqlx::query(ddl)
+            .execute(pool)
+            .await
+            .map_err(|e| LoomError::Internal(format!("Failed to migrate the job queue: {}", e)))?;
+    }
+
     // __ai_session / __ai_message: assistant conversations, for auditing
     for ddl in [
         "CREATE TABLE IF NOT EXISTS \"__ai_session\" (
