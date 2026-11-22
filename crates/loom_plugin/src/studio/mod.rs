@@ -645,8 +645,10 @@ impl Studio {
     pub async fn build(&self, id: &str, user: &str) -> Result<Value, StudioError> {
         let session = self.session(id, user).await?;
         let files = workspace::all(&self.site, id).await?;
+        let types = site_types(&session, &files).await;
         let started = std::time::Instant::now();
-        let out = build::build(&self.config.build, &files).await?;
+        let extra = BTreeMap::from([("loom-site.d.ts".to_string(), types)]);
+        let out = build::build(&self.config.build, &files, &extra).await?;
         let summary = json!({
             "ok": out.ok,
             "errors": out.errors,
@@ -663,6 +665,14 @@ impl Studio {
         .await;
         *session.last_build.lock().await = out.ok.then_some(out);
         Ok(summary)
+    }
+
+    /// The site's DocTypes as TypeScript, as `loom plugin types` writes them
+    /// (for the editor; builds get the same).
+    pub async fn site_types(&self, id: &str, user: &str) -> Result<String, StudioError> {
+        let session = self.session(id, user).await?;
+        let files = workspace::all(&self.site, id).await?;
+        Ok(site_types(&session, &files).await)
     }
 
     /// Load the last passing build into the sandbox, replacing what was
@@ -1100,4 +1110,23 @@ impl Studio {
             }
         });
     }
+}
+
+/// The sandbox's DocTypes, with the workspace's own `doctypes/*.json` in
+/// place of any of the same name, as TypeScript.
+async fn site_types(session: &Session, files: &BTreeMap<String, String>) -> String {
+    let mut metas = Vec::new();
+    for name in session.sandbox.table_names() {
+        if let Ok(m) = session.sandbox.registry.get_meta(&name).await {
+            metas.push(m);
+        }
+    }
+    let own: Vec<Meta> = files
+        .iter()
+        .filter(|(p, _)| p.starts_with("doctypes/") && p.ends_with(".json"))
+        .filter_map(|(_, c)| serde_json::from_str(c).ok())
+        .collect();
+    metas.retain(|m| !own.iter().any(|o| o.name == m.name));
+    metas.extend(own);
+    crate::sdk::site_dts(&metas)
 }

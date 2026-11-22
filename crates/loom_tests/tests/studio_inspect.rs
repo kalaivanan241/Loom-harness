@@ -94,6 +94,34 @@ async fn a_loaded_plugin_is_inspected_with_its_calls_and_their_permission_checks
     // Nothing to load before a passing build.
     let err = studio.load(&id, "Administrator").await.unwrap_err();
     assert!(err.to_string().contains("build the plugin first"), "{err}");
+    // Builds are typed against the site's DocTypes, as `loom plugin types`
+    // makes them: a DocType that doesn't exist is a type error.
+    let types = studio.site_types(&id, "Administrator").await.unwrap();
+    assert!(
+        types.contains("\"Studio Invoice\"") && types.contains("due_date"),
+        "{types}"
+    );
+    workspace::write(
+        &db.pool,
+        &id,
+        "Administrator",
+        "src/server.ts",
+        &SERVER.replace("\"Studio Customer\"", "\"Studio Nobody\""),
+    )
+    .await
+    .unwrap();
+    let built = studio.build(&id, "Administrator").await.unwrap();
+    assert_eq!(built["ok"], false);
+    assert!(
+        built["errors"][0]["message"]
+            .as_str()
+            .unwrap()
+            .contains("\"Studio Nobody\""),
+        "{built}"
+    );
+    workspace::write(&db.pool, &id, "Administrator", "src/server.ts", SERVER)
+        .await
+        .unwrap();
     assert_eq!(
         studio.build(&id, "Administrator").await.unwrap()["ok"],
         true
@@ -203,7 +231,7 @@ export default definePlugin({
   setup(ctx) {
     ctx.hooks.on("Studio Invoice", "before_save", async (doc) => {
       if (Number(doc.amount) < 0) throw new Error("amount can't be negative");
-      return { amount: Math.round(Number(doc.amount)) };
+      return { amount: String(Math.round(Number(doc.amount))) };
     });
     ctx.api.post("/webhook", async (req) => ({ status: 202, body: { got: JSON.parse(req.body ?? "null") } }));
     ctx.queue.handle("double", async (n: number) => n * 2);
@@ -253,10 +281,8 @@ async fn simulators_drive_the_loaded_plugin() {
             .await
             .unwrap();
     }
-    assert_eq!(
-        studio.build(&id, "Administrator").await.unwrap()["ok"],
-        true
-    );
+    let built = studio.build(&id, "Administrator").await.unwrap();
+    assert_eq!(built["ok"], true, "{built}");
     assert_eq!(
         studio.load(&id, "Administrator").await.unwrap()["loaded"],
         true
@@ -279,7 +305,7 @@ async fn simulators_drive_the_loaded_plugin() {
     // An event: the hook's changes, nothing saved.
     let out = run(json!({ "kind": "event", "doctype": "Studio Invoice", "event": "before_save", "doc": { "amount": 12.6 } })).await;
     assert_eq!(out["ok"], true, "{out}");
-    assert_eq!(out["result"]["amount"], 13);
+    assert_eq!(out["result"]["amount"], "13");
     let out = run(json!({ "kind": "event", "doctype": "Studio Invoice", "event": "before_save", "doc": { "amount": -1 } })).await;
     assert_eq!(out["ok"], false);
     assert!(

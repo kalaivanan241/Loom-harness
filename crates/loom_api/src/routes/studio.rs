@@ -567,3 +567,26 @@ pub async fn proposal(
         Err(e) => studio_error(e),
     }
 }
+
+/// GET /api/studio/:id/types: TypeScript for the editor: the SDK, the test
+/// library, and the site's DocTypes as the build sees them.
+pub async fn types(
+    State(state): State<AppState>,
+    Extension(ctx): Extension<RequestContext>,
+    Path(id): Path<String>,
+) -> Response {
+    let studio = match studio(&state, &ctx) {
+        Ok(s) => s,
+        Err(r) => return *r,
+    };
+    match studio.site_types(&id, &ctx.user).await {
+        Ok(site) => Json(json!({
+            "sdk": loom_plugin::sdk::sdk_dts(),
+            "test": include_str!("../../../../packages/plugin-test/index.d.ts"),
+            "manifest_schema": serde_json::from_str::<Value>(include_str!("../../../../packages/plugin-sdk/manifest.schema.json")).unwrap_or(Value::Null),
+            "site": site,
+        }))
+        .into_response(),
+        Err(e) => studio_error(e),
+    }
+}

@@ -164,10 +164,12 @@ fn read_tree(root: &Path, dir: &Path, out: &mut BTreeMap<String, Vec<u8>>) -> st
     Ok(())
 }
 
-/// Build `files` (path → content) in `sandbox`.
+/// Build `files` (path → content) in `sandbox`, with `extra` beside them
+/// for the builder but not in the package (the site's types).
 pub async fn build(
     sandbox: &BuildSandbox,
     files: &BTreeMap<String, String>,
+    extra: &BTreeMap<String, String>,
 ) -> Result<BuildOutput, StudioError> {
     let packages = packages_dir().ok_or_else(|| {
         StudioError::Internal(
@@ -188,7 +190,7 @@ pub async fn build(
         uuid::Uuid::new_v4().simple()
     ));
     let result = async {
-        for (path, content) in files {
+        for (path, content) in files.iter().chain(extra) {
             let target = dir.join(path);
             if let Some(parent) = target.parent() {
                 std::fs::create_dir_all(parent).map_err(|e| StudioError::Internal(e.to_string()))?;
