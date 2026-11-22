@@ -59,6 +59,7 @@ impl Studio {
 
         let session = self.session(id, user).await?;
         let pkg = session.package().await?;
+        self.check_upgrade(&pkg).await?;
         let bytes = crate::package::write(
             &session
                 .last_build
@@ -185,6 +186,54 @@ impl Studio {
             "covered": tests.covered,
             "dry_run": dry_run,
         }))
+    }
+
+    /// A new version of an installed plugin must be a later version, and
+    /// DocType changes that touch existing data (a field removed or given
+    /// another type) need a migration for it. Adding fields or DocTypes
+    /// doesn't: the schema change does that.
+    async fn check_upgrade(&self, pkg: &crate::package::Package) -> Result<(), StudioError> {
+        let mut conn = self.site.acquire().await.map_err(internal)?;
+        let installed = crate::changeset_ops::installed_packages(&mut conn)
+            .await
+            .map_err(internal)?;
+        let Some(old) = installed
+            .iter()
+            .find(|p| p.manifest.name() == pkg.manifest.name())
+        else {
+            return Ok(());
+        };
+        let (from, to) = (&old.manifest.version, &pkg.manifest.version);
+        if to <= from {
+            return Err(StudioError::Refused(format!(
+                "{} {from} is installed: set a later version in plugin.json (e.g. {}.{}.{})",
+                pkg.manifest.name(),
+                from.major,
+                from.minor,
+                from.patch + 1
+            )));
+        }
+        let mut touched = Vec::new();
+        for was in &old.doctypes {
+            let now = pkg.doctypes.iter().find(|d| d.name == was.name);
+            for f in was.fields.iter().filter(|f| f.fieldtype.has_column()) {
+                match now.and_then(|d| d.fields.iter().find(|n| n.fieldname == f.fieldname)) {
+                    None => touched.push(format!("{}.{} is removed", was.name, f.fieldname)),
+                    Some(n) if n.fieldtype != f.fieldtype => touched.push(format!(
+                        "{}.{} changes from {:?} to {:?}",
+                        was.name, f.fieldname, f.fieldtype, n.fieldtype
+                    )),
+                    Some(_) => {}
+                }
+            }
+        }
+        if !touched.is_empty() && crate::migrate::between(pkg, from).is_empty() {
+            return Err(StudioError::Refused(format!(
+                "these changes affect existing data: {}; add migrations/{to}.ts with up(ctx) (and down(ctx)) to move it",
+                touched.join("; ")
+            )));
+        }
+        Ok(())
     }
 
     /// What proposal `changeset` was proven with, if Studio proposed it.

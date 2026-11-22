@@ -235,5 +235,83 @@ async fn the_agent_never_sees_a_secret_and_has_only_studios_tools() {
         .collect();
     assert_eq!(kinds.iter().filter(|k| *k == "agent_tool").count(), 11);
     assert!(kinds.contains(&"agent_message".to_string()) && kinds.last().unwrap() == "agent_turn");
+    // What came from the sandbox's data is marked untrusted.
+    let ran = &results.iter().find(|r| r.0 == "run_code").unwrap().2;
+    assert!(
+        ran.get("untrusted_result").is_some() && ran.get("result").is_none(),
+        "{ran}"
+    );
+    let inspected = &results.iter().find(|r| r.0 == "inspect").unwrap().2;
+    assert!(inspected.get("untrusted_logs").is_some() && inspected.get("logs").is_none());
+    studio.close(&id, "Administrator").await.unwrap();
+}
+
+/// The repair loop's budget: the ninth build of a message is refused, and
+/// the agent is told to stop and explain.
+#[tokio::test]
+async fn builds_and_tests_per_message_are_capped() {
+    skip_without_db!();
+    let (db, registry) = TestDb::with_doctypes(metas()).await;
+    let studio = Arc::new(Studio::new(
+        db.pool.clone(),
+        registry.clone(),
+        StudioConfig::default(),
+    ));
+    let id = studio
+        .open("Administrator", OpenOptions::default())
+        .await
+        .unwrap();
+    let mut script: Vec<LlmResponse> = (0..9).map(|i| tool(i, "build", json!({}))).collect();
+    script.push(LlmResponse {
+        content: vec![Block::Text {
+            text: "I'm stuck.".into(),
+        }],
+        stop_reason: "end_turn".into(),
+        usage: Usage::default(),
+    });
+    let provider = Arc::new(ReplayProvider::new(script));
+    let assistant = Assistant::with_provider(provider, SessionLimits::default());
+    let ctx = RequestContext::new(
+        "Administrator".into(),
+        vec!["Administrator".into(), "System Manager".into()],
+        "test".into(),
+        db.pool.clone(),
+        registry,
+    );
+    let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+    loom_api::assistant::studio::message(
+        &assistant,
+        studio.clone(),
+        &ctx,
+        &id,
+        "Build it.".into(),
+        &tx,
+    )
+    .await
+    .unwrap();
+    drop(tx);
+    let mut results = Vec::new();
+    while let Some(e) = rx.recv().await {
+        if let AgentEvent::ToolResult { ok, result, .. } = e {
+            results.push((ok, result));
+        }
+    }
+    assert_eq!(results.len(), 9);
+    // Eight real builds (each fails: there's no plugin.json yet)…
+    assert!(
+        results[..8].iter().all(|(ok, r)| *ok && r["ok"] == false),
+        "{results:?}"
+    );
+    // …and the ninth refused.
+    assert!(!results[8].0);
+    assert_eq!(results[8].1["error"]["code"], "attempts");
+    let builds = studio
+        .events(&id)
+        .await
+        .unwrap()
+        .iter()
+        .filter(|e| e["kind"] == "build")
+        .count();
+    assert_eq!(builds, 8);
     studio.close(&id, "Administrator").await.unwrap();
 }

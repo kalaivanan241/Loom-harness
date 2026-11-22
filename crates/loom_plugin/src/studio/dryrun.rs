@@ -52,6 +52,31 @@ pub struct DryRunReport {
     pub usage: Value,
     /// Why the dry run couldn't run, when it couldn't.
     pub error: Option<String>,
+    /// The effects in a line: "7 emails, 6 PR Invoice changed, 0 HTTP calls".
+    pub summary: String,
+}
+
+impl DryRunReport {
+    fn summarise(&mut self) {
+        let plural =
+            |n: usize, one: &str, many: &str| format!("{n} {}", if n == 1 { one } else { many });
+        let mut parts = vec![
+            plural(self.emails, "email", "emails"),
+            plural(self.notifications, "notification", "notifications"),
+        ];
+        for (what, map) in [
+            ("created", &self.created),
+            ("changed", &self.changed),
+            ("deleted", &self.deleted),
+        ] {
+            for (doctype, n) in map {
+                parts.push(format!("{n} {doctype} {what}"));
+            }
+        }
+        parts.push(plural(self.http_requests, "HTTP call", "HTTP calls"));
+        parts.push(plural(self.failed_jobs.len(), "failed job", "failed jobs"));
+        self.summary = parts.join(", ");
+    }
 }
 
 /// Each row of each table, without the columns every save changes.
@@ -117,7 +142,10 @@ impl Studio {
             }
         };
         let mut fakes = Vec::new();
-        let report = self.dry_run_in(&sb, pkg, real_sample, &mut fakes).await;
+        let mut report = self.dry_run_in(&sb, pkg, real_sample, &mut fakes).await;
+        if report.error.is_none() {
+            report.summarise();
+        }
         sb.destroy().await;
         // Scrub as a session does.
         let mut text = serde_json::to_string(&report).unwrap_or_default();
@@ -191,29 +219,40 @@ impl Studio {
             .filter(|r| r.kind == Kind::Hook)
             .filter_map(|r| r.detail["doctype"].as_str().map(String::from))
             .collect();
+        // Every one of them, oldest first, across DocTypes: the order they
+        // were made in.
+        let mut saves: Vec<(String, &String, &String)> = hooked
+            .iter()
+            .flat_map(|doctype| {
+                before.get(doctype).into_iter().flat_map(move |rows| {
+                    rows.iter().map(move |(id, row)| {
+                        (
+                            row["creation"].as_str().unwrap_or_default().to_string(),
+                            doctype,
+                            id,
+                        )
+                    })
+                })
+            })
+            .collect();
+        saves.sort();
         let admin = sb.system();
         for doctype in &hooked {
+            report.resaved.insert(doctype.clone(), 0);
+        }
+        for (_, doctype, id) in saves {
             let Ok(meta) = sb.registry.get_meta(doctype).await else {
                 continue;
             };
-            let mut saved = 0;
-            for id in before
-                .get(doctype)
-                .map(|rows| rows.keys().cloned().collect::<Vec<_>>())
-                .unwrap_or_default()
-            {
-                let mut changes = json!({});
-                match controller::update(&admin, &meta, &id, &mut changes, sb.hooks.as_ref()).await
-                {
-                    Ok(_) => saved += 1,
-                    Err(e) => {
-                        if report.save_errors.len() < EXAMPLES {
-                            report.save_errors.push(format!("{doctype} {id}: {e}"));
-                        }
+            let mut changes = json!({});
+            match controller::update(&admin, &meta, id, &mut changes, sb.hooks.as_ref()).await {
+                Ok(_) => *report.resaved.entry(doctype.clone()).or_default() += 1,
+                Err(e) => {
+                    if report.save_errors.len() < EXAMPLES {
+                        report.save_errors.push(format!("{doctype} {id}: {e}"));
                     }
                 }
             }
-            report.resaved.insert(doctype.clone(), saved);
         }
 
         // A week on the clock.

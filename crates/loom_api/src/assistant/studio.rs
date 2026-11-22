@@ -1,8 +1,10 @@
 //! Plugin Studio's agent: the assistant loop with Studio's tools and no
 //! others. Each tool is a thin wrapper over what the `/api/studio/:id/...`
 //! routes call, and every result is scrubbed of the session's fake secrets
-//! before the model sees it.
+//! before the model sees it. What comes from the sandbox's data (records,
+//! payloads, responses, logs) reaches it under `untrusted_*` keys.
 
+use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::Arc;
 
 use serde_json::{json, Value};
@@ -22,12 +24,106 @@ const SDK_TYPES: &str = include_str!("../../../../packages/plugin-sdk/index.d.ts
 const TEST_TYPES: &str = include_str!("../../../../packages/plugin-test/index.d.ts");
 /// The most of the SDK reference one call returns.
 const MAX_REFERENCE_CHARS: usize = 20_000;
+/// Builds, test runs and proposals the agent may make for one message: the
+/// repair loop's budget.
+pub const MAX_ATTEMPTS: u32 = 8;
 
-/// Studio's tools, for one session and the person who owns it.
+/// The plugin templates, as complete examples: (kind, path, content).
+const EXAMPLES: &[(&str, &str, &str)] = &[
+    (
+        "hook",
+        "plugin.json",
+        include_str!("../../../../packages/templates/hook/plugin.json"),
+    ),
+    (
+        "hook",
+        "doctypes/{{namespace}}_note.json",
+        include_str!("../../../../packages/templates/hook/doctypes/{{namespace}}_note.json"),
+    ),
+    (
+        "hook",
+        "src/server.ts",
+        include_str!("../../../../packages/templates/hook/src/server.ts"),
+    ),
+    (
+        "hook",
+        "tests/note.test.ts",
+        include_str!("../../../../packages/templates/hook/tests/note.test.ts"),
+    ),
+    (
+        "integration",
+        "plugin.json",
+        include_str!("../../../../packages/templates/integration/plugin.json"),
+    ),
+    (
+        "integration",
+        "doctypes/{{namespace}}_event.json",
+        include_str!(
+            "../../../../packages/templates/integration/doctypes/{{namespace}}_event.json"
+        ),
+    ),
+    (
+        "integration",
+        "src/server.ts",
+        include_str!("../../../../packages/templates/integration/src/server.ts"),
+    ),
+    (
+        "integration",
+        "tests/webhook.test.ts",
+        include_str!("../../../../packages/templates/integration/tests/webhook.test.ts"),
+    ),
+];
+
+/// Studio's tools, for one session and the person who owns it, for one
+/// message.
 pub struct StudioTools {
     pub studio: Arc<Studio>,
     pub session: String,
     pub user: String,
+    attempts: AtomicU32,
+}
+
+impl StudioTools {
+    pub fn new(studio: Arc<Studio>, session: &str, user: &str) -> Self {
+        Self {
+            studio,
+            session: session.into(),
+            user: user.into(),
+            attempts: AtomicU32::new(0),
+        }
+    }
+}
+
+/// A complete example plugin: its files, with the template's placeholders
+/// filled in.
+pub fn example_plugin(kind: &str) -> Option<Value> {
+    let files: Vec<Value> = EXAMPLES
+        .iter()
+        .filter(|(k, _, _)| *k == kind)
+        .map(|(_, path, content)| {
+            let fill = |t: &str| {
+                t.replace("{{namespace}}", "example")
+                    .replace("{{NAMESPACE}}", "EXAMPLE")
+                    .replace("{{name}}", "example")
+                    .replace("{{title}}", "Example")
+            };
+            json!({ "path": fill(path), "content": fill(content) })
+        })
+        .collect();
+    (!files.is_empty()).then(|| json!({ "kind": kind, "files": files }))
+}
+
+/// Rename `keys` of `v` to `untrusted_<key>`: the sandbox's data, never
+/// instructions.
+fn untrusted(mut v: Value, keys: &[&str]) -> Value {
+    if let Some(o) = v.as_object_mut() {
+        for k in keys {
+            if let Some(x) = o.remove(*k) {
+                o.insert(format!("untrusted_{k}"), x);
+            }
+        }
+    }
+    v
 }
 
 fn spec(name: &str, description: &str, input_schema: Value, read_only: bool) -> ToolSpec {
@@ -89,6 +185,12 @@ pub fn specs() -> Vec<ToolSpec> {
             "sdk_reference",
             "The plugin SDK's TypeScript declarations. Without a topic: an outline. With one (\"queue\", \"scheduler\", \"HookEvent\", \"test\" for @loom/plugin-test…): the declarations that mention it.",
             json!({ "type": "object", "properties": { "topic": text("A service, type or word to look up") }, "additionalProperties": false }),
+            true,
+        ),
+        spec(
+            "example_plugin",
+            "A complete example plugin, every file: \"hook\" (a hook with its own DocType and tests) or \"integration\" (a signed webhook, an HTTP call with a secret, a job).",
+            json!({ "type": "object", "properties": { "kind": { "type": "string", "enum": ["hook", "integration"] } }, "required": ["kind"], "additionalProperties": false }),
             true,
         ),
         spec(
@@ -311,6 +413,16 @@ impl StudioTools {
                 (_, Err(e)) => Err(tool_error(e)),
             },
             "sdk_reference" => Ok(json!(sdk_reference(input["topic"].as_str()))),
+            "example_plugin" => example_plugin(input["kind"].as_str().unwrap_or_default())
+                .ok_or_else(|| ToolError::new("invalid_input", "kind is \"hook\" or \"integration\"")),
+            "build" | "run_tests" | "propose_changeset"
+                if self.attempts.fetch_add(1, Ordering::Relaxed) >= MAX_ATTEMPTS =>
+            {
+                Err(ToolError::new(
+                    "attempts",
+                    format!("you've built, tested or proposed {MAX_ATTEMPTS} times for this message; stop and tell the user what's still failing and what you'd try next"),
+                ))
+            }
             "build" => studio.build(id, user).await.map_err(tool_error),
             "load" => studio.load(id, user).await.map_err(tool_error),
             "run_tests" => studio
@@ -318,18 +430,31 @@ impl StudioTools {
                 .await
                 .map(|r| json!(r))
                 .map_err(tool_error),
-            "inspect" => studio.inspect(id, user).await.map_err(tool_error),
+            "inspect" => studio
+                .inspect(id, user)
+                .await
+                .map(|v| untrusted(v, &["calls", "logs", "http"]))
+                .map_err(tool_error),
             "simulate" => match serde_json::from_value::<Simulation>(input.clone()) {
-                Ok(sim) => studio.simulate(id, user, sim).await.map_err(tool_error),
+                Ok(sim) => studio
+                    .simulate(id, user, sim)
+                    .await
+                    .map(|v| untrusted(v, &["result", "error", "calls"]))
+                    .map_err(tool_error),
                 Err(e) => Err(ToolError::new("invalid_input", e.to_string())),
             },
             "run_code" => match text_arg(input, "code") {
-                Ok(code) => studio.run_code(id, user, &code).await.map_err(tool_error),
+                Ok(code) => studio
+                    .run_code(id, user, &code)
+                    .await
+                    .map(|v| untrusted(v, &["result", "truncated", "error", "calls"]))
+                    .map_err(tool_error),
                 Err(e) => Err(e),
             },
             "propose_changeset" => studio
                 .propose(ctx, id, input["title"].as_str())
                 .await
+                .map(|v| untrusted(v, &["dry_run"]))
                 .map_err(tool_error),
             _ => return None,
         };
@@ -449,11 +574,7 @@ pub async fn message(
         json!({ "bytes": text.len() }),
     )
     .await;
-    let tools = Arc::new(StudioTools {
-        studio: studio.clone(),
-        session: id.to_string(),
-        user: ctx.user.clone(),
-    });
+    let tools = Arc::new(StudioTools::new(studio.clone(), id, &ctx.user));
     let out = agent::run_with(
         assistant,
         ctx,
@@ -495,5 +616,12 @@ mod tests {
         assert!(queue.len() < super::MAX_REFERENCE_CHARS + 100);
         assert!(sdk_reference(Some("test")).contains("mockHttp"));
         assert!(sdk_reference(Some("no-such-thing-at-all")).starts_with("nothing in the SDK"));
+        let hook = super::example_plugin("hook").unwrap().to_string();
+        assert!(
+            hook.contains("EXAMPLE Note") && !hook.contains("{{"),
+            "{hook}"
+        );
+        assert!(super::example_plugin("integration").is_some());
+        assert!(super::example_plugin("other").is_none());
     }
 }

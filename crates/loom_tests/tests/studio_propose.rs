@@ -45,7 +45,17 @@ const MANIFEST: &str = r#"{
   "name": "overdue", "version": "0.1.0", "title": "Overdue reminders", "loom_api": "^1", "namespace": "overdue",
   "description": "Emails customers about overdue invoices every morning.",
   "requires": ["docs@1", "hooks@1", "scheduler@1", "email@1", "date@1"],
-  "permissions": ["doc:read:PR Invoice", "doc:write:PR Invoice", "doc:read:PR Customer", "email:send"]
+  "permissions": ["doc:read:*", "doc:write:*", "doc:read:PR Invoice", "doc:write:PR Invoice", "doc:read:PR Customer", "email:send"]
+}"#;
+
+/// The plugin's own DocType: a reminder sent.
+const REMINDER: &str = r#"{
+  "name": "OVERDUE Reminder", "module": "Overdue reminders", "naming_rule": "hash",
+  "fields": [
+    { "fieldname": "invoice", "fieldtype": "Data", "reqd": true },
+    { "fieldname": "sent_on", "fieldtype": "Date" }
+  ],
+  "permissions": [{ "role": "System Manager", "read": true, "write": true, "create": true, "delete": true }]
 }"#;
 
 const SERVER: &str = r#"import { definePlugin } from "@loom/plugin-sdk";
@@ -59,6 +69,7 @@ export default definePlugin({
         const customer = await ctx.docs.get("PR Customer", String(inv.customer));
         if (!customer) continue;
         await ctx.email.send({ to: String(customer.email), subject: `Invoice ${inv.id} is overdue`, text: "Please pay it." });
+        await ctx.docs.insert({ doctype: "OVERDUE Reminder", invoice: String(inv.id), sent_on: today });
       }
     });
   },
@@ -111,6 +122,7 @@ async fn a_tested_covered_plugin_is_proposed_with_its_reports_and_installs_when_
         .unwrap();
     for (path, content) in [
         ("plugin.json", MANIFEST),
+        ("doctypes/overdue_reminder.json", REMINDER),
         ("src/server.ts", SERVER),
         ("tests/hook.test.ts", HOOK_TEST),
     ] {
@@ -177,6 +189,23 @@ async fn a_tested_covered_plugin_is_proposed_with_its_reports_and_installs_when_
         .as_str()
         .unwrap()
         .ends_with("is overdue"));
+    // A reminder recorded for each email, and nothing else touched (the
+    // re-saved invoices already have a status, so their hook changes nothing).
+    assert_eq!(
+        dry["created"],
+        json!({ "OVERDUE Reminder": dry["emails"] }),
+        "{dry}"
+    );
+    assert_eq!(dry["changed"], json!({}), "{dry}");
+    let summary = dry["summary"].as_str().unwrap();
+    assert!(
+        summary.starts_with(&format!("{} emails, 0 notifications", dry["emails"])),
+        "{summary}"
+    );
+    assert!(
+        summary.ends_with("0 HTTP calls, 0 failed jobs"),
+        "{summary}"
+    );
     assert_eq!(dry["failed_jobs"], json!([]));
     assert_eq!(dry["http_requests"], 0);
     assert!(dry["usage"]["invocations"].as_u64().unwrap() >= 7);
@@ -235,6 +264,68 @@ async fn a_tested_covered_plugin_is_proposed_with_its_reports_and_installs_when_
         .schedules()
         .iter()
         .any(|s| s.handler.plugin.name() == "overdue"));
+
+    // A new version, from the installed one's sources: it must be later, and
+    // a change that loses data needs a migration.
+    let up = studio
+        .open(
+            "Administrator",
+            OpenOptions {
+                plugin: Some("overdue".into()),
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap();
+    let err = studio.propose(&admin, &up, None).await.unwrap_err();
+    assert!(
+        err.to_string().contains(
+            "overdue 0.1.0 is installed: set a later version in plugin.json (e.g. 0.1.1)"
+        ),
+        "{err}"
+    );
+    let w = |path: &'static str, content: String| {
+        let (pool, up) = (db.pool.clone(), up.clone());
+        async move {
+            workspace::write(&pool, &up, "Administrator", path, &content)
+                .await
+                .unwrap()
+        }
+    };
+    w("plugin.json", MANIFEST.replace("0.1.0", "0.2.0")).await;
+    w(
+        "doctypes/overdue_reminder.json",
+        REMINDER.replace(
+            ",\n    { \"fieldname\": \"sent_on\", \"fieldtype\": \"Date\" }",
+            "",
+        ),
+    )
+    .await;
+    w("src/server.ts", SERVER.replace(", sent_on: today", "")).await;
+    let err = studio.propose(&admin, &up, None).await.unwrap_err();
+    assert!(
+        err.to_string()
+            .contains("OVERDUE Reminder.sent_on is removed; add migrations/0.2.0.ts"),
+        "{err}"
+    );
+    w(
+        "migrations/0.2.0.ts",
+        "export async function up() {}\n".into(),
+    )
+    .await;
+    let upgrade = studio.propose(&admin, &up, None).await.unwrap();
+    assert_eq!(
+        upgrade["title"], "Upgrade Overdue reminders from 0.1.0 to 0.2.0",
+        "{upgrade}"
+    );
+    let cs = changeset::load(&mut conn, &admin, upgrade["changeset"].as_str().unwrap())
+        .await
+        .unwrap();
+    assert!(matches!(
+        cs.operations[..],
+        [ChangesetOp::UpgradePlugin { .. }]
+    ));
+    studio.close(&up, "Administrator").await.unwrap();
 
     let cs = changeset::create(&mut conn, &admin, "Disable overdue", None)
         .await
