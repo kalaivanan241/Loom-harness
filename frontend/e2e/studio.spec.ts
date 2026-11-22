@@ -106,7 +106,8 @@ test("a plugin is built, tried and proposed in the workbench", async ({ page }) 
   await expect(page.getByTestId("propose-error")).toHaveCount(0);
   // It checks every minute, so the dry run's budget ends it early, and says so.
   await expect(dialog.getByTestId("dry-run")).toContainText("the clock ran for");
-  await expect(dialog.getByTestId("dry-run-stopped")).toContainText("Stopped early: the dry run's 15 s ran out");
+  await expect(dialog.getByTestId("dry-run-stopped")).toContainText(/Stopped early: it covered .+ of the 7 days \(\d+%\)/);
+  await expect(dialog.getByTestId("dry-run-stopped")).toContainText("the dry run's 15 s ran out");
   await dialog.getByRole("link", { name: "Review changeset" }).click();
   await expect(page).toHaveURL(/\/app\/Changeset\//);
   const proposal = page.getByTestId("studio-proposal");

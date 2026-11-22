@@ -42,7 +42,8 @@ export function DryRunReport({ report }: { report: DryRun }) {
       </p>
       {report.stopped && (
         <p className="rounded-md bg-amber-500/10 px-3 py-2 text-xs text-amber-700 dark:text-amber-400" data-testid="dry-run-stopped">
-          Stopped early: {report.stopped}. The counts are for that part of the week.
+          Stopped early: it covered {span(report.hours)} of the {report.days} days ({report.covered_percent}%) because {report.stopped}. The counts
+          are for that part of the week only.
         </p>
       )}
       <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">

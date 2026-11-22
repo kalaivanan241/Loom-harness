@@ -100,6 +100,8 @@ export interface DryRun {
   hours: number;
   /** Why it stopped before the week was out. */
   stopped: string | null;
+  /** How much of the week it covered (100 unless it stopped). */
+  covered_percent: number;
   resaved: Record<string, number>;
   save_errors: string[];
   jobs_per_day: number[];

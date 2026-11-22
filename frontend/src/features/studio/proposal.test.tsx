@@ -7,6 +7,7 @@ const report: DryRun = {
   days: 7,
   hours: 168,
   stopped: null,
+  covered_percent: 100,
   resaved: { "Sales Invoice": 6 },
   save_errors: [],
   jobs_per_day: [1, 1, 1, 1, 1, 1, 1],
@@ -39,9 +40,13 @@ describe("the dry-run report", () => {
   });
 
   it("says when it stopped early, and how far it got", () => {
-    render(<DryRunReport report={{ ...report, hours: 53, stopped: "the dry run's 60 s ran out after 2 days 5 h of the week, 3180 jobs in" }} />);
+    render(
+      <DryRunReport
+        report={{ ...report, hours: 53, covered_percent: 31, stopped: "the dry run's 60 s ran out: it covered 2 days 5 h of the 7 days (31%), 3180 jobs in" }}
+      />,
+    );
     expect(screen.getByText(/the clock ran for 2 days 5 h/)).toBeInTheDocument();
-    expect(screen.getByTestId("dry-run-stopped")).toHaveTextContent("Stopped early: the dry run's 60 s ran out");
+    expect(screen.getByTestId("dry-run-stopped")).toHaveTextContent("Stopped early: it covered 2 days 5 h of the 7 days (31%)");
   });
 
   it("says why it couldn't run", () => {

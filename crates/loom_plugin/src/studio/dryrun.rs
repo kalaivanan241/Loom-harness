@@ -44,6 +44,8 @@ pub struct DryRunReport {
     pub hours: u32,
     /// Why it stopped before the week was out.
     pub stopped: Option<String>,
+    /// How much of the week it covered, in percent (100 unless it stopped).
+    pub covered_percent: u32,
     /// Sample documents saved again, per DocType the plugin hooks.
     pub resaved: BTreeMap<String, usize>,
     /// Saves its hooks refused or failed.
@@ -93,8 +95,15 @@ impl DryRunReport {
         parts.push(plural(self.http_requests, "HTTP call", "HTTP calls"));
         parts.push(plural(self.failed_jobs.len(), "failed job", "failed jobs"));
         self.summary = parts.join(", ");
+        self.covered_percent = self.hours * 100 / (self.days * 24);
         if self.stopped.is_some() {
-            self.summary = format!("in the first {}: {}", span(self.hours), self.summary);
+            self.summary = format!(
+                "covered {} of the {} days ({}%): {}",
+                span(self.hours),
+                self.days,
+                self.covered_percent,
+                self.summary
+            );
         }
     }
 }
@@ -291,9 +300,10 @@ impl Studio {
             if started.elapsed() > self.config.dry_run_budget {
                 let jobs: usize = report.jobs_per_day.iter().sum();
                 report.stopped = Some(format!(
-                    "the dry run's {} s ran out after {} of the week, {jobs} jobs in",
+                    "the dry run's {} s ran out: it covered {} of the {DAYS} days ({}%), {jobs} jobs in",
                     self.config.dry_run_budget.as_secs(),
-                    span(hour)
+                    span(hour),
+                    hour * 100 / (DAYS * 24)
                 ));
                 break;
             }

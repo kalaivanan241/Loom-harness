@@ -177,6 +177,8 @@ async fn a_tested_covered_plugin_is_proposed_with_its_reports_and_installs_when_
     let dry = &out["dry_run"];
     assert_eq!(dry["error"], Value::Null, "{dry}");
     assert_eq!(dry["days"], 7);
+    assert_eq!(dry["covered_percent"], 100);
+    assert_eq!(dry["stopped"], Value::Null);
     assert_eq!(dry["jobs_per_day"].as_array().unwrap().len(), 7);
     assert_eq!(dry["resaved"]["PR Invoice"], 6, "{dry}");
     assert!(dry["emails"].as_u64().unwrap() >= 7, "{dry}");

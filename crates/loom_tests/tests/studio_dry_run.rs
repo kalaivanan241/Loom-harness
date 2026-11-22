@@ -76,11 +76,15 @@ export default definePlugin({ setup(ctx) {
     );
     let stopped = report.stopped.as_deref().unwrap();
     assert!(
-        stopped.starts_with("the dry run's 3 s ran out after"),
+        stopped.starts_with("the dry run's 3 s ran out: it covered "),
         "{stopped}"
     );
+    let covered = format!("of the 7 days ({}%)", report.covered_percent);
+    assert!(stopped.contains(&covered), "{stopped}");
+    assert_eq!(report.covered_percent, report.hours * 100 / 168);
+    assert!(report.covered_percent < 100);
     assert!(
-        report.summary.starts_with("in the first "),
+        report.summary.starts_with("covered ") && report.summary.contains(&covered),
         "{}",
         report.summary
     );
