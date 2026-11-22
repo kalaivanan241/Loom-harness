@@ -637,7 +637,7 @@ pub fn row_json_sql(meta: &Meta, alias: &str, selected: Option<&[&str]>) -> Stri
         .iter()
         .filter(|f| f.fieldtype == FieldType::Currency)
         .map(|f| f.fieldname.as_str())
-        .filter(|name| selected.map_or(true, |s| s.is_empty() || s.contains(name)))
+        .filter(|name| selected.is_none_or(|s| s.is_empty() || s.contains(name)))
         .collect();
     if currency.is_empty() {
         return format!("to_jsonb({}.*)", alias);
