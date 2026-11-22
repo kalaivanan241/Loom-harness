@@ -115,6 +115,7 @@ fn spec(id: &str, source: &str, rec: Arc<Recorder>) -> PluginSpec {
             stack: 256 * 1024,
         },
         bindings: rec,
+        modules: Vec::new(),
     }
 }
 

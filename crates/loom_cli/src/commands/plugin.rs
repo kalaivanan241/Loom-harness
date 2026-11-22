@@ -67,6 +67,19 @@ enum PluginCommand {
         #[arg(long)]
         deps: Option<PathBuf>,
     },
+    /// Build, then run tests/ in Loom's runtime against a temporary copy of
+    /// the site's schema (with the installed plugins it requires).
+    Test {
+        #[arg(long, default_value = ".")]
+        dir: PathBuf,
+        #[arg(long)]
+        deps: Option<PathBuf>,
+        /// Print the report as JSON.
+        #[arg(long)]
+        json: bool,
+        #[command(flatten)]
+        site: Site,
+    },
     /// Upload a package and draft the changeset that installs (or
     /// upgrades) it. It is never applied here: review it in the desk.
     Install {
@@ -94,6 +107,12 @@ pub async fn run(args: PluginArgs) -> anyhow::Result<()> {
         PluginCommand::Types { dir, site } => types(&dir, &site).await,
         PluginCommand::Build { dir, deps } => build(&dir, deps.as_deref()),
         PluginCommand::Pack { dir, deps } => pack(&dir, deps.as_deref()).map(|_| ()),
+        PluginCommand::Test {
+            dir,
+            deps,
+            json,
+            site,
+        } => test(&dir, deps.as_deref(), json, &site).await,
         PluginCommand::Install { file, site } => install(&file, &site).await,
         PluginCommand::Secret { plugin, name, site } => secret(&plugin, &name, &site).await,
     }
@@ -377,6 +396,52 @@ fn pack(dir: &Path, deps: Option<&Path>) -> anyhow::Result<PathBuf> {
         pkg.sha256
     );
     Ok(out)
+}
+
+async fn test(dir: &Path, deps: Option<&Path>, json: bool, site: &Site) -> anyhow::Result<()> {
+    build(dir, deps)?;
+    let bytes = package::write(&package_files(dir)?);
+    let pkg = package::read(&bytes)
+        .map_err(|e| anyhow::anyhow!("the plugin is invalid:\n  {}", e.join("\n  ")))?;
+    let (pool, registry) = registry(site).await?;
+    let mut site_doctypes = Vec::new();
+    for name in registry.all_doctypes().await {
+        if let Ok(meta) = registry.get_meta(&name).await {
+            site_doctypes.push(meta);
+        }
+    }
+    let mut conn = pool.acquire().await?;
+    let installed = loom_plugin::changeset_ops::installed_packages(&mut conn).await?;
+    drop(conn);
+    let Some(suite) = loom_plugin::changeset_ops::test_suite(&pkg, &installed, &site_doctypes)
+    else {
+        bail!("there are no tests: add tests/*.test.ts");
+    };
+    let report = loom_plugin::harness::run(&pool, suite)
+        .await
+        .map_err(|e| anyhow::anyhow!(e))?;
+    if json {
+        println!("{}", serde_json::to_string_pretty(&report)?);
+    } else {
+        if let Some(e) = &report.error {
+            println!("✗ {e}");
+        }
+        for t in &report.tests {
+            match (t.passed, &t.message) {
+                (true, _) => println!("✓ {} ({} ms)", t.name, t.duration_ms),
+                (false, m) => println!("✗ {}\n    {}", t.name, m.as_deref().unwrap_or("failed")),
+            }
+        }
+        let passed = report.tests.iter().filter(|t| t.passed).count();
+        println!("\n{passed} of {} passed", report.tests.len());
+        if !report.not_covered.is_empty() {
+            println!("No test ran: {}", report.not_covered.join(", "));
+        }
+    }
+    if !report.passed() {
+        std::process::exit(1);
+    }
+    Ok(())
 }
 
 async fn install(file: &Path, site: &Site) -> anyhow::Result<()> {

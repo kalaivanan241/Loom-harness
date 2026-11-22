@@ -7,7 +7,7 @@ use std::sync::Arc;
 use loom_core::changeset::{self, ChangesetOp, Status};
 use loom_core::doctype::meta::{DocFieldMeta, FieldType, Meta};
 use loom_core::doctype::{controller, DocTypeRegistry, RhaiHookRunner};
-use loom_core::script::{create_engine, ScriptCache};
+use loom_core::script::{create_engine, ScriptCache, ScriptLimits};
 use loom_core::RequestContext;
 use loom_plugin::hook_runner::CompositeHookRunner;
 use loom_plugin::manager::{Change, ManagerConfig, PluginManager};
@@ -41,12 +41,29 @@ fn package(version: &str, extra_field: bool, permissions: &[&str]) -> Vec<u8> {
     package::write(&BTreeMap::from([
         ("plugin.json".to_string(), manifest.to_string().into_bytes()),
         ("dist/server.js".to_string(), SERVER.as_bytes().to_vec()),
+        ("dist/tests.js".to_string(), TESTS.as_bytes().to_vec()),
         (
             "doctypes/wa_message.json".to_string(),
             doctype.to_string().into_bytes(),
         ),
     ]))
 }
+
+/// A test bundle: the hook runs on a saved message.
+const TESTS: &str = r#"
+import { expect, it } from "@loom/plugin-test";
+it("marks messages", async (t) => {
+  const m = await t.insert({ doctype: "WA Message", body: "hi" });
+  expect(m.body).toBe("hi ✓");
+});
+export { default } from "@loom/plugin-test/runner";
+"#;
+
+const LOADS: &str = r#"
+import { expect, it } from "@loom/plugin-test";
+it("loads", () => expect(1).toBe(1));
+export { default } from "@loom/plugin-test/runner";
+"#;
 
 const V1_PERMISSIONS: &[&str] = &["doc:read:*", "doc:write:*", "api:public:/hook"];
 const V2_PERMISSIONS: &[&str] = &[
@@ -100,9 +117,15 @@ impl Site {
             .map_err(|e| e.to_string())
     }
 
-    /// Approve and apply a draft, reload DocTypes, then sync plugins.
+    /// Run the tests, approve and apply a draft, reload DocTypes, then
+    /// sync plugins.
     async fn apply(&self, name: &str, confirm: bool) -> Vec<Change> {
         let mut conn = self.db.pool.acquire().await.unwrap();
+        let limits = ScriptLimits::default();
+        let (_, results) = changeset::run_tests(&mut conn, &self.admin, name, limits)
+            .await
+            .unwrap();
+        assert!(results.iter().all(|r| r.passed), "{results:?}");
         changeset::approve(&mut conn, &self.admin, name)
             .await
             .unwrap();
@@ -340,10 +363,22 @@ async fn a_cycle_or_a_second_install_is_refused_at_review() {
                 "dist/server.js".to_string(),
                 b"export default { setup() {} };".to_vec(),
             ),
+            ("dist/tests.js".to_string(), LOADS.as_bytes().to_vec()),
         ]))
     };
     let alpha = s.upload(&bare("alpha", "beta.svc@1", "alpha.svc")).await;
-    s.install(&alpha, &[]).await;
+    // alpha waits for beta.svc, so its tests can't run; apply it the way
+    // developer mode does, unapproved.
+    let op = ChangesetOp::InstallPlugin {
+        package: alpha,
+        approve_permissions: vec![],
+    };
+    let (name, _) = s.draft(vec![op]).await.unwrap();
+    let mut tx = s.db.pool.begin().await.unwrap();
+    changeset::apply(&mut tx, &s.admin, &name, false, true)
+        .await
+        .unwrap();
+    tx.commit().await.unwrap();
     let beta = s.upload(&bare("beta", "alpha.svc@1", "beta.svc")).await;
     let op = ChangesetOp::InstallPlugin {
         package: beta,
@@ -351,4 +386,60 @@ async fn a_cycle_or_a_second_install_is_refused_at_review() {
     };
     let err = s.draft(vec![op]).await.unwrap_err();
     assert!(err.contains("cycle: alpha → beta → alpha"), "{err}");
+}
+
+#[tokio::test]
+async fn an_install_needs_its_tests_to_pass_on_the_server() {
+    skip_without_db!();
+    let s = site(vec![]).await;
+    let failing = TESTS.replace("hi ✓", "hi ✗");
+    let manifest = json!({
+        "name": "wa", "version": "1.0.0", "title": "WhatsApp", "loom_api": "^1", "namespace": "wa",
+        "requires": ["hooks@1", "api@1"], "permissions": V1_PERMISSIONS,
+    });
+    let doctype = json!({ "name": "WA Message", "module": "WhatsApp", "naming_rule": "hash",
+        "fields": [{ "fieldname": "body", "fieldtype": "Data" }] });
+    let cases = [
+        (Some(failing.as_str()), "expected \"hi ✓\" to be \"hi ✗\""),
+        (None, "has no tests"),
+    ];
+    for (tests, expected) in cases {
+        let mut files = BTreeMap::from([
+            ("plugin.json".to_string(), manifest.to_string().into_bytes()),
+            ("dist/server.js".to_string(), SERVER.as_bytes().to_vec()),
+            (
+                "doctypes/wa_message.json".to_string(),
+                doctype.to_string().into_bytes(),
+            ),
+        ]);
+        if let Some(t) = tests {
+            files.insert("dist/tests.js".into(), t.as_bytes().to_vec());
+        }
+        let sha = s.upload(&package::write(&files)).await;
+        let op = ChangesetOp::InstallPlugin {
+            package: sha,
+            approve_permissions: strings(V1_PERMISSIONS),
+        };
+        let (name, _) = s.draft(vec![op]).await.unwrap();
+        let mut conn = s.db.pool.acquire().await.unwrap();
+        let err = changeset::approve(&mut conn, &s.admin, &name)
+            .await
+            .unwrap_err()
+            .to_string();
+        assert!(err.contains("tests have not passed"), "{err}");
+        let (cs, results) =
+            changeset::run_tests(&mut conn, &s.admin, &name, ScriptLimits::default())
+                .await
+                .unwrap();
+        assert!(!cs.tests_passed);
+        assert!(
+            results
+                .iter()
+                .any(|r| !r.passed && r.message.contains(expected)),
+            "{results:?}"
+        );
+        assert!(changeset::approve(&mut conn, &s.admin, &name)
+            .await
+            .is_err());
+    }
 }

@@ -91,6 +91,47 @@ pub struct ActivePlugin {
     /// For `ctx.secrets`; `None` when the site has no encryption key.
     pub secret_key: Option<Arc<crate::secrets::SecretKey>>,
     pub breaker: Arc<crate::breaker::Breaker>,
+    /// Set by the test harness: what this plugin did.
+    pub recorder: Option<Arc<Recorder>>,
+}
+
+/// The host calls a plugin made and the handlers that ran, in order (for
+/// `t.calls()` and test coverage).
+#[derive(Default)]
+pub struct Recorder {
+    calls: std::sync::Mutex<Vec<(String, String)>>,
+    handlers: std::sync::Mutex<std::collections::BTreeSet<u32>>,
+}
+
+impl Recorder {
+    pub fn call(&self, service: &str, method: &str) {
+        let mut calls = self.calls.lock().unwrap_or_else(|e| e.into_inner());
+        calls.push((service.to_string(), method.to_string()));
+    }
+
+    pub fn handler(&self, id: u32) {
+        self.handlers
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .insert(id);
+    }
+
+    /// The calls since the last `take_calls`, keeping them.
+    pub fn calls(&self) -> Vec<(String, String)> {
+        self.calls.lock().unwrap_or_else(|e| e.into_inner()).clone()
+    }
+
+    /// The calls since the last `take_calls`.
+    pub fn take_calls(&self) -> Vec<(String, String)> {
+        std::mem::take(&mut *self.calls.lock().unwrap_or_else(|e| e.into_inner()))
+    }
+
+    pub fn handlers_run(&self) -> std::collections::BTreeSet<u32> {
+        self.handlers
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone()
+    }
 }
 
 impl ActivePlugin {

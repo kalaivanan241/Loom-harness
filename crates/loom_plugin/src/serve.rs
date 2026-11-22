@@ -148,6 +148,9 @@ pub async fn invoke(
     // outer invocation may be holding.
     let running_flag = format!("plugin_running:{}", env.plugin.name());
     inv.reentrant |= env.ctx.flags.get(&running_flag).copied().unwrap_or(false);
+    if let Some(r) = &env.plugin.recorder {
+        r.handler(inv.handler);
+    }
     let mut running = env.plugin.pool.start(lane, inv).await?;
 
     let mut ctx = env.ctx.clone();
@@ -157,6 +160,9 @@ pub async fn invoke(
     loop {
         match running.next().await {
             Event::Call(call) => {
+                if let Some(r) = &nested.plugin.recorder {
+                    r.call(&call.request.service, &call.request.method);
+                }
                 let serving = Box::pin(serve(conn, &nested, &call.request));
                 let out = tokio::time::timeout_at(running.deadline(), serving)
                     .await

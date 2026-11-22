@@ -5,8 +5,9 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use loom_core::changeset::ops::ChangesetOp;
+use loom_core::changeset::ops::{ChangesetOp, TestResult};
 use loom_core::changeset::plugins::{PluginOps, PluginPlan};
+use loom_core::doctype::meta::Meta;
 use loom_core::doctype::DocTypeRegistry;
 use loom_core::error::{LoomError, LoomResult};
 use serde_json::{json, Value};
@@ -372,6 +373,88 @@ impl PluginOps for PluginChangesetOps {
         Ok(plan)
     }
 
+    async fn run_tests(
+        &self,
+        pool: &sqlx::PgPool,
+        registry: &DocTypeRegistry,
+        ops: &[ChangesetOp],
+    ) -> LoomResult<Vec<TestResult>> {
+        let mut site_doctypes = Vec::new();
+        for name in registry.all_doctypes().await {
+            if let Ok(meta) = registry.get_meta(&name).await {
+                site_doctypes.push(meta);
+            }
+        }
+        // What can provide services in the test site: the other plugins in
+        // this changeset, then the installed ones.
+        let mut candidates: Vec<Package> = Vec::new();
+        let mut conn = pool.acquire().await?;
+        for op in ops {
+            if let ChangesetOp::InstallPlugin { package, .. }
+            | ChangesetOp::UpgradePlugin { package, .. } = op
+            {
+                candidates.push(load_package(&mut conn, package).await?);
+            }
+        }
+        for pkg in installed_packages(&mut conn).await? {
+            if !candidates
+                .iter()
+                .any(|c| c.manifest.name() == pkg.manifest.name())
+            {
+                candidates.push(pkg);
+            }
+        }
+        drop(conn);
+
+        let mut results = Vec::new();
+        let fail = |script: &str, name: &str, message: String| TestResult {
+            script: script.into(),
+            name: name.into(),
+            passed: false,
+            message,
+        };
+        for op in ops {
+            let sha = match op {
+                ChangesetOp::InstallPlugin { package, .. }
+                | ChangesetOp::UpgradePlugin { package, .. } => package,
+                _ => continue,
+            };
+            let mut conn = pool.acquire().await?;
+            let pkg = load_package(&mut conn, sha).await?;
+            drop(conn);
+            let name = pkg.manifest.name().to_string();
+            let Some(suite) = test_suite(&pkg, &candidates, &site_doctypes) else {
+                results.push(fail(&name, "tests", "the package has no tests (dist/tests.js); `loom plugin pack` builds them from tests/".into()));
+                continue;
+            };
+            let report = crate::harness::run(pool, suite)
+                .await
+                .map_err(LoomError::Internal)?;
+            match (&report.error, report.tests.is_empty()) {
+                (Some(error), _) => results.push(fail(&name, "load", error.clone())),
+                (None, true) => {
+                    results.push(fail(&name, "tests", "the test bundle has no tests".into()))
+                }
+                _ => {}
+            }
+            if !report.not_covered.is_empty() {
+                // Not a failure in P1; Plugin Studio will require coverage.
+                tracing::info!(plugin = %name, "registrations no test ran: {}", report.not_covered.join(", "));
+            }
+            for t in report.tests {
+                results.push(TestResult {
+                    script: name.clone(),
+                    name: t.name,
+                    passed: t.passed,
+                    message: t
+                        .message
+                        .unwrap_or_else(|| format!("passed in {} ms", t.duration_ms)),
+                });
+            }
+        }
+        Ok(results)
+    }
+
     async fn reserved(
         &self,
         conn: &mut PgConnection,
@@ -485,6 +568,99 @@ impl PluginOps for PluginChangesetOps {
         }
         notify(conn).await
     }
+}
+
+/// The installed plugins' packages, at their current versions.
+pub async fn installed_packages(conn: &mut PgConnection) -> LoomResult<Vec<Package>> {
+    let installed: Vec<String> = sqlx::query_scalar(
+        "SELECT v.package_sha256 FROM \"__plugin\" p \
+         JOIN \"__plugin_version\" v ON v.plugin = p.name AND v.version = p.version ORDER BY p.name",
+    )
+    .fetch_all(&mut *conn)
+    .await?;
+    let mut out = Vec::new();
+    for sha in installed {
+        if let Ok(pkg) = load_package(conn, &sha).await {
+            out.push(pkg);
+        }
+    }
+    Ok(out)
+}
+
+/// What the harness runs for `pkg`: its test bundle, with the site's
+/// DocTypes and the `candidates` it needs as providers. `None` when the
+/// package has no tests.
+pub fn test_suite(
+    pkg: &Package,
+    candidates: &[Package],
+    site_doctypes: &[Meta],
+) -> Option<crate::harness::Suite> {
+    let tests = pkg.files.get("dist/tests.js")?;
+    let providers = providers_for(pkg, candidates);
+    // The plugin's own DocTypes (an upgrade's new ones) replace the site's.
+    let site = site_doctypes
+        .iter()
+        .filter(|m| !pkg.doctype_names().contains(&m.name))
+        .filter(|m| {
+            !providers
+                .iter()
+                .any(|p| p.doctypes.iter().any(|d| d.name == m.name))
+        })
+        .cloned()
+        .collect();
+    Some(crate::harness::Suite {
+        manifest: pkg.manifest.clone(),
+        server_js: pkg.server_js.clone(),
+        tests_js: String::from_utf8_lossy(tests).into_owned(),
+        doctypes: pkg.doctypes.clone(),
+        site_doctypes: site,
+        providers,
+    })
+}
+
+/// The candidates `pkg` needs, transitively, providers before the plugins
+/// that need them.
+fn providers_for(pkg: &Package, candidates: &[Package]) -> Vec<crate::harness::Provider> {
+    let mut chosen: Vec<&Package> = Vec::new();
+    let mut needed: Vec<crate::manifest::ServiceReq> = pkg
+        .manifest
+        .requires
+        .iter()
+        .filter(|r| !r.is_core())
+        .cloned()
+        .collect();
+    while let Some(req) = needed.pop() {
+        let Some(found) = candidates.iter().find(|c| {
+            c.manifest.name() != pkg.manifest.name()
+                && c.manifest.provides.iter().any(|(k, v)| req.matches(k, v))
+        }) else {
+            continue;
+        };
+        if chosen
+            .iter()
+            .any(|c| c.manifest.name() == found.manifest.name())
+        {
+            continue;
+        }
+        chosen.push(found);
+        needed.extend(
+            found
+                .manifest
+                .requires
+                .iter()
+                .filter(|r| !r.is_core())
+                .cloned(),
+        );
+    }
+    chosen
+        .into_iter()
+        .rev()
+        .map(|c| crate::harness::Provider {
+            manifest: c.manifest.clone(),
+            server_js: c.server_js.clone(),
+            doctypes: c.doctypes.clone(),
+        })
+        .collect()
 }
 
 fn describe_dependencies(

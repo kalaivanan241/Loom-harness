@@ -76,6 +76,9 @@ pub struct PluginSpec {
     pub settings: Value,
     pub limits: RuntimeLimits,
     pub bindings: Arc<dyn Bindings>,
+    /// More virtual modules the bundle may import, by name (the test
+    /// harness's `@loom/plugin-test`). Plugins get none.
+    pub modules: Vec<(String, String)>,
 }
 
 /// Where the current invocation's host calls go.
@@ -191,11 +194,15 @@ impl PluginRuntime {
         let rt = AsyncRuntime::new().map_err(load)?;
         rt.set_memory_limit(spec.limits.memory).await;
         rt.set_max_stack_size(spec.limits.stack).await;
-        rt.set_loader(
+        let (mut resolver, mut loader) = (
             BuiltinResolver::default().with_module(SDK_NAME),
             BuiltinLoader::default().with_module(SDK_NAME, SDK),
-        )
-        .await;
+        );
+        for (name, source) in &spec.modules {
+            resolver = resolver.with_module(name.as_str());
+            loader = loader.with_module(name.as_str(), source.as_str());
+        }
+        rt.set_loader(resolver, loader).await;
         let shared = Arc::new(Shared {
             slot: Mutex::default(),
             budget: Budget::default(),

@@ -340,7 +340,7 @@ pub async fn run_tests(
 ) -> LoomResult<(Changeset, Vec<TestResult>)> {
     let cs = load(conn, ctx, name).await?;
     let resolved = engine::resolve(conn, &ctx.registry, &cs.operations).await?;
-    let results = tests_runner::run_script_tests(
+    let mut results = tests_runner::run_script_tests(
         ctx.pool(),
         &ctx.registry,
         &resolved,
@@ -348,6 +348,21 @@ pub async fn run_tests(
         limits,
     )
     .await?;
+    let plugin_ops: Vec<ChangesetOp> = cs
+        .operations
+        .iter()
+        .filter(|o| needs_plugin_tests(o))
+        .cloned()
+        .collect();
+    if !plugin_ops.is_empty() {
+        let host = plugins::get().ok_or_else(|| {
+            LoomError::Validation("plugins aren't available in this process".into())
+        })?;
+        results.extend(
+            host.run_tests(ctx.pool(), &ctx.registry, &plugin_ops)
+                .await?,
+        );
+    }
     let passed = results.iter().all(|r| r.passed);
     let cs = save(
         conn,
@@ -357,6 +372,14 @@ pub async fn run_tests(
     )
     .await?;
     Ok((cs, results))
+}
+
+/// Installing or upgrading a plugin runs its tests first.
+fn needs_plugin_tests(op: &ChangesetOp) -> bool {
+    matches!(
+        op,
+        ChangesetOp::InstallPlugin { .. } | ChangesetOp::UpgradePlugin { .. }
+    )
 }
 
 /// Approve a draft. Its tests must have been run and passed.
@@ -382,11 +405,10 @@ pub async fn approve(
     let has_tests = cs
         .operations
         .iter()
-        .any(|o| matches!(o, ChangesetOp::SetScript { .. }));
+        .any(|o| matches!(o, ChangesetOp::SetScript { .. }) || needs_plugin_tests(o));
     if has_tests && !cs.tests_passed {
         return Err(LoomError::Validation(
-            "the script tests have not passed; run them and fix the failures before approving"
-                .into(),
+            "the tests have not passed; run them and fix the failures before approving".into(),
         ));
     }
     save(

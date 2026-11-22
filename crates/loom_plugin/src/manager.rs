@@ -31,6 +31,9 @@ pub struct ManagerConfig {
     /// The site's encryption key, for `ctx.secrets`.
     pub secret_key: Option<Arc<SecretKey>>,
     pub breaker: BreakerConfig,
+    /// Record each plugin's calls and the handlers that ran (the test
+    /// harness).
+    pub record: bool,
 }
 
 impl Default for ManagerConfig {
@@ -41,6 +44,7 @@ impl Default for ManagerConfig {
             drain: Duration::from_secs(10),
             secret_key: None,
             breaker: BreakerConfig::default(),
+            record: false,
         }
     }
 }
@@ -587,6 +591,7 @@ impl PluginManager {
             settings: p.settings.clone(),
             limits: self.config.limits,
             bindings: bindings.clone(),
+            modules: Vec::new(),
         };
         let pool = self.host.pool(spec, self.config.pool);
         pool.activate().await.map_err(|e| e.to_string())?;
@@ -599,6 +604,7 @@ impl PluginManager {
             registrations: bindings.registrations().unwrap_or_default(),
             secret_key: self.config.secret_key.clone(),
             breaker: Arc::new(Breaker::new(self.config.breaker)),
+            recorder: self.config.record.then(Default::default),
             pool,
         });
         let regs = &active.registrations;

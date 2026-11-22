@@ -61,6 +61,15 @@ pub trait PluginOps: Send + Sync {
     async fn apply(&self, conn: &mut PgConnection, plan: &PluginPlan) -> LoomResult<Value>;
 
     async fn rollback(&self, conn: &mut PgConnection, undo: &Value) -> LoomResult<()>;
+
+    /// Run the tests of every plugin `ops` install or upgrade, on the
+    /// server (a test report inside a package is never trusted).
+    async fn run_tests(
+        &self,
+        pool: &sqlx::PgPool,
+        registry: &DocTypeRegistry,
+        ops: &[ChangesetOp],
+    ) -> LoomResult<Vec<super::ops::TestResult>>;
 }
 
 static PLUGIN_OPS: OnceLock<Arc<dyn PluginOps>> = OnceLock::new();

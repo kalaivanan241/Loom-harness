@@ -9,30 +9,12 @@ use axum::extract::{Path, Query, State};
 use axum::http::{header, HeaderMap, HeaderName, HeaderValue, Method, StatusCode};
 use axum::response::{IntoResponse, Response};
 use axum::{Extension, Json};
-use base64::Engine;
 use loom_core::context::RequestContext;
 use loom_plugin::serve::{self, CallEnv, Conn, Phase};
 use loom_plugin::{Invocation, Lane, PluginError};
-use serde_json::{json, Map, Value};
+use serde_json::{json, Value};
 
 use crate::server::AppState;
-
-/// Request headers the plugin never sees.
-const HIDDEN_REQUEST_HEADERS: &[&str] = &["cookie", "authorization", "proxy-authorization"];
-
-/// Response headers a plugin can't set: cookies, CORS, CSP and transport.
-fn forbidden_response_header(name: &str) -> bool {
-    matches!(
-        name,
-        "set-cookie"
-            | "content-security-policy"
-            | "content-security-policy-report-only"
-            | "strict-transport-security"
-            | "content-length"
-            | "transfer-encoding"
-            | "connection"
-    ) || name.starts_with("access-control-")
-}
 
 type Params = (String, String);
 
@@ -108,42 +90,17 @@ async fn handle(
             .into_response();
     }
 
-    let mut request_headers = Map::new();
-    for (name, value) in &headers {
-        let name = name.as_str().to_ascii_lowercase();
-        if !HIDDEN_REQUEST_HEADERS.contains(&name.as_str()) {
-            let value = String::from_utf8_lossy(value.as_bytes()).into_owned();
-            request_headers.insert(name, json!(value));
-        }
-    }
-    let is_json = headers
-        .get(header::CONTENT_TYPE)
-        .and_then(|v| v.to_str().ok())
-        .is_some_and(|t| t.starts_with("application/json"));
-    // The exact bytes, for signature checks: as text when they are UTF-8,
-    // otherwise base64.
-    let (text, base64) = match std::str::from_utf8(&body) {
-        Ok(text) => (json!(text), Value::Null),
-        Err(_) => (
-            Value::Null,
-            json!(base64::engine::general_purpose::STANDARD.encode(&body)),
-        ),
-    };
-    let parsed = match is_json {
-        true => serde_json::from_slice(&body).unwrap_or(Value::Null),
-        false => Value::Null,
-    };
-    let req = json!({
-        "method": method.as_str(),
-        "path": path,
-        // Who signed in; null on a public route.
-        "user": person.as_ref().map(|p| p.user.clone()),
-        "params": params,
-        "query": query,
-        "headers": request_headers,
-        "body": text,
-        "bodyBase64": base64,
-        "json": parsed,
+    let req = loom_plugin::http::request(loom_plugin::http::Incoming {
+        method: method.as_str(),
+        path: &path,
+        user: person.as_ref().map(|p| p.user.as_str()),
+        params,
+        query,
+        headers: headers
+            .iter()
+            .map(|(n, v)| (n.as_str().to_string(), v.as_bytes().to_vec()))
+            .collect(),
+        body: &body,
     });
 
     let plugin = route.handler.plugin.clone();
@@ -195,45 +152,16 @@ async fn handle(
     }
 }
 
-/// `{ status, headers, body }` is a response; anything else is a JSON body.
 fn respond(out: Value) -> Response {
-    let shaped = out.as_object().is_some_and(|o| {
-        !o.is_empty()
-            && o.keys()
-                .all(|k| matches!(k.as_str(), "status" | "headers" | "body"))
-    });
-    let (status, headers, body) = match shaped {
-        true => (
-            out["status"].as_u64().unwrap_or(200),
-            out["headers"].as_object().cloned().unwrap_or_default(),
-            out["body"].clone(),
-        ),
-        false => (200, Map::new(), out),
-    };
-    let status = u16::try_from(status)
-        .ok()
-        .and_then(|s| StatusCode::from_u16(s).ok())
-        .unwrap_or(StatusCode::INTERNAL_SERVER_ERROR);
-    let (content_type, bytes) = match body {
-        Value::Null => (None, Vec::new()),
-        Value::String(s) => (Some("text/plain; charset=utf-8"), s.into_bytes()),
-        other => (Some("application/json"), other.to_string().into_bytes()),
-    };
-    let mut res = Response::new(Body::from(bytes));
-    *res.status_mut() = status;
+    let out = loom_plugin::http::response(out);
+    let mut res = Response::new(Body::from(out.body));
+    *res.status_mut() =
+        StatusCode::from_u16(out.status).unwrap_or(StatusCode::INTERNAL_SERVER_ERROR);
     let h = res.headers_mut();
-    if let Some(ct) = content_type {
+    if let Some(ct) = out.content_type {
         h.insert(header::CONTENT_TYPE, HeaderValue::from_static(ct));
     }
-    for (name, value) in headers {
-        let name = name.to_ascii_lowercase();
-        if forbidden_response_header(&name) {
-            continue;
-        }
-        let value = match value {
-            Value::String(s) => s,
-            other => other.to_string(),
-        };
+    for (name, value) in out.headers {
         if let (Ok(n), Ok(v)) = (HeaderName::try_from(name), HeaderValue::from_str(&value)) {
             h.insert(n, v);
         }

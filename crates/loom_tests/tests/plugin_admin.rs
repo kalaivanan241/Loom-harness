@@ -34,6 +34,12 @@ export default {
 };
 "#;
 
+const FLAKY_TESTS: &str = r#"
+import { expect, it } from "@loom/plugin-test";
+it("refuses work", async (t) => expect((await t.request("GET", "/work")).status).toBe(500));
+export { default } from "@loom/plugin-test/runner";
+"#;
+
 fn flaky_package() -> Vec<u8> {
     let manifest = json!({
         "name": "flaky", "version": "1.0.0", "title": "Flaky", "loom_api": "^1", "namespace": "flaky",
@@ -43,6 +49,7 @@ fn flaky_package() -> Vec<u8> {
     package::write(&BTreeMap::from([
         ("plugin.json".to_string(), manifest.to_string().into_bytes()),
         ("dist/server.js".to_string(), FLAKY.as_bytes().to_vec()),
+        ("dist/tests.js".to_string(), FLAKY_TESTS.as_bytes().to_vec()),
     ]))
 }
 
@@ -158,6 +165,11 @@ impl Site {
         changeset::set_operations(&mut conn, &admin, &cs.name, vec![op])
             .await
             .unwrap();
+        let limits = loom_core::script::ScriptLimits::default();
+        let (cs, _) = changeset::run_tests(&mut conn, &admin, &cs.name, limits)
+            .await
+            .unwrap();
+        assert!(cs.tests_passed);
         changeset::approve(&mut conn, &admin, &cs.name)
             .await
             .unwrap();
