@@ -213,6 +213,18 @@ async fn the_per_minute_quota_is_enforced() {
     let mocks = Arc::new(Mocks::default());
     mocks.set("api.example.com", vec![ok("{}")]);
     let fx = setup(mocks, json!({ "http_calls_per_minute": 3 })).await;
+    // The quota counts per calendar minute: don't straddle one.
+    let into_minute = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_millis()
+        % 60_000;
+    if into_minute > 55_000 {
+        tokio::time::sleep(std::time::Duration::from_millis(
+            60_200 - into_minute as u64,
+        ))
+        .await;
+    }
     for _ in 0..3 {
         assert_eq!(
             fx.fetch("https://api.example.com/", json!({})).await["status"],
