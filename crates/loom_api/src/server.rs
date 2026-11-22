@@ -96,6 +96,36 @@ pub fn spawn_notification_listener(state: AppState) {
     });
 }
 
+/// Forward plugins' realtime messages (`ctx.realtime.publish`, from any
+/// process) to the sockets listening to their topic.
+pub fn spawn_realtime_listener(state: AppState) {
+    tokio::spawn(async move {
+        loop {
+            match sqlx::postgres::PgListener::connect_with(&state.pool).await {
+                Ok(mut listener) => {
+                    if listener
+                        .listen(loom_plugin::realtime::CHANNEL)
+                        .await
+                        .is_ok()
+                    {
+                        while let Ok(n) = listener.recv().await {
+                            if let Some(message) =
+                                loom_plugin::realtime::resolve(&state.pool, n.payload()).await
+                            {
+                                state
+                                    .realtime
+                                    .publish(crate::realtime::PLUGIN_EVENT, message);
+                            }
+                        }
+                    }
+                }
+                Err(e) => tracing::warn!("realtime listener: {}", e),
+            }
+            tokio::time::sleep(std::time::Duration::from_secs(5)).await;
+        }
+    });
+}
+
 /// Build the Axum router with all API routes.
 pub fn build_router(state: AppState, frontend_dir: Option<String>) -> Router {
     // Build auth middleware that captures state

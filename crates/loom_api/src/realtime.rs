@@ -14,6 +14,12 @@ use tokio::sync::{broadcast, RwLock};
 
 use crate::server::AppState;
 
+/// A plugin's message (`ctx.realtime.publish`): `{ topic, payload,
+/// for_users? }`, sent only to sockets that `listen` to the topic.
+pub const PLUGIN_EVENT: &str = "plugin_event";
+/// Topics one socket may listen to.
+const MAX_TOPICS: usize = 100;
+
 /// Shared realtime state — manages broadcast channels per doctype:name.
 #[derive(Debug, Clone)]
 pub struct RealtimeHub {
@@ -61,7 +67,7 @@ impl RealtimeHub {
     }
 
     /// Subscribe to the global broadcast.
-    fn subscribe(&self) -> broadcast::Receiver<RealtimeEvent> {
+    pub fn subscribe(&self) -> broadcast::Receiver<RealtimeEvent> {
         self.global_tx.subscribe()
     }
 
@@ -101,6 +107,9 @@ pub async fn ws_handler(
 /// only if they are among them; document events only for DocTypes the
 /// user can read.
 async fn visible_to(state: &AppState, user: &str, roles: &[String], event: &RealtimeEvent) -> bool {
+    if event.event == PLUGIN_EVENT {
+        return plugin_event_for(user, event);
+    }
     if let Some(users) = event.data.get("for_users").and_then(|v| v.as_array()) {
         return users.iter().any(|u| u.as_str() == Some(user));
     }
@@ -123,12 +132,22 @@ async fn visible_to(state: &AppState, user: &str, roles: &[String], event: &Real
     }
 }
 
+/// A plugin's message goes to everyone signed in, or only to `for_users`.
+pub fn plugin_event_for(user: &str, event: &RealtimeEvent) -> bool {
+    match event.data.get("for_users").and_then(|v| v.as_array()) {
+        Some(users) => users.iter().any(|u| u.as_str() == Some(user)),
+        None => true,
+    }
+}
+
 async fn handle_socket(socket: WebSocket, state: AppState, user: String, roles: Vec<String>) {
     let conn_id = state.realtime.next_conn_id();
     tracing::debug!("WebSocket connected: {}", conn_id);
 
     let (mut sender, mut receiver) = socket.split();
     let mut rx = state.realtime.subscribe();
+    let topics: Arc<std::sync::Mutex<std::collections::HashSet<String>>> = Default::default();
+    let listening = topics.clone();
 
     use futures_util::{SinkExt, StreamExt};
 
@@ -136,6 +155,16 @@ async fn handle_socket(socket: WebSocket, state: AppState, user: String, roles: 
     let filter_state = state.clone();
     let send_task = tokio::spawn(async move {
         while let Ok(event) = rx.recv().await {
+            if event.event == PLUGIN_EVENT {
+                let topic = event
+                    .data
+                    .get("topic")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or_default();
+                if !listening.lock().unwrap().contains(topic) {
+                    continue;
+                }
+            }
             if !visible_to(&filter_state, &user, &roles, &event).await {
                 continue;
             }
@@ -173,6 +202,20 @@ async fn handle_socket(socket: WebSocket, state: AppState, user: String, roles: 
                                     .entry(key)
                                     .or_default()
                                     .push(conn_id);
+                            }
+                            // A plugin's topic: { topic: "plugin:<namespace>:<topic>" }.
+                            "listen" => {
+                                if let Some(topic) = data.get("topic").and_then(|v| v.as_str()) {
+                                    let mut set = topics.lock().unwrap();
+                                    if topic.starts_with("plugin:") && set.len() < MAX_TOPICS {
+                                        set.insert(topic.to_string());
+                                    }
+                                }
+                            }
+                            "unlisten" => {
+                                if let Some(topic) = data.get("topic").and_then(|v| v.as_str()) {
+                                    topics.lock().unwrap().remove(topic);
+                                }
                             }
                             "unsubscribe" => {
                                 let key = format!(

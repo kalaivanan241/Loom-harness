@@ -10,6 +10,7 @@ export interface DocUpdate {
 }
 
 type Listener = (update: DocUpdate) => void;
+type TopicListener = (payload: unknown) => void;
 
 /** Keeps one WebSocket open (reconnecting with backoff) and turns
  * `doc_update` events into query invalidations. */
@@ -19,6 +20,8 @@ export class Realtime {
   private timer: ReturnType<typeof setTimeout> | null = null;
   private stopped = true;
   private listeners = new Set<Listener>();
+  /** Plugin topics (`plugin:<namespace>:<topic>`) and who hears them. */
+  private topics = new Map<string, Set<TopicListener>>();
   private queryClient: QueryClient;
 
   constructor(queryClient: QueryClient) {
@@ -43,6 +46,28 @@ export class Realtime {
     return () => this.listeners.delete(listener);
   }
 
+  /** Hear a plugin's messages on `topic` (ctx.realtime.publish). */
+  listen(topic: string, listener: TopicListener): () => void {
+    let set = this.topics.get(topic);
+    if (!set) {
+      set = new Set();
+      this.topics.set(topic, set);
+      this.send("listen", { topic });
+    }
+    set.add(listener);
+    return () => {
+      set.delete(listener);
+      if (set.size === 0 && this.topics.get(topic) === set) {
+        this.topics.delete(topic);
+        this.send("unlisten", { topic });
+      }
+    };
+  }
+
+  private send(event: string, data: unknown) {
+    if (this.ws?.readyState === WebSocket.OPEN) this.ws.send(JSON.stringify({ event, data }));
+  }
+
   private connect() {
     const protocol = window.location.protocol === "https:" ? "wss:" : "ws:";
     try {
@@ -53,12 +78,17 @@ export class Realtime {
     }
     this.ws.onopen = () => {
       this.retry = 1000;
+      for (const topic of this.topics.keys()) this.send("listen", { topic });
     };
     this.ws.onmessage = (event) => {
       try {
         const msg = JSON.parse(String(event.data)) as { event?: string; data?: unknown };
         if (msg.event === "doc_update" && (msg.data as DocUpdate | undefined)?.doctype) this.handle(msg.data as DocUpdate);
         if (msg.event === "notification") this.notify(msg.data as { subject?: string; message?: string });
+        if (msg.event === "plugin_event") {
+          const { topic, payload } = msg.data as { topic: string; payload: unknown };
+          for (const l of this.topics.get(topic) ?? []) l(payload);
+        }
       } catch {
         // ignore malformed messages
       }

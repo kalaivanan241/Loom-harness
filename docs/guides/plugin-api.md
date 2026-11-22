@@ -135,6 +135,12 @@ A service must be in the manifest's `requires` (or `optional`) to be used, excep
 |---|---|---|---|---|
 | `send(notification: Notification): Promise<NotifyResult>` | async | ✗ | `notify:<channel>` | Tell people something: in the desk (channel "inapp", the default), or through a channel a plugin provides as notify.channel.<name> ("email", say). 200 people at most. |
 
+## `ctx.realtime`
+
+| Method | Kind | In transaction | Needs | What it does |
+|---|---|---|---|---|
+| `publish(topic: string, payload?: unknown, options?: { users?: string[] }): Promise<void>` | async | ✗ |  | Send a message on the plugin's topic (plugin:<namespace>:<topic>) to desk sessions and this plugin's pages listening to it: everyone signed in, or only `users`. 64 KB at most. |
+
 ## `ctx` itself
 
 | Method | Kind | In transaction | Needs | What it does |

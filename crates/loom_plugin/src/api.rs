@@ -154,6 +154,9 @@ pub const API: &[Method] = &[
     // notify@1
     m("notify", "send", Async, "(notification: Notification): Promise<NotifyResult>", "notify:<channel>", false,
       "Tell people something: in the desk (channel \"inapp\", the default), or through a channel a plugin provides as notify.channel.<name> (\"email\", say). 200 people at most."),
+    // realtime@1
+    m("realtime", "publish", Async, "(topic: string, payload?: unknown, options?: { users?: string[] }): Promise<void>", "", false,
+      "Send a message on the plugin's topic (plugin:<namespace>:<topic>) to desk sessions and this plugin's pages listening to it: everyone signed in, or only `users`. 64 KB at most."),
     // ctx itself
     m("ctx", "provide", Registration, "<K extends string>(key: K, implementation: K extends keyof Services ? Services[K] : K extends `llm.provider.${string}` ? LlmProvider : K extends `notify.channel.${string}` ? NotifyChannel : Record<string, (...args: any[]) => unknown>): Disposable", "the key in provides", false,
       "Provide a service other plugins `use`. Every method takes and returns JSON; it runs in this plugin's runtime with its own permissions (see `ctx.caller`)."),

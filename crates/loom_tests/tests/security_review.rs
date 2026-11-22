@@ -470,6 +470,26 @@ async fn read_frame(ws: &mut tokio::net::TcpStream) -> String {
     }
 }
 
+async fn handshake(
+    addr: std::net::SocketAddr,
+    cookie: Option<&str>,
+) -> (u16, tokio::net::TcpStream) {
+    let mut stream = tokio::net::TcpStream::connect(addr).await.unwrap();
+    let cookie = cookie
+        .map(|c| format!("Cookie: {c}\r\n"))
+        .unwrap_or_default();
+    let req = format!(
+        "GET /ws HTTP/1.1\r\nHost: {addr}\r\nConnection: Upgrade\r\nUpgrade: websocket\r\n\
+         Sec-WebSocket-Version: 13\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n{cookie}\r\n"
+    );
+    stream.write_all(req.as_bytes()).await.unwrap();
+    let mut buf = vec![0u8; 1024];
+    let n = stream.read(&mut buf).await.unwrap();
+    let head = String::from_utf8_lossy(&buf[..n]).to_string();
+    let code = head.split_whitespace().nth(1).unwrap().parse().unwrap();
+    (code, stream)
+}
+
 /// The WebSocket handshake needs a session, and events only reach users
 /// who can read the DocType.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -486,26 +506,6 @@ async fn websocket_requires_auth_and_filters_events() {
     let app = s.app.clone();
     tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
 
-    async fn handshake(
-        addr: std::net::SocketAddr,
-        cookie: Option<&str>,
-    ) -> (u16, tokio::net::TcpStream) {
-        let mut stream = tokio::net::TcpStream::connect(addr).await.unwrap();
-        let cookie = cookie
-            .map(|c| format!("Cookie: {c}\r\n"))
-            .unwrap_or_default();
-        let req = format!(
-            "GET /ws HTTP/1.1\r\nHost: {addr}\r\nConnection: Upgrade\r\nUpgrade: websocket\r\n\
-             Sec-WebSocket-Version: 13\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n{cookie}\r\n"
-        );
-        stream.write_all(req.as_bytes()).await.unwrap();
-        let mut buf = vec![0u8; 1024];
-        let n = stream.read(&mut buf).await.unwrap();
-        let head = String::from_utf8_lossy(&buf[..n]).to_string();
-        let code = head.split_whitespace().nth(1).unwrap().parse().unwrap();
-        (code, stream)
-    }
-
     assert_eq!(handshake(addr, None).await.0, 401);
     let (code, mut admin_ws) = handshake(addr, Some(&admin)).await;
     assert_eq!(code, 101);
@@ -520,4 +520,92 @@ async fn websocket_requires_auth_and_filters_events() {
     assert!(read_frame(&mut admin_ws).await.contains("Private Note"));
     // Frank's only role has no access to Private Note: nothing arrives.
     assert!(!read_frame(&mut frank_ws).await.contains("Private Note"));
+}
+
+/// A masked (client) text frame.
+async fn send_text(ws: &mut tokio::net::TcpStream, text: &str) {
+    let bytes = text.as_bytes();
+    let mask = [7u8, 1, 4, 2];
+    let mut frame = vec![0x81u8];
+    match bytes.len() {
+        n if n < 126 => frame.push(0x80 | n as u8),
+        n => {
+            frame.push(0x80 | 126);
+            frame.extend((n as u16).to_be_bytes());
+        }
+    }
+    frame.extend(mask);
+    frame.extend(bytes.iter().enumerate().map(|(i, b)| b ^ mask[i % 4]));
+    ws.write_all(&frame).await.unwrap();
+}
+
+/// Everything that arrives within a moment.
+async fn read_all(ws: &mut tokio::net::TcpStream) -> String {
+    let mut out = Vec::new();
+    let mut buf = vec![0u8; 64 * 1024];
+    while let Ok(Ok(n)) =
+        tokio::time::timeout(std::time::Duration::from_millis(500), ws.read(&mut buf)).await
+    {
+        if n == 0 {
+            break;
+        }
+        out.extend_from_slice(&buf[..n]);
+    }
+    String::from_utf8_lossy(&out).to_string()
+}
+
+/// A plugin's realtime messages (from any process, through NOTIFY) reach
+/// only sockets listening to their topic, and only the users they name;
+/// one too big for NOTIFY arrives whole.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn plugin_realtime_messages_reach_only_listeners() {
+    skip_without_db!();
+    let s = site().await;
+    let pw = loom_core::auth::hash_password("pw-12345678");
+    add_user(&s.db.pool, "frank@site.test", &pw, "[\"Guest Only\"]").await;
+    let (_, admin) = login(&s.app, "Administrator", "admin").await;
+    let (_, frank) = login(&s.app, "frank@site.test", "pw-12345678").await;
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    let app = s.app.clone();
+    tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+    loom_api::server::spawn_realtime_listener(s.state.clone());
+
+    let (_, mut admin_ws) = handshake(addr, Some(&admin)).await;
+    let (_, mut frank_ws) = handshake(addr, Some(&frank)).await;
+    let listen = |topic: &str| json!({ "event": "listen", "data": { "topic": topic } }).to_string();
+    send_text(&mut admin_ws, &listen("plugin:shop:stock")).await;
+    send_text(&mut frank_ws, &listen("plugin:shop:orders")).await;
+    tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+
+    let publish = |message: Value| {
+        let pool = s.db.pool.clone();
+        async move { loom_plugin::realtime::send(&pool, &message).await.unwrap() }
+    };
+    publish(json!({ "topic": "plugin:shop:stock", "payload": { "left": 3 } })).await;
+    assert!(read_all(&mut admin_ws)
+        .await
+        .contains(r#""payload":{"left":3}"#));
+    assert_eq!(
+        read_all(&mut frank_ws).await,
+        "",
+        "frank isn't listening to stock"
+    );
+
+    // Named users only.
+    send_text(&mut frank_ws, &listen("plugin:shop:stock")).await;
+    tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+    publish(json!({ "topic": "plugin:shop:stock", "payload": "for frank", "for_users": ["frank@site.test"] })).await;
+    assert!(read_all(&mut frank_ws).await.contains("for frank"));
+    assert_eq!(read_all(&mut admin_ws).await, "");
+
+    let big = "x".repeat(20_000);
+    publish(json!({ "topic": "plugin:shop:stock", "payload": big })).await;
+    let got = read_all(&mut admin_ws).await;
+    assert!(got.contains(&big), "{} bytes arrived", got.len());
+    let stored: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM \"__realtime_payload\"")
+        .fetch_one(&s.db.pool)
+        .await
+        .unwrap();
+    assert_eq!(stored, 1);
 }

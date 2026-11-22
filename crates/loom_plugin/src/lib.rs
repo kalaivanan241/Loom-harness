@@ -31,6 +31,7 @@ pub mod outbound;
 pub mod package;
 pub mod permission;
 mod pool;
+pub mod realtime;
 pub mod registry;
 mod runtime;
 pub mod sdk;

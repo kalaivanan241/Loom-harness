@@ -303,6 +303,7 @@ pub async fn serve(
         "llm" if method == "run" => crate::llm::run(conn, env, args).await,
         "email" => crate::notify::email(env, args).await,
         "notify" => crate::notify::send(conn, env, args).await,
+        "realtime" => crate::realtime::publish(env, args).await,
         "http" => {
             let a = Args {
                 call: "http.fetch".into(),

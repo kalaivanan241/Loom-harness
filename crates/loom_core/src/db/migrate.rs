@@ -355,6 +355,12 @@ pub async fn migrate_system_tables(pool: &PgPool) -> LoomResult<()> {
             sent_at TIMESTAMPTZ
         )",
         "CREATE INDEX IF NOT EXISTS idx_email_queue_plugin ON \"__email_queue\" (plugin, created)",
+        // Realtime messages too big for a NOTIFY payload, passed by id.
+        "CREATE TABLE IF NOT EXISTS \"__realtime_payload\" (
+            id BIGSERIAL PRIMARY KEY,
+            data JSONB NOT NULL,
+            created TIMESTAMPTZ NOT NULL DEFAULT NOW()
+        )",
         // What each plugin used, per minute (observability, quotas).
         "CREATE TABLE IF NOT EXISTS \"__plugin_usage\" (
             plugin VARCHAR(64) NOT NULL,

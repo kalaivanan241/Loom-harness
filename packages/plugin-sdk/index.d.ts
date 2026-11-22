@@ -462,6 +462,12 @@ export interface NotifyService {
   send(notification: Notification): Promise<NotifyResult>;
 }
 
+export interface RealtimeService {
+  /** Send a message on the plugin's topic (plugin:<namespace>:<topic>) to desk sessions and this plugin's pages listening to it: everyone signed in, or only `users`. 64 KB at most. */
+  /** Not inside a document's transaction. */
+  publish(topic: string, payload?: unknown, options?: { users?: string[] }): Promise<void>;
+}
+
 export interface Context {
   readonly plugin: PluginInfo;
   /** Read-only. New settings run setup again. */
@@ -484,6 +490,7 @@ export interface Context {
   readonly llm: LlmService;
   readonly email: EmailService;
   readonly notify: NotifyService;
+  readonly realtime: RealtimeService;
   /** Provide a service other plugins `use`. Every method takes and returns JSON; it runs in this plugin's runtime with its own permissions (see `ctx.caller`). Needs the key in provides. */
   provide<K extends string>(key: K, implementation: K extends keyof Services ? Services[K] : K extends `llm.provider.${string}` ? LlmProvider : K extends `notify.channel.${string}` ? NotifyChannel : Record<string, (...args: any[]) => unknown>): Disposable;
   /** Hear when a service this plugin uses optionally comes or goes. Needs the key in optional. */
