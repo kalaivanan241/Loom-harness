@@ -3,6 +3,93 @@
 All changes on top of upstream Loom (`08d59c2`, AGPL-3.0, by Shridar
 Patil). Newest phase first.
 
+## Plugins P2 — integration services, packaging, desk UI
+
+What plugins can reach beyond their own data, how packages are trusted
+and upgraded, and plugins in the desk. Design: `PLUGIN_PLAN.md` §5;
+docs: `concepts/plugins.md`, `guides/writing-a-plugin.md`,
+`guides/plugin-api.md`, `SECURITY.md`.
+
+### Services
+- `http@1`: HTTPS to approved domains only (checked on every redirect),
+  no IP literals, and a resolver that refuses names resolving to private
+  or internal addresses; 10 s (up to 120 s) timeout, 5 MB responses,
+  `http_calls_per_minute` quota (300).
+- `email@1`: Loom sends email now. `__email_queue` and an
+  `email:deliver` job in the same transaction; SMTP through `lettre`
+  (`email` in `site_config.json`), retried after 1, 2, 4 and 8 minutes.
+  From the site's address only; 50 addresses, 1 MB, `emails_per_day`
+  (500).
+- `notify@1`: channels are services. `inapp` is core (the desk's
+  notifications, with a bell and toasts); others are plugins providing
+  `notify.channel.<name>`, called once per person.
+- `realtime@1`: messages on `plugin:<namespace>:<topic>` through
+  `NOTIFY loom_realtime` (big ones by reference), to sockets that
+  `listen`, optionally to named users only.
+- `llm@1`: `ctx.llm.run` through the plugin providing
+  `llm.provider.<name>` (the `llm_provider` site setting chooses);
+  `ctx.llm.tool`s get a plugin-set `scope` the model can't change;
+  `llm_tokens_per_day` quota (200,000).
+- `ai.tool`: plugin tools in the in-app assistant and the MCP server (it
+  runs the plugins and sends `tools/list_changed`), as the person using
+  them; validated against their schema.
+- Per-plugin usage per minute (`__plugin_usage`: calls, errors, CPU,
+  host calls, HTTP calls, tokens, peak memory).
+
+### Packages
+- Data migrations (`migrations/<version>.ts`, `up` / `down`) run inside
+  the upgrade's changeset; rolling it back runs the downs first, and an
+  uninstall that deletes data runs them too.
+- ed25519 signatures over `CHECKSUMS` (`ed25519-dalek`, BSD-3-Clause):
+  `loom plugin keygen`, `loom plugin pack --sign`; the review shows the
+  publisher (`plugin_publishers` in `site_config.json`), an untrusted key
+  or "unsigned"; a signature that doesn't match is refused at upload.
+
+### Desk
+- Plugins (`/app/plugins`): state, last errors, usage charts (6 hours to
+  7 days, with a table view), quota meters, registrations, history, log,
+  and Disable now. Chart colours are theme tokens checked for colour-blind
+  separation and contrast in both themes.
+- Pages and widgets (`ui@1`): the plugin's HTML in a sandboxed iframe
+  with an opaque origin and a strict CSP (`/api/plugin-ui/...`, CORS `*`,
+  optional `plugin_ui_origin`); `@loom/plugin-ui` connects over a
+  `MessageChannel` handed over once; data calls run on the server as the
+  person within the plugin's grant (`/api/plugins/:name/bridge`); the
+  desk's theme variables follow.
+- Trusted slots (`navbar.right`, `form.header.actions`, `form.sidebar`,
+  `list.row.actions`) and field types (`DocFieldMeta.widget`): ES modules
+  with `mount(element, props)`, loaded only for plugins a System Manager
+  trusts (audited, never by changeset, cleared by an upgrade).
+
+### First-party plugins (`plugins/`)
+- `anthropic`: `llm.provider.anthropic` over the Messages API
+  (`claude-opus-5-5` at medium effort by default, server-side fallbacks,
+  prompt caching, thinking blocks kept across turns).
+- `email-channel`: `notify.channel.email`, plain text and HTML.
+- Both are built, tested and packed by `the_templates_tests_pass`.
+
+### Tooling
+- The builder bundles `ui/` for the browser (pages' module scripts and
+  top-level modules, type-checked against the DOM) and refuses inline and
+  remote scripts; `@loom/plugin-test` gains `mockHttp`, `httpRequests`,
+  `callTool`, `callService`, `emails` and `notifications`.
+- Test databases are named with their creation time and dropped after an
+  hour (leftovers had filled PostgreSQL's shared memory);
+  `frontend/e2e/run-local.sh` takes `PORT` and builds into its own site.
+
+### Acceptance tests
+1. HTTP refuses unlisted domains, private IPs and names resolving to
+   them: `plugin_http.rs`.
+2. Upgrade 1.0.0 → 1.1.0 adds a field with a data migration; rollback
+   restores 1.0.0 and its schema with no data lost: `plugin_changesets.rs`.
+3. A plugin's `ai.tool` appears in the assistant and MCP and goes when it
+   is disabled: `loom_mcp/tests/plugin_tools.rs`.
+4. An iframe page renders in the site's theme, reads data through the
+   bridge within its permissions and is refused other data:
+   `frontend/e2e/plugin-ui.spec.ts` (Chromium), `plugin_ui.rs`.
+5. A `ctx.llm` tool scoped to the current customer can't return
+   another's records, whatever the message says: `plugin_llm.rs`.
+
 ## Plugins P1 — runtime, registry, lifecycle, core services
 
 TypeScript plugins on QuickJS. Design and decisions: `PLUGIN_PLAN.md`;

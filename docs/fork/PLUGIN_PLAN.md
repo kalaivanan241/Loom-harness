@@ -15,6 +15,33 @@ AGPL-3.0. The licence and attribution are kept.
 
 ## Status
 
+**P2 is done** (`617abf4` … this one). All five P2 acceptance tests pass
+(see the changelog). Where the build differs from this plan, or falls
+short of it:
+
+- `ctx.llm` uses one message format for every provider; tools are
+  registered in setup and named per run, and get a plugin-set `scope`
+  (functions can't cross into the host after setup).
+- The bridge's data calls run on the server (`/api/plugins/:name/bridge`)
+  through the same host-call path as plugin code, rather than in the
+  desk; documents only (`get`, `list`, `count`, `insert`, `update`).
+- `@loom/plugin-ui` is the bridge, theme and base styles, not a bundled
+  React kit; pages can bring their own framework (from the plugin-deps
+  allowlist).
+- Trusted slots and field types use a framework-agnostic
+  `mount(element, props)` contract, not React shared through an import
+  map. Trust is cleared by an upgrade. Fields name a field type in a new
+  `widget` property.
+- `frame-ancestors` is set only when plugin files come from the site's
+  own host; with a separate `plugin_ui_origin` the desk's origin isn't
+  known to that response.
+- **Not done:** the circuit breaker still tells admins in the desk only,
+  not by email; the first-party plugins live in `plugins/` and are not yet
+  embedded in the binary or installed automatically; the admin can't yet
+  choose between two providers of one well-known key at install (the
+  `llm_provider` setting covers LLMs); `docs.applyWorkflowAction` (moved
+  from P1) is still missing.
+
 **P1 is done** (commits `1fac6d3` … this one). All seven P1 acceptance
 tests have integration tests: `crates/loom_tests/tests/plugin_*.rs` and
 `crates/loom_plugin/tests/sandbox.rs`. Where the build differs from

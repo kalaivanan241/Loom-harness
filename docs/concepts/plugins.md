@@ -99,6 +99,46 @@ dependency cycle is refused, naming the cycle. A plugin that uses a
 service `optional`ly checks `ctx.has(key)` and can listen for
 `service:available` / `service:unavailable`.
 
+## Talking to the world
+
+None of these work inside a document's transaction; use a job or
+`after_commit`.
+
+- `ctx.http.fetch`: HTTPS to the domains in `http:<domain>` permissions
+  only, on every redirect too; IP addresses, private and internal
+  addresses (and names that resolve to them) are refused. A per-minute
+  quota.
+- `ctx.email.send`: from the site's address, through the SMTP server in
+  `site_config.json`, queued with the change and retried. A daily quota.
+- `ctx.notify.send`: in the desk (`inapp`), or through a channel a
+  plugin provides as `notify.channel.<name>` (the first-party
+  `email-channel` provides `email`).
+- `ctx.realtime.publish`: messages on the plugin's own topic, to desk
+  sessions and its pages.
+- `ctx.llm.run`: the site's language model, through the plugin that
+  provides `llm.provider.<name>` (the first-party `anthropic`; the
+  `llm_provider` site setting picks one when several are active). The
+  model may call the plugin's `ctx.llm.tool`s, which get the run's
+  `scope`; the model can't change it, so a tool for "this customer"
+  can't be talked into another's records. A daily token quota.
+- `ctx.ai.tool`: a tool for the in-app assistant and the MCP server, run
+  as the person using them.
+
+## In the desk
+
+A plugin's **pages** (`/app/p/<namespace>/<route>`) and home-page
+**widgets** are its own HTML in a sandboxed iframe: an opaque origin, no
+network of its own, no access to the desk. Through `@loom/plugin-ui` it
+reads and writes documents as the person using the desk, within the
+plugin's permissions, calls its own routes, hears its realtime topics,
+and follows the desk's theme. Their files are public and served with a
+strict CSP, from the site or a separate `plugin_ui_origin`.
+
+**Slots** (in the navbar, form header and sidebar, list rows) and **field
+types** (a field's `widget`) run in the desk itself, so they load only
+for a plugin a System Manager has trusted on its page. Trust is audited,
+can't come from a changeset, and an upgrade clears it.
+
 ## Installing, upgrading and removing
 
 All through changesets: `InstallPlugin`, `UpgradePlugin`,
@@ -107,7 +147,13 @@ the dependencies and the plugin's DocTypes as an ordinary schema diff.
 *Run tests* runs the plugin's tests on the server, in a temporary schema
 (the test report inside a package is never trusted), and the changeset
 can't be approved until they pass. Rolling back an upgrade returns to the
-previous version and its schema.
+previous version and its schema, running the down steps of the data
+migrations (`migrations/<version>.ts`) the upgrade ran.
+
+A package may be signed (`loom plugin pack --sign`): the review says who
+signed it if the site trusts that key (`plugin_publishers` in
+`site_config.json`), or that it is unsigned; a package whose signature
+doesn't match its files can't be uploaded.
 
 Every process loads the installed plugins from the database and follows
 changes (`NOTIFY loom_plugins_changed`). Disabling a plugin stops new
@@ -126,6 +172,9 @@ for that plugin; other DocTypes can't use them.
   errors, and tells every System Manager.
 - A System Manager can disable a plugin at once:
   `POST /api/plugins/<name>/disable`. Re-enabling is a changeset.
+- **Plugins** in the desk (`/app/plugins`) shows each plugin's state, last
+  errors, calls and failures over time, CPU, HTTP calls, tokens, quotas,
+  what it registered, its history and its log.
 
 ## Admin API
 
@@ -136,4 +185,7 @@ for that plugin; other DocTypes can't use them.
 | `POST /api/plugins/<name>/disable` | Disable now, `{ "reason": "…" }` |
 | `PUT /api/plugins/<name>/settings` | New settings; `setup` runs again |
 | `GET /api/plugins/<name>/log?after=<id>` | The plugin's log |
+| `GET /api/plugins/<name>` | One plugin: manifest, quotas, registrations, versions, audit |
+| `GET /api/plugins/<name>/usage?hours=24` | Usage per minute (up to 6 h) or hour (up to 7 days) |
+| `POST /api/plugins/<name>/trust` | `{ "trusted": true }`: let its slots and field types run in the desk |
 | `POST /api/plugins/dev/load` | `loom plugin dev`, developer mode only |
