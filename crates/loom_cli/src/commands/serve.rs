@@ -177,6 +177,7 @@ pub async fn run(args: ServeArgs) -> anyhow::Result<()> {
         loom_core::RequestContext::system(pool.clone(), registry.clone()),
     );
     loom_plugin::register_changeset_ops();
+    crate::site_config::trust_publishers(args.site.as_deref());
     plugins.spawn_sync();
 
     // Plugin jobs, schedules and after_commit deliveries.

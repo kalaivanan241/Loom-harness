@@ -1,7 +1,8 @@
 //! `.loomplugin` packages: a tar.gz of `plugin.json`, `dist/server.js`,
 //! `doctypes/*.json` and the rest (source, tests, assets), with a
-//! `CHECKSUMS` file listing the SHA-256 of every other file. The package's
-//! own SHA-256 is its identity; packages are stored once each in
+//! `CHECKSUMS` file listing the SHA-256 of every other file, and optionally
+//! a `SIGNATURE` over it (see [`crate::signature`]). The package's own
+//! SHA-256 is its identity; packages are stored once each in
 //! `__plugin_package`.
 
 use std::collections::BTreeMap;
@@ -12,6 +13,7 @@ use sha2::{Digest, Sha256};
 use sqlx::{PgConnection, PgPool};
 
 use crate::manifest::{self, ValidManifest};
+use crate::signature::{self, Signature};
 
 /// Packages larger than this are refused when uploaded.
 pub const MAX_PACKAGE_BYTES: usize = 20 * 1024 * 1024;
@@ -28,6 +30,8 @@ pub struct Package {
     pub doctypes: Vec<Meta>,
     /// Built data migrations (`dist/migrations/<version>.js`), in order.
     pub migrations: BTreeMap<semver::Version, String>,
+    /// Valid or unsigned; an invalid signature fails [`read`].
+    pub signature: Signature,
     pub files: BTreeMap<String, Vec<u8>>,
 }
 
@@ -56,9 +60,16 @@ pub fn read(bytes: &[u8]) -> Result<Package, Vec<String>> {
     let files = unpack(bytes).map_err(|e| vec![e])?;
     let mut errors = Vec::new();
 
+    let mut sig = Signature::Unsigned;
     match files.get("CHECKSUMS") {
         None => errors.push("CHECKSUMS is missing".into()),
-        Some(sums) => errors.extend(check_sums(&files, sums)),
+        Some(sums) => {
+            errors.extend(check_sums(&files, sums));
+            sig = Signature::check(files.get(signature::FILE).map(Vec::as_slice), sums);
+            if let Signature::Invalid(e) = &sig {
+                errors.push(format!("signature invalid: {e}"));
+            }
+        }
     }
     let text = |path: &str, errors: &mut Vec<String>| -> Option<String> {
         match files.get(path).map(|b| String::from_utf8(b.clone())) {
@@ -146,6 +157,7 @@ pub fn read(bytes: &[u8]) -> Result<Package, Vec<String>> {
             server_js,
             doctypes: doctypes.into_iter().map(|(_, m)| m).collect(),
             migrations,
+            signature: sig,
             files,
         }),
         _ => Err(errors),
@@ -168,7 +180,7 @@ fn check_sums(files: &BTreeMap<String, Vec<u8>>, sums: &[u8]) -> Vec<String> {
         }
     }
     for (path, body) in files {
-        if path == "CHECKSUMS" {
+        if path == "CHECKSUMS" || path == signature::FILE {
             continue;
         }
         match listed.remove(path) {
@@ -253,17 +265,40 @@ fn clean_path(raw: &str) -> Option<String> {
 pub fn write(files: &BTreeMap<String, Vec<u8>>) -> Vec<u8> {
     let mut all = files.clone();
     all.remove("CHECKSUMS");
-    let sums: String = all
-        .iter()
-        .map(|(path, body)| format!("{}  {path}\n", sha256_hex(body)))
-        .collect();
-    all.insert("CHECKSUMS".into(), sums.into_bytes());
+    all.remove(signature::FILE);
+    all.insert("CHECKSUMS".into(), checksums(&all));
+    tar_gz(&all)
+}
 
+/// [`write`], signed with `private_key` (base64, from `loom plugin keygen`).
+pub fn write_signed(
+    files: &BTreeMap<String, Vec<u8>>,
+    private_key: &str,
+) -> Result<Vec<u8>, String> {
+    let mut all = files.clone();
+    all.remove("CHECKSUMS");
+    all.remove(signature::FILE);
+    let sums = checksums(&all);
+    all.insert(signature::FILE.into(), signature::sign(private_key, &sums)?);
+    all.insert("CHECKSUMS".into(), sums);
+    Ok(tar_gz(&all))
+}
+
+fn checksums(files: &BTreeMap<String, Vec<u8>>) -> Vec<u8> {
+    files
+        .iter()
+        .filter(|(path, _)| *path != signature::FILE)
+        .map(|(path, body)| format!("{}  {path}\n", sha256_hex(body)))
+        .collect::<String>()
+        .into_bytes()
+}
+
+fn tar_gz(all: &BTreeMap<String, Vec<u8>>) -> Vec<u8> {
     let gz = flate2::GzBuilder::new()
         .mtime(0)
         .write(Vec::new(), flate2::Compression::default());
     let mut tar = tar::Builder::new(gz);
-    for (path, body) in &all {
+    for (path, body) in all {
         let mut header = tar::Header::new_gnu();
         header.set_size(body.len() as u64);
         header.set_mode(0o644);
@@ -385,5 +420,37 @@ mod tests {
         for bad in ["/etc/passwd", "../x", "a/../../x", "", "a\\b"] {
             assert!(clean_path(bad).is_none(), "{bad}");
         }
+    }
+
+    #[test]
+    fn a_signature_covers_every_file() {
+        let (private, public) = crate::signature::generate();
+        let signed = write_signed(&files(), &private).unwrap();
+        let pkg = read(&signed).unwrap();
+        assert_eq!(pkg.signature, Signature::Valid { key: public });
+        assert_eq!(
+            read(&write(&files())).unwrap().signature,
+            Signature::Unsigned
+        );
+
+        // A file changed after signing, with CHECKSUMS made to match.
+        let mut tampered = pkg.files.clone();
+        tampered.insert(
+            "dist/server.js".into(),
+            b"export default { setup() { steal(); } };".to_vec(),
+        );
+        let rest: BTreeMap<_, _> = tampered
+            .iter()
+            .filter(|(p, _)| *p != "CHECKSUMS")
+            .map(|(p, b)| (p.clone(), b.clone()))
+            .collect();
+        tampered.insert("CHECKSUMS".into(), checksums(&rest));
+        let errors = read(&tar_gz(&tampered)).unwrap_err();
+        assert!(
+            errors
+                .iter()
+                .any(|e| e.contains("signature invalid: the signature doesn't match")),
+            "{errors:?}"
+        );
     }
 }

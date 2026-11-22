@@ -100,6 +100,19 @@ desk, review the permissions and the DocTypes, run the tests, approve and
 apply. An upgrade is the same with a higher version; the review shows
 what changed.
 
+## Sign it
+
+```bash
+loom plugin keygen --name "Acme" --out ~/.loom/acme-signing.key
+loom plugin pack --sign ~/.loom/acme-signing.key
+```
+
+`keygen` prints the public key as a `plugin_publishers` entry for a site's
+`site_config.json`. The signature covers `CHECKSUMS`, and so every file.
+The install review shows *Signed by Acme*, *signed with a key this site
+doesn't trust*, or *unsigned*; a package whose signature doesn't match its
+files can't be uploaded at all.
+
 ## Secrets
 
 ```bash

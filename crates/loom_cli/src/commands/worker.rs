@@ -72,6 +72,7 @@ pub async fn run(args: WorkerArgs) -> anyhow::Result<()> {
     let base = loom_core::RequestContext::system(pool.clone(), registry.clone());
     plugins.set_event_context(hooks.clone(), base.clone());
     loom_plugin::register_changeset_ops();
+    crate::site_config::trust_publishers(args.site.as_deref());
     plugins.spawn_sync();
     let plugin_jobs = Arc::new(loom_plugin::jobs::PluginJobs::new(
         plugins.registry().clone(),

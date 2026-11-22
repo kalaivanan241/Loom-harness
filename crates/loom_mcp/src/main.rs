@@ -33,6 +33,13 @@ async fn main() -> anyhow::Result<()> {
     // Changesets proposed here are checked against installed plugins too
     // (reserved field names, plugin operations).
     loom_plugin::register_changeset_ops();
+    // Publishers whose signed packages are trusted, as in site_config.json.
+    if let Ok(json) = std::env::var("LOOM_PLUGIN_PUBLISHERS") {
+        match serde_json::from_str(&json) {
+            Ok(publishers) => loom_plugin::signature::set_trusted(publishers),
+            Err(e) => tracing::warn!("LOOM_PLUGIN_PUBLISHERS: {e}"),
+        }
+    }
     let pool = sqlx::postgres::PgPoolOptions::new()
         .max_connections(5)
         .connect(&args.db_url)

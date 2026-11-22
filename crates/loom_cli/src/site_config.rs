@@ -36,6 +36,10 @@ pub struct SiteConfig {
     /// the queue and each delivery fails with a message saying so.
     pub email: Option<loom_queue::email::EmailConfig>,
 
+    /// Publishers whose signed plugin packages the site trusts:
+    /// `[{ "name": "Acme", "key": "<base64 ed25519 public key>" }]`.
+    pub plugin_publishers: Option<Vec<loom_plugin::signature::Publisher>>,
+
     /// Base64 of 32 bytes: the key plugin secrets are encrypted with.
     /// Generated the first time it's needed; see [`encryption_key`].
     pub encryption_key: Option<String>,
@@ -92,6 +96,14 @@ impl SiteConfig {
             )
         }
     }
+}
+
+/// Trust the site's plugin publishers in this process.
+pub fn trust_publishers(site: Option<&str>) {
+    let publishers = load_site_config(site)
+        .and_then(|c| c.plugin_publishers)
+        .unwrap_or_default();
+    loom_plugin::signature::set_trusted(publishers);
 }
 
 /// Load site config from the first site found in the sites/ directory,

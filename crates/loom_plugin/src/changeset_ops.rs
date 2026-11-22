@@ -206,6 +206,8 @@ impl PluginOps for PluginChangesetOps {
                         m.version,
                         m.name()
                     ));
+                    let trusted = crate::signature::trusted();
+                    plan.review.push(pkg.signature.review_line(&trusted));
                     describe_dependencies(m, &rows, &mut plan.review);
                     describe_permissions(
                         None,
@@ -221,6 +223,7 @@ impl PluginOps for PluginChangesetOps {
                         "version": m.version.to_string(), "package": sha,
                         "manifest": m.manifest, "doctypes": pkg.doctype_names(),
                         "permissions": m.manifest.permissions,
+                        "signature": pkg.signature.describe(&trusted),
                     }));
                     touched.insert(m.name().to_string());
                     rows.insert(
@@ -275,6 +278,8 @@ impl PluginOps for PluginChangesetOps {
                         "Upgrade {} from {} to {}",
                         m.manifest.title, old.version, m.version
                     ));
+                    let trusted = crate::signature::trusted();
+                    plan.review.push(pkg.signature.review_line(&trusted));
                     if !migrations.is_empty() {
                         let list: Vec<String> = migrations.iter().map(|v| v.to_string()).collect();
                         plan.review.push(format!(
@@ -304,6 +309,7 @@ impl PluginOps for PluginChangesetOps {
                         "manifest": m.manifest, "doctypes": pkg.doctype_names(),
                         "permissions": m.manifest.permissions,
                         "migrations": migrations.iter().map(|v| v.to_string()).collect::<Vec<_>>(),
+                        "signature": pkg.signature.describe(&trusted),
                     }));
                     touched.insert(plugin.clone());
                     let row = rows.get_mut(plugin).expect("checked above");

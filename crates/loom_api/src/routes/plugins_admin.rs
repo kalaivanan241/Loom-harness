@@ -76,6 +76,7 @@ pub async fn upload(
             "title": m.manifest.title,
             "doctypes": pkg.doctype_names(),
             "permissions": permissions,
+            "signature": pkg.signature.describe(&loom_plugin::signature::trusted()),
         })),
     )
         .into_response()

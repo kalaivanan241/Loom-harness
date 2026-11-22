@@ -66,6 +66,18 @@ enum PluginCommand {
         dir: PathBuf,
         #[arg(long)]
         deps: Option<PathBuf>,
+        /// Sign the package with this private key (from `keygen`).
+        #[arg(long)]
+        sign: Option<PathBuf>,
+    },
+    /// Make a key pair for signing packages: the private key goes to
+    /// `out` (keep it secret), the public key is printed for sites to trust.
+    Keygen {
+        #[arg(long, default_value = "loom-signing.key")]
+        out: PathBuf,
+        /// The publisher name sites will see.
+        #[arg(long)]
+        name: String,
     },
     /// Build, then run tests/ in Loom's runtime against a temporary copy of
     /// the site's schema (with the installed plugins it requires).
@@ -121,7 +133,10 @@ pub async fn run(args: PluginArgs) -> anyhow::Result<()> {
         } => new(&name, &template, namespace, title),
         PluginCommand::Types { dir, site } => types(&dir, &site).await,
         PluginCommand::Build { dir, deps } => build(&dir, deps.as_deref()),
-        PluginCommand::Pack { dir, deps } => pack(&dir, deps.as_deref()).map(|_| ()),
+        PluginCommand::Pack { dir, deps, sign } => {
+            pack(&dir, deps.as_deref(), sign.as_deref()).map(|_| ())
+        }
+        PluginCommand::Keygen { out, name } => keygen(&out, &name),
         PluginCommand::Test {
             dir,
             deps,
@@ -407,9 +422,17 @@ fn package_files(dir: &Path) -> anyhow::Result<BTreeMap<String, Vec<u8>>> {
     Ok(files)
 }
 
-fn pack(dir: &Path, deps: Option<&Path>) -> anyhow::Result<PathBuf> {
+fn pack(dir: &Path, deps: Option<&Path>, sign: Option<&Path>) -> anyhow::Result<PathBuf> {
     build(dir, deps)?;
-    let bytes = package::write(&package_files(dir)?);
+    let files = package_files(dir)?;
+    let bytes = match sign {
+        None => package::write(&files),
+        Some(key) => {
+            let private = std::fs::read_to_string(key)
+                .map_err(|e| anyhow::anyhow!("reading {}: {e}", key.display()))?;
+            package::write_signed(&files, &private).map_err(|e| anyhow::anyhow!(e))?
+        }
+    };
     let pkg = package::read(&bytes)
         .map_err(|e| anyhow::anyhow!("the package is invalid:\n  {}", e.join("\n  ")))?;
     let out = dir.join(format!(
@@ -424,7 +447,37 @@ fn pack(dir: &Path, deps: Option<&Path>) -> anyhow::Result<PathBuf> {
         bytes.len().div_ceil(1024),
         pkg.sha256
     );
+    if let loom_plugin::signature::Signature::Valid { key } = &pkg.signature {
+        println!("Signed with {}", loom_plugin::signature::fingerprint(key));
+    }
     Ok(out)
+}
+
+fn keygen(out: &Path, name: &str) -> anyhow::Result<()> {
+    if out.exists() {
+        anyhow::bail!("{} exists; choose another --out", out.display());
+    }
+    let (private, public) = loom_plugin::signature::generate();
+    let mut options = std::fs::OpenOptions::new();
+    options.write(true).create_new(true);
+    #[cfg(unix)]
+    std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
+    std::io::Write::write_all(&mut options.open(out)?, format!("{private}\n").as_bytes())?;
+    println!(
+        "Wrote the private key to {} (keep it secret).",
+        out.display()
+    );
+    println!("Sign with: loom plugin pack --sign {}", out.display());
+    println!("Sites trust it with this in site_config.json:");
+    println!(
+        "  \"plugin_publishers\": [{}]",
+        serde_json::json!({ "name": name, "key": public })
+    );
+    println!(
+        "Fingerprint: {}",
+        loom_plugin::signature::fingerprint(&public)
+    );
+    Ok(())
 }
 
 async fn test(dir: &Path, deps: Option<&Path>, json: bool, site: &Site) -> anyhow::Result<()> {
@@ -590,6 +643,7 @@ async fn install(file: &Path, site: &Site) -> anyhow::Result<()> {
         .map_err(|e| anyhow::anyhow!("the package is invalid:\n  {}", e.join("\n  ")))?;
     let (pool, registry) = registry(site).await?;
     loom_plugin::register_changeset_ops();
+    crate::site_config::trust_publishers(site.site.as_deref());
     let sha = package::store(&pool, &bytes).await?;
     let m = &pkg.manifest;
     let installed: Option<String> =
