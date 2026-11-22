@@ -137,6 +137,10 @@ pub struct Session {
     fake_secrets: Mutex<BTreeMap<String, String>>,
     /// The last build, when it passed: what loading and tests use.
     pub last_build: tokio::sync::Mutex<Option<build::BuildOutput>>,
+    /// The plugin loaded in the sandbox.
+    plugin: Mutex<Option<String>>,
+    /// The last test run.
+    pub last_tests: tokio::sync::Mutex<Option<crate::harness::Report>>,
 }
 
 impl std::fmt::Debug for Session {
@@ -169,6 +173,21 @@ impl Session {
             .unwrap()
             .insert(name.to_string(), value.clone());
         Ok(value)
+    }
+
+    /// The name of the plugin loaded in the sandbox, if any.
+    pub fn plugin(&self) -> Option<String> {
+        self.plugin.lock().unwrap().clone()
+    }
+
+    /// The last passing build, as a package.
+    pub async fn package(&self) -> Result<crate::package::Package, StudioError> {
+        let built = self.last_build.lock().await.clone().ok_or_else(|| {
+            StudioError::Refused("there is no passing build: build the plugin first".into())
+        })?;
+        crate::package::read(&crate::package::write(&built.files)).map_err(|e| {
+            StudioError::Refused(format!("the build isn't a valid package: {}", e.join("; ")))
+        })
     }
 
     /// Every fake secret value this session holds.
@@ -371,6 +390,8 @@ impl Studio {
             transport,
             fake_secrets: Mutex::new(BTreeMap::new()),
             last_build: tokio::sync::Mutex::new(None),
+            plugin: Mutex::new(None),
+            last_tests: tokio::sync::Mutex::new(None),
         });
         self.live
             .lock()
@@ -571,6 +592,155 @@ impl Studio {
         .await;
         *session.last_build.lock().await = out.ok.then_some(out);
         Ok(summary)
+    }
+
+    /// Load the last passing build into the sandbox, replacing what was
+    /// loaded: its DocTypes are created there and every secret it asks for
+    /// gets a fake value.
+    pub async fn load(&self, id: &str, user: &str) -> Result<Value, StudioError> {
+        let session = self.session(id, user).await?;
+        let pkg = session.package().await?;
+        let name = pkg.manifest.name().to_string();
+        session
+            .sandbox
+            .add_doctypes(&pkg.doctypes)
+            .await
+            .map_err(StudioError::Internal)?;
+        for p in pkg.manifest.permissions.iter() {
+            if let crate::permission::Permission::Secret(secret) = p {
+                session.fake_secret(&name, secret).await?;
+            }
+        }
+        let request = crate::manager::InstallRequest {
+            manifest: pkg.manifest.clone(),
+            source: pkg.server_js.clone(),
+            owned_doctypes: pkg.doctype_names(),
+            settings: json!({}),
+        };
+        let loaded = session.sandbox.manager.load_dev(request).await;
+        let (ok, error) = match &loaded {
+            Ok(_) => (true, None),
+            Err(e) => (false, Some(session.scrub(&e.to_string()))),
+        };
+        if ok {
+            *session.plugin.lock().unwrap() = Some(name.clone());
+        }
+        audit(
+            &self.site,
+            id,
+            user,
+            "load",
+            json!({ "plugin": name, "version": pkg.manifest.version.to_string(), "ok": ok, "error": error }),
+        )
+        .await;
+        Ok(json!({ "loaded": ok, "plugin": name, "error": error }))
+    }
+
+    /// What the loaded plugin is doing in the sandbox: its state and the
+    /// service graph, registrations, host calls (with each permission
+    /// check's outcome), logs, resource use, and the last test report.
+    pub async fn inspect(&self, id: &str, user: &str) -> Result<Value, StudioError> {
+        let session = self.session(id, user).await?;
+        let sb = &session.sandbox;
+        sb.manager.flush_usage().await;
+        let name = session.plugin();
+        let mut services = Vec::new();
+        for s in sb.manager.status().await {
+            let active = sb.manager.active(&s.name).await;
+            services.push(json!({
+                "plugin": s.name, "version": s.version, "active": s.active,
+                "waiting_for": s.waiting_for, "error": s.error,
+                "requires": active.as_ref().map(|a| a.manifest.requires.iter().map(|r| r.to_string()).collect::<Vec<_>>()),
+                "provides": active.as_ref().map(|a| a.manifest.provides.iter().map(|(k, v)| format!("{k}@{v}")).collect::<Vec<_>>()),
+            }));
+        }
+        let active = match &name {
+            Some(n) => sb.manager.active(n).await,
+            None => None,
+        };
+        let registrations: Vec<Value> = active
+            .iter()
+            .flat_map(|a| a.registrations.iter())
+            .map(|r| json!({ "kind": r.kind.as_str(), "key": r.key, "detail": r.detail }))
+            .collect();
+        let calls = active
+            .as_ref()
+            .and_then(|a| a.recorder.as_ref())
+            .map(|r| r.trace())
+            .unwrap_or_default();
+        let logs: Vec<Value> = sqlx::query_scalar(
+            "SELECT jsonb_build_object('level', level, 'message', message, 'fields', fields, 'user', user_email, 'created', created)              FROM (SELECT * FROM \"__plugin_log\" WHERE plugin = $1 ORDER BY id DESC LIMIT 200) l ORDER BY created",
+        )
+        .bind(name.as_deref().unwrap_or_default())
+        .fetch_all(&sb.pool)
+        .await
+        .unwrap_or_default();
+        let usage: Option<Value> = sqlx::query_scalar(
+            "SELECT jsonb_build_object('invocations', COALESCE(SUM(invocations), 0), 'errors', COALESCE(SUM(errors), 0),              'cpu_ms', COALESCE(SUM(cpu_ms), 0), 'host_calls', COALESCE(SUM(host_calls), 0),              'http_calls', COALESCE(SUM(http_calls), 0), 'llm_tokens', COALESCE(SUM(llm_tokens), 0),              'peak_memory', COALESCE(MAX(peak_memory), 0)) FROM \"__plugin_usage\" WHERE plugin = $1",
+        )
+        .bind(name.as_deref().unwrap_or_default())
+        .fetch_optional(&sb.pool)
+        .await
+        .ok()
+        .flatten();
+        let http: Vec<Value> = sb
+            .mocks
+            .seen()
+            .into_iter()
+            .map(|r| json!({ "method": r.method, "url": r.url.to_string() }))
+            .collect();
+        let tests = session.last_tests.lock().await.clone();
+        Ok(json!({
+            "plugin": name,
+            "services": services,
+            "registrations": registrations,
+            "calls": calls,
+            "logs": logs,
+            "usage": usage,
+            "http": http,
+            "tests": tests,
+        }))
+    }
+
+    /// Run the last passing build's tests, as a changeset would: in a
+    /// temporary copy of the site's schema with the installed plugins it
+    /// needs.
+    pub async fn run_tests(
+        &self,
+        id: &str,
+        user: &str,
+    ) -> Result<crate::harness::Report, StudioError> {
+        let session = self.session(id, user).await?;
+        let pkg = session.package().await?;
+        let site_doctypes = self.site_metas().await;
+        let mut conn = self.site.acquire().await.map_err(internal)?;
+        let installed = crate::changeset_ops::installed_packages(&mut conn)
+            .await
+            .map_err(internal)?;
+        drop(conn);
+        let report = match crate::changeset_ops::test_suite(&pkg, &installed, &site_doctypes) {
+            None => crate::harness::Report::failed(
+                "the plugin has no tests: add tests/*.test.ts".into(),
+            ),
+            Some(suite) => crate::harness::run(&self.site, suite)
+                .await
+                .unwrap_or_else(crate::harness::Report::failed),
+        };
+        audit(
+            &self.site,
+            id,
+            user,
+            "tests",
+            json!({
+                "passed": report.tests.iter().filter(|t| t.passed).count(),
+                "failed": report.tests.iter().filter(|t| !t.passed).count(),
+                "not_covered": report.not_covered,
+                "error": report.error,
+            }),
+        )
+        .await;
+        *session.last_tests.lock().await = Some(report.clone());
+        Ok(report)
     }
 
     /// Session `id`'s audit log, oldest first.

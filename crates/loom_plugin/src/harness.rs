@@ -88,7 +88,7 @@ impl Report {
         self.error.is_none() && !self.tests.is_empty() && self.tests.iter().all(|t| t.passed)
     }
 
-    fn failed(error: String) -> Self {
+    pub fn failed(error: String) -> Self {
         Self {
             tests: Vec::new(),
             covered: Vec::new(),
@@ -326,7 +326,7 @@ impl Harness<'_> {
     async fn reset(&self) -> sqlx::Result<()> {
         let mut tables: Vec<String> = self
             .sb
-            .tables
+            .table_names()
             .iter()
             .map(|t| loom_core::ident::quote_ident(&loom_core::doctype::doctype_table_name(t)))
             .collect();

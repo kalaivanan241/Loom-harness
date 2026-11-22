@@ -178,6 +178,14 @@ pub async fn invoke(
                     .unwrap_or_else(|_| {
                         Err(HostError::new("Timeout", "the invocation ran out of time"))
                     });
+                if let Some(r) = &nested.plugin.recorder {
+                    r.traced(
+                        &call.request.service,
+                        &call.request.method,
+                        &call.request.args,
+                        &out,
+                    );
+                }
                 if let Err(e) = &out {
                     if e.name == "PermissionDenied" {
                         failed(

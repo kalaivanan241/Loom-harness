@@ -171,7 +171,7 @@ fn generated_doc(
 /// Returns how many each got.
 pub async fn generate(sb: &Sandbox, rows: usize) -> Result<BTreeMap<String, usize>, String> {
     let mut metas = Vec::new();
-    for name in &sb.tables {
+    for name in &sb.table_names() {
         metas.push(
             sb.registry
                 .get_meta(name)
@@ -238,7 +238,7 @@ pub async fn copy_anonymised(
     rows: usize,
 ) -> Result<BTreeMap<String, usize>, String> {
     let mut counts = BTreeMap::new();
-    for name in &sb.tables {
+    for name in &sb.table_names() {
         let meta = site_registry
             .get_meta(name)
             .await

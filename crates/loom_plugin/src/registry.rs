@@ -8,7 +8,7 @@ use std::sync::{Arc, RwLock};
 
 use loom_core::perms::grant::PluginGrant;
 use semver::Version;
-use serde_json::Value;
+use serde_json::{json, Value};
 
 use crate::manifest::{ServiceReq, ValidManifest, CORE_SERVICES};
 use crate::pool::PluginPool;
@@ -128,12 +128,63 @@ pub struct ActivePlugin {
 pub struct Recorder {
     calls: std::sync::Mutex<Vec<(String, String)>>,
     handlers: std::sync::Mutex<std::collections::BTreeSet<u32>>,
+    /// The latest host calls with their outcomes (Studio's inspector).
+    trace: std::sync::Mutex<std::collections::VecDeque<Value>>,
 }
+
+/// Host calls kept in a recorder's trace.
+const TRACE_LEN: usize = 500;
+/// Characters of a call's arguments kept in the trace.
+const TRACE_ARGS: usize = 400;
 
 impl Recorder {
     pub fn call(&self, service: &str, method: &str) {
         let mut calls = self.calls.lock().unwrap_or_else(|e| e.into_inner());
         calls.push((service.to_string(), method.to_string()));
+    }
+
+    /// A host call and how it went: `ok`, or the error's name, with the
+    /// permission it lacked when that was why.
+    pub fn traced(
+        &self,
+        service: &str,
+        method: &str,
+        args: &[Value],
+        out: &Result<Value, crate::error::HostError>,
+    ) {
+        let mut args = Value::Array(args.to_vec()).to_string();
+        if args.len() > TRACE_ARGS {
+            let mut cut = TRACE_ARGS;
+            while !args.is_char_boundary(cut) {
+                cut -= 1;
+            }
+            args.truncate(cut);
+            args.push('…');
+        }
+        let entry = match out {
+            Ok(_) => {
+                json!({ "call": format!("{service}.{method}"), "args": args, "outcome": "ok", "at": chrono::Utc::now() })
+            }
+            Err(e) => json!({
+                "call": format!("{service}.{method}"), "args": args, "outcome": e.name,
+                "permission": e.permission, "message": e.message, "at": chrono::Utc::now(),
+            }),
+        };
+        let mut trace = self.trace.lock().unwrap_or_else(|e| e.into_inner());
+        if trace.len() == TRACE_LEN {
+            trace.pop_front();
+        }
+        trace.push_back(entry);
+    }
+
+    /// The latest host calls, oldest first.
+    pub fn trace(&self) -> Vec<Value> {
+        self.trace
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .iter()
+            .cloned()
+            .collect()
     }
 
     pub fn handler(&self, id: u32) {

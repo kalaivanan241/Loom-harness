@@ -297,6 +297,9 @@ pub fn build_router(state: AppState, frontend_dir: Option<String>) -> Router {
                 .delete(routes::studio::delete_file),
         )
         .route("/api/studio/:id/build", post(routes::studio::build))
+        .route("/api/studio/:id/load", post(routes::studio::load))
+        .route("/api/studio/:id/inspect", get(routes::studio::inspect))
+        .route("/api/studio/:id/tests", post(routes::studio::tests))
         .route("/api/plugins/:name/bridge", post(routes::plugin_ui::bridge))
         .route(
             "/api/plugins/:name/navigated",

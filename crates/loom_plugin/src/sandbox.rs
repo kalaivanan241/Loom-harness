@@ -41,7 +41,7 @@ pub struct Sandbox {
     /// Canned HTTP responses; `http` is what plugins' fetches go through.
     pub mocks: Arc<Mocks>,
     /// The DocTypes in the schema.
-    pub tables: Vec<String>,
+    pub tables: std::sync::Mutex<Vec<String>>,
 }
 
 /// A schema name: `prefix` and 12 random hex characters.
@@ -111,6 +111,8 @@ impl Sandbox {
         let config = ManagerConfig {
             http: http.unwrap_or_else(|| mocks.clone()),
             record: true,
+            // Studio reloads its plugin in place, as `loom plugin dev` does.
+            dev: true,
             secret_key: Some(key.clone()),
             drain: Duration::from_secs(1),
             ..ManagerConfig::default()
@@ -151,8 +153,28 @@ impl Sandbox {
             clock,
             key,
             mocks,
-            tables,
+            tables: std::sync::Mutex::new(tables),
         })
+    }
+
+    /// Create (or alter) `metas`' tables in the schema and register them.
+    pub async fn add_doctypes(&self, metas: &[Meta]) -> Result<(), String> {
+        for meta in metas {
+            loom_core::db::migrate::migrate_doctype(&self.pool, meta)
+                .await
+                .map_err(|e| e.to_string())?;
+            self.registry.register(meta.clone()).await;
+            let mut tables = self.tables.lock().unwrap();
+            if !tables.contains(&meta.name) {
+                tables.push(meta.name.clone());
+            }
+        }
+        Ok(())
+    }
+
+    /// The DocTypes in the schema now.
+    pub fn table_names(&self) -> Vec<String> {
+        self.tables.lock().unwrap().clone()
     }
 
     /// Acting as the sandbox's Administrator.

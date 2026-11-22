@@ -124,7 +124,7 @@ pub async fn get(
     .ok()
     .flatten();
     let mut doctypes = Vec::new();
-    for name in &session.sandbox.tables {
+    for name in &session.sandbox.table_names() {
         let table =
             loom_core::ident::quote_ident(&loom_core::doctype::meta::doctype_table_name(name));
         let rows: i64 = sqlx::query_scalar(&format!("SELECT COUNT(*) FROM {table}"))
@@ -339,6 +339,55 @@ pub async fn build(
     };
     match studio.build(&id, &ctx.user).await {
         Ok(out) => Json(out).into_response(),
+        Err(e) => studio_error(e),
+    }
+}
+
+/// POST /api/studio/:id/load: load the last passing build into the sandbox.
+pub async fn load(
+    State(state): State<AppState>,
+    Extension(ctx): Extension<RequestContext>,
+    Path(id): Path<String>,
+) -> Response {
+    let studio = match studio(&state, &ctx) {
+        Ok(s) => s,
+        Err(r) => return *r,
+    };
+    match studio.load(&id, &ctx.user).await {
+        Ok(out) => Json(out).into_response(),
+        Err(e) => studio_error(e),
+    }
+}
+
+/// GET /api/studio/:id/inspect: the loaded plugin's state, service graph,
+/// registrations, host calls, logs, resource use and last test report.
+pub async fn inspect(
+    State(state): State<AppState>,
+    Extension(ctx): Extension<RequestContext>,
+    Path(id): Path<String>,
+) -> Response {
+    let studio = match studio(&state, &ctx) {
+        Ok(s) => s,
+        Err(r) => return *r,
+    };
+    match studio.inspect(&id, &ctx.user).await {
+        Ok(out) => Json(out).into_response(),
+        Err(e) => studio_error(e),
+    }
+}
+
+/// POST /api/studio/:id/tests: run the last passing build's tests.
+pub async fn tests(
+    State(state): State<AppState>,
+    Extension(ctx): Extension<RequestContext>,
+    Path(id): Path<String>,
+) -> Response {
+    let studio = match studio(&state, &ctx) {
+        Ok(s) => s,
+        Err(r) => return *r,
+    };
+    match studio.run_tests(&id, &ctx.user).await {
+        Ok(report) => Json(json!(report)).into_response(),
         Err(e) => studio_error(e),
     }
 }
