@@ -342,6 +342,8 @@ UninstallPlugin { plugin: String, delete_data: bool }
 
 After the commit, every process's lifecycle manager reconciles: it activates, deactivates or upgrades. An upgrade disposes the old version's registrations and activates the new one.
 
+*As built (commit 7):* the operations are `ChangesetOp` variants in `loom_core`; the plugin host implements `changeset::plugins::PluginOps` and registers it in every process that applies changesets (`serve`, `worker`, `loom-mcp`), since `loom_core` can't depend on it. An install also enables the plugin (approving the install is the consent). The review lines and the flags go into the changeset's diff, so the existing review screen shows them. Every process runs `PluginManager::spawn_sync`, which loads new and upgraded versions from their stored packages on `NOTIFY loom_plugins_changed` (and every minute). Approval doesn't wait for server-side plugin tests yet; that rule comes with the test harness in commit 8.
+
 **Rollback** of an install or upgrade changeset uses the existing snapshot path: DocTypes return to their previous definitions, which is destructive for added columns and asks for confirmation. Then the down migrations of the newer version run, and the version pointer goes back. That makes "one-click rollback" the existing *Roll back* button. Migrations live in P2, but the operation shape is fixed now.
 
 **Disable** is the one exception to "everything through a changeset" (see §9 Q1). The circuit breaker must be able to disable a plugin immediately, and so must an admin during an incident. So:

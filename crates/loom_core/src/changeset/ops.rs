@@ -54,6 +54,29 @@ pub enum ChangesetOp {
         app: String,
         widgets: Vec<DashboardWidget>,
     },
+    /// Install (and enable) a plugin from an uploaded package, named by its
+    /// SHA-256. `approve_permissions` must list exactly the permissions its
+    /// manifest asks for: approving the changeset approves them.
+    InstallPlugin {
+        package: String,
+        #[serde(default)]
+        approve_permissions: Vec<String>,
+    },
+    /// Replace an installed plugin with another version of it.
+    UpgradePlugin {
+        plugin: String,
+        package: String,
+        #[serde(default)]
+        approve_permissions: Vec<String>,
+    },
+    /// Enable or disable an installed plugin, at the version it has.
+    SetPluginState { plugin: String, enabled: bool },
+    /// Remove a plugin. Its DocTypes and data are kept unless `delete_data`.
+    UninstallPlugin {
+        plugin: String,
+        #[serde(default)]
+        delete_data: bool,
+    },
 }
 
 impl ChangesetOp {
@@ -69,8 +92,24 @@ impl ChangesetOp {
             | ChangesetOp::RemoveField { doctype, .. }
             | ChangesetOp::SetPermissions { doctype, .. }
             | ChangesetOp::SetScript { doctype, .. } => Some(doctype),
-            ChangesetOp::SetWorkspace { .. } | ChangesetOp::SetDashboard { .. } => None,
+            ChangesetOp::SetWorkspace { .. }
+            | ChangesetOp::SetDashboard { .. }
+            | ChangesetOp::InstallPlugin { .. }
+            | ChangesetOp::UpgradePlugin { .. }
+            | ChangesetOp::SetPluginState { .. }
+            | ChangesetOp::UninstallPlugin { .. } => None,
         }
+    }
+
+    /// Handled by the plugin host (see [`super::plugins`]).
+    pub fn is_plugin_op(&self) -> bool {
+        matches!(
+            self,
+            ChangesetOp::InstallPlugin { .. }
+                | ChangesetOp::UpgradePlugin { .. }
+                | ChangesetOp::SetPluginState { .. }
+                | ChangesetOp::UninstallPlugin { .. }
+        )
     }
 }
 

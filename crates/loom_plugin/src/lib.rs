@@ -11,6 +11,7 @@
 //! the functions it passes become handler ids that [`Invocation`]s name.
 
 pub mod bindings;
+pub mod changeset_ops;
 mod error;
 pub mod helpers;
 pub mod hook_runner;
@@ -32,3 +33,10 @@ pub use pool::{
     Event, HostConfig, Invocation, Lane, PluginHost, PluginPool, PoolConfig, PoolStats, Running,
 };
 pub use runtime::{Bindings, HostCall, HostRequest, PluginSpec};
+
+/// Let changesets in this process install, upgrade, enable, disable and
+/// uninstall plugins. Call once at startup in every process that applies
+/// changesets.
+pub fn register_changeset_ops() {
+    loom_core::changeset::plugins::register(std::sync::Arc::new(changeset_ops::PluginChangesetOps));
+}

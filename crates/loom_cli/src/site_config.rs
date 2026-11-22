@@ -114,11 +114,12 @@ fn site_config_path(site: Option<&str>) -> Option<std::path::PathBuf> {
 }
 
 /// The key plugin secrets are encrypted with: `LOOM_ENCRYPTION_KEY`, or
-/// `encryption_key` in `site_config.json`, generated and saved there the
-/// first time. `None` (secrets unavailable) when neither exists and the
-/// file can't be written, since a key that isn't kept would lose every
-/// secret set with it.
-pub fn encryption_key(site: Option<&str>) -> Option<loom_plugin::secrets::SecretKey> {
+/// `encryption_key` in `site_config.json`. With `create`, one is generated
+/// and saved there the first time; only `serve` does that, so two processes
+/// starting together can't each write a different key. `None` (secrets
+/// unavailable) when there is none and it can't be saved, since a key that
+/// isn't kept would lose every secret set with it.
+pub fn encryption_key(site: Option<&str>, create: bool) -> Option<loom_plugin::secrets::SecretKey> {
     use loom_plugin::secrets::SecretKey;
     let parse = |text: &str| {
         SecretKey::from_base64(text)
@@ -133,6 +134,9 @@ pub fn encryption_key(site: Option<&str>) -> Option<loom_plugin::secrets::Secret
         serde_json::from_str(&std::fs::read_to_string(&path).ok()?).ok()?;
     if let Some(text) = config.get("encryption_key").and_then(|v| v.as_str()) {
         return parse(text);
+    }
+    if !create {
+        return None;
     }
     let (key, text) = SecretKey::generate();
     config["encryption_key"] = serde_json::Value::String(text);

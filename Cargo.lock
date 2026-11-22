@@ -2052,6 +2052,7 @@ dependencies = [
  "anyhow",
  "clap",
  "loom_core",
+ "loom_plugin",
  "loom_tests",
  "rmcp",
  "serde_json",

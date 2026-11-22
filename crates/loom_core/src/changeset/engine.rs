@@ -31,6 +31,8 @@ pub struct Resolved {
     pub apps: Option<Vec<Value>>,
     /// Human-readable descriptions of destructive changes.
     pub destructive: Vec<String>,
+    /// What the plugin operations will do, if there are any.
+    pub plugins: Option<super::plugins::PluginPlan>,
 }
 
 /// What `preview` shows a reviewer.
@@ -39,6 +41,9 @@ pub struct Preview {
     pub diff: String,
     pub sql: Vec<String>,
     pub destructive: Vec<String>,
+    /// Plugin permissions and settings the reviewer should look at twice.
+    #[serde(default)]
+    pub flags: Vec<String>,
 }
 
 /// Everything needed to undo an applied changeset.
@@ -49,6 +54,9 @@ pub struct Snapshot {
     pub apps: Option<Value>,
     /// DocTypes the changeset created or changed, as applied.
     pub applied: BTreeMap<String, Option<Meta>>,
+    /// What undoes the plugin operations.
+    #[serde(default)]
+    pub plugins: Option<Value>,
 }
 
 fn guard(name: &str, registry_meta: Option<&Meta>) -> LoomResult<()> {
@@ -92,6 +100,33 @@ pub async fn resolve(
 ) -> LoomResult<Resolved> {
     let mut r = Resolved::default();
     let mut apps: Option<Vec<Value>> = None;
+
+    // Plugin operations become their DocTypes' create/update/delete, so
+    // everything below checks them like any other.
+    let (plugin_ops, other): (Vec<ChangesetOp>, Vec<ChangesetOp>) =
+        ops.iter().cloned().partition(ChangesetOp::is_plugin_op);
+    let mut expanded = other;
+    if !plugin_ops.is_empty() {
+        let host = super::plugins::get().ok_or_else(|| {
+            LoomError::Validation("plugins aren't available in this process".into())
+        })?;
+        let plan = host.resolve(conn, registry, &plugin_ops).await?;
+        for meta in &plan.doctypes {
+            expanded.push(match registry.get_meta(&meta.name).await {
+                Ok(_) => ChangesetOp::UpdateDoctype {
+                    doctype: meta.clone(),
+                },
+                Err(_) => ChangesetOp::CreateDoctype {
+                    doctype: meta.clone(),
+                },
+            });
+        }
+        for name in &plan.delete_doctypes {
+            expanded.push(ChangesetOp::DeleteDoctype { name: name.clone() });
+        }
+        r.plugins = Some(plan);
+    }
+    let ops = expanded.as_slice();
 
     async fn load(
         r: &mut Resolved,
@@ -256,6 +291,11 @@ pub async fn resolve(
                     None => list.push(app_json(app, None)),
                 }
             }
+            // Already expanded into their DocTypes above.
+            ChangesetOp::InstallPlugin { .. }
+            | ChangesetOp::UpgradePlugin { .. }
+            | ChangesetOp::SetPluginState { .. }
+            | ChangesetOp::UninstallPlugin { .. } => {}
             ChangesetOp::SetDashboard { app, widgets } => {
                 let list = match apps.as_mut() {
                     Some(l) => l,
@@ -276,9 +316,43 @@ pub async fn resolve(
     }
     r.apps = apps;
 
+    check_reserved_fields(conn, &r).await?;
     validate(&r, registry).await?;
     collect_destructive(conn, &mut r).await?;
     Ok(r)
+}
+
+/// Fields named `<namespace>_…` are kept for that plugin's future custom
+/// fields: a field added anywhere else with an installed (or being
+/// installed) plugin's prefix is refused.
+async fn check_reserved_fields(conn: &mut PgConnection, r: &Resolved) -> LoomResult<()> {
+    let Some(host) = super::plugins::get() else {
+        return Ok(());
+    };
+    let mut reserved = host.reserved(conn).await?;
+    if let Some(plan) = &r.plugins {
+        reserved.extend(plan.reserved.iter().cloned());
+    }
+    for (name, meta) in &r.doctypes {
+        let Some(meta) = meta else { continue };
+        let before = r.before.get(name).cloned().flatten();
+        let added = meta.fields.iter().filter(|f| {
+            before
+                .as_ref()
+                .is_none_or(|b| b.get_field(&f.fieldname).is_none())
+        });
+        for field in added {
+            for (prefix, plugin, owned) in &reserved {
+                if field.fieldname.starts_with(prefix.as_str()) && !owned.contains(name) {
+                    return Err(LoomError::Validation(format!(
+                        "{name}.{}: field names starting with '{prefix}' are reserved for the {plugin} plugin",
+                        field.fieldname
+                    )));
+                }
+            }
+        }
+    }
+    Ok(())
 }
 
 async fn exists_after(r: &Resolved, registry: &DocTypeRegistry, name: &str) -> Option<Meta> {
@@ -659,10 +733,26 @@ pub async fn preview(
 ) -> LoomResult<(Resolved, Preview)> {
     let r = resolve(conn, registry, ops).await?;
     let sql = plan_sql(conn, &r).await?;
+    let mut diff = diff(&r, ops);
+    if let Some(plan) = &r.plugins {
+        let mut review: String = plan.review.iter().map(|l| format!("{l}\n")).collect();
+        if !plan.flags.is_empty() {
+            review.push_str("Look at these twice:\n");
+            for flag in &plan.flags {
+                review.push_str(&format!("  ⚠ {flag}\n"));
+            }
+        }
+        diff = format!("{review}{diff}");
+    }
     let p = Preview {
-        diff: diff(&r, ops),
+        diff,
         sql,
         destructive: r.destructive.clone(),
+        flags: r
+            .plugins
+            .as_ref()
+            .map(|p| p.flags.clone())
+            .unwrap_or_default(),
     };
     Ok((r, p))
 }
@@ -813,6 +903,12 @@ pub async fn apply_in(
         snap.apps = Some(Value::Array(current_apps(conn).await?));
         store_apps(conn, &Value::Array(apps.clone())).await?;
     }
+    if let Some(plan) = &r.plugins {
+        let host = super::plugins::get().ok_or_else(|| {
+            LoomError::Validation("plugins aren't available in this process".into())
+        })?;
+        snap.plugins = Some(host.apply(conn, plan).await?);
+    }
     // Other server processes reload their registries when this commits.
     sqlx::query("SELECT pg_notify('loom_meta_changed', 'changeset')")
         .execute(&mut *conn)
@@ -904,6 +1000,12 @@ pub async fn rollback_in(
     }
     if let Some(apps) = &snap.apps {
         store_apps(conn, apps).await?;
+    }
+    if let Some(undo) = &snap.plugins {
+        let host = super::plugins::get().ok_or_else(|| {
+            LoomError::Validation("plugins aren't available in this process".into())
+        })?;
+        host.rollback(conn, undo).await?;
     }
     sqlx::query("SELECT pg_notify('loom_meta_changed', 'rollback')")
         .execute(&mut *conn)

@@ -30,6 +30,9 @@ async fn main() -> anyhow::Result<()> {
         .with_env_filter(tracing_subscriber::EnvFilter::from_default_env())
         .init();
     let args = Args::parse();
+    // Changesets proposed here are checked against installed plugins too
+    // (reserved field names, plugin operations).
+    loom_plugin::register_changeset_ops();
     let pool = sqlx::postgres::PgPoolOptions::new()
         .max_connections(5)
         .connect(&args.db_url)

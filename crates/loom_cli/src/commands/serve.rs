@@ -160,7 +160,8 @@ pub async fn run(args: ServeArgs) -> anyhow::Result<()> {
         plugin_host,
         pool.clone(),
         loom_plugin::manager::ManagerConfig {
-            secret_key: crate::site_config::encryption_key(args.site.as_deref()).map(Arc::new),
+            secret_key: crate::site_config::encryption_key(args.site.as_deref(), true)
+                .map(Arc::new),
             ..Default::default()
         },
     ));
@@ -172,6 +173,8 @@ pub async fn run(args: ServeArgs) -> anyhow::Result<()> {
         hook_runner.clone(),
         loom_core::RequestContext::system(pool.clone(), registry.clone()),
     );
+    loom_plugin::register_changeset_ops();
+    plugins.spawn_sync();
 
     // Plugin jobs, schedules and after_commit deliveries.
     let plugin_jobs = Arc::new(loom_plugin::jobs::PluginJobs::new(

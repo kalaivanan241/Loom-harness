@@ -43,18 +43,41 @@ pub async fn run(args: WorkerArgs) -> anyhow::Result<()> {
     let _ = registry.load_from_database(&pool).await;
 
     // Load DocType scripts so documents saved by jobs run their hooks.
-    let hooks = Arc::new(
-        loom_plugin::hook_runner::CompositeHookRunner::without_plugins(
-            loom_core::doctype::RhaiHookRunner::new(
-                Arc::new(loom_core::script::create_engine()),
-                loom_core::script::ScriptCache::new(),
-            ),
-        ),
-    );
-    let _ = hooks
+    let rhai = Arc::new(loom_core::doctype::RhaiHookRunner::new(
+        Arc::new(loom_core::script::create_engine()),
+        loom_core::script::ScriptCache::new(),
+    ));
+    let _ = rhai
         .load_scripts_from_directory(std::path::Path::new("apps"))
         .await;
-    let _ = hooks.load_scripts_from_database(&pool).await;
+    let _ = rhai.load_scripts_from_database(&pool).await;
+
+    // The installed plugins, so their jobs run here and their hooks run on
+    // documents jobs save.
+    let plugins = Arc::new(loom_plugin::manager::PluginManager::new(
+        Arc::new(loom_plugin::PluginHost::new(
+            loom_plugin::HostConfig::default(),
+        )?),
+        pool.clone(),
+        loom_plugin::manager::ManagerConfig {
+            secret_key: crate::site_config::encryption_key(args.site.as_deref(), false)
+                .map(Arc::new),
+            ..Default::default()
+        },
+    ));
+    let hooks = Arc::new(loom_plugin::hook_runner::CompositeHookRunner::new(
+        rhai,
+        plugins.registry().clone(),
+    ));
+    let base = loom_core::RequestContext::system(pool.clone(), registry.clone());
+    plugins.set_event_context(hooks.clone(), base.clone());
+    loom_plugin::register_changeset_ops();
+    plugins.spawn_sync();
+    let plugin_jobs = Arc::new(loom_plugin::jobs::PluginJobs::new(
+        plugins.registry().clone(),
+        hooks.clone(),
+        base,
+    ));
 
     let pool = Arc::new(pool);
 
@@ -67,7 +90,8 @@ pub async fn run(args: WorkerArgs) -> anyhow::Result<()> {
     let mut handles = Vec::new();
     for i in 0..args.concurrency {
         let worker = Worker::new(pool.clone(), registry.clone(), &args.queue)
-            .with_hooks(hooks.clone(), hooks.limits());
+            .with_hooks(hooks.clone(), hooks.limits())
+            .with_external(plugin_jobs.clone());
         let handle = tokio::spawn(async move {
             tracing::info!("Worker {}/{} started", i + 1, args.concurrency);
             worker.run().await;

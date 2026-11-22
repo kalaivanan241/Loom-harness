@@ -300,6 +300,7 @@ pub async fn migrate_system_tables(pool: &PgPool) -> LoomResult<()> {
             manifest JSONB NOT NULL,
             package_sha256 CHAR(64) NOT NULL,
             installed_by VARCHAR(140) NOT NULL DEFAULT '',
+            doctypes JSONB NOT NULL DEFAULT '[]',
             created TIMESTAMPTZ NOT NULL DEFAULT NOW(),
             PRIMARY KEY (plugin, version)
         )",

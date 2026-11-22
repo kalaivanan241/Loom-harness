@@ -8,6 +8,7 @@
 
 pub mod engine;
 pub mod ops;
+pub mod plugins;
 pub mod tests_runner;
 
 use serde::{Deserialize, Serialize};
@@ -434,7 +435,10 @@ pub async fn apply(
             cs.status.as_str()
         )));
     }
-    let resolved = engine::resolve(conn, &ctx.registry, &cs.operations).await?;
+    let mut resolved = engine::resolve(conn, &ctx.registry, &cs.operations).await?;
+    if let Some(plan) = resolved.plugins.as_mut() {
+        plan.changeset = name.to_string();
+    }
     let snapshot = engine::apply_in(conn, &resolved, confirm_destructive).await?;
     let cs = save(
         conn,

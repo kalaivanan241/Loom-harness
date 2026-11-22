@@ -12,6 +12,7 @@ path = "src/main.rs"
 
 [dependencies]
 loom_core.workspace = true
+loom_plugin.workspace = true
 rmcp = { version = "3.11", default-features = false, features = ["server", "transport-io"] }
 tokio.workspace = true
 sqlx.workspace = true

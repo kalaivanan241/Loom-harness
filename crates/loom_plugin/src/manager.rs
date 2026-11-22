@@ -359,6 +359,151 @@ impl PluginManager {
             .collect()
     }
 
+    /// Bring this process in line with `__plugin` (after a changeset, the
+    /// circuit breaker or an admin changed it, here or in another process):
+    /// load new and upgraded versions from their packages, apply state and
+    /// settings, drop uninstalled plugins, then activate what is ready.
+    pub async fn sync(&self) -> Result<Vec<Change>, ManagerError> {
+        let db = |e: sqlx::Error| ManagerError::Db(e.to_string());
+        // name, version, state, why disabled, package, settings
+        type Stored = (
+            String,
+            String,
+            String,
+            Option<String>,
+            String,
+            Option<Value>,
+        );
+        let rows: Vec<Stored> = sqlx::query_as(
+            "SELECT p.name, p.version, p.state, p.disabled_reason, v.package_sha256, s.value \
+             FROM \"__plugin\" p JOIN \"__plugin_version\" v ON v.plugin = p.name AND v.version = p.version \
+             LEFT JOIN \"__plugin_settings\" s ON s.plugin = p.name ORDER BY p.name",
+        )
+        .fetch_all(&self.db)
+        .await
+        .map_err(db)?;
+
+        let mut plugins = self.plugins.lock().await;
+        let (mut changes, mut events) = (Vec::new(), Vec::new());
+        let gone: Vec<String> = plugins
+            .keys()
+            .filter(|k| !rows.iter().any(|r| &r.0 == *k))
+            .cloned()
+            .collect();
+        for name in gone {
+            self.deactivate_tree(
+                &mut plugins,
+                &name,
+                "uninstalled",
+                &mut changes,
+                &mut events,
+            )
+            .await?;
+            plugins.remove(&name);
+        }
+        for (name, version, state, reason, sha, settings) in rows {
+            let settings = settings.unwrap_or_else(|| json!({}));
+            let stale = plugins
+                .get(&name)
+                .is_none_or(|p| p.manifest.version.to_string() != version);
+            if stale {
+                let why = format!("upgraded to {version}");
+                self.deactivate_tree(&mut plugins, &name, &why, &mut changes, &mut events)
+                    .await?;
+                plugins.remove(&name);
+                let mut conn = self.db.acquire().await.map_err(db)?;
+                let pkg = match crate::package::load(&mut conn, &sha).await.map_err(db)? {
+                    Some(bytes) => crate::package::read(&bytes).map_err(|e| e.join("; ")),
+                    None => Err(format!("package {sha} is missing")),
+                };
+                match pkg {
+                    Ok(pkg) => {
+                        plugins.insert(
+                            name.clone(),
+                            Installed {
+                                owned: pkg.doctype_names(),
+                                manifest: Arc::new(pkg.manifest),
+                                source: pkg.server_js.into(),
+                                settings: settings.clone(),
+                                enabled: false,
+                                active: None,
+                                error: None,
+                            },
+                        );
+                    }
+                    Err(e) => {
+                        tracing::error!(plugin = %name, "can't load {version}: {}", e);
+                        changes.push(Change::Failed {
+                            plugin: name,
+                            error: e,
+                        });
+                        continue;
+                    }
+                }
+            } else if plugins[&name].settings != settings {
+                self.deactivate_tree(
+                    &mut plugins,
+                    &name,
+                    "settings changed",
+                    &mut changes,
+                    &mut events,
+                )
+                .await?;
+                if let Some(p) = plugins.get_mut(&name) {
+                    p.settings = settings;
+                    p.error = None;
+                }
+            }
+            let enabled = state == "enabled";
+            let was = plugins[&name].enabled;
+            if was && !enabled {
+                let why = reason.unwrap_or_else(|| "disabled".into());
+                if let Some(p) = plugins.get_mut(&name) {
+                    p.enabled = false;
+                }
+                self.deactivate_tree(&mut plugins, &name, &why, &mut changes, &mut events)
+                    .await?;
+            } else if enabled && !was {
+                if let Some(p) = plugins.get_mut(&name) {
+                    p.enabled = true;
+                    p.error = None;
+                }
+            }
+        }
+        self.reconcile(&mut plugins, &mut changes, &mut events)
+            .await;
+        self.notify(events).await;
+        Ok(changes)
+    }
+
+    /// Sync now, then again whenever `loom_plugins_changed` is notified
+    /// (and every minute, in case a notification was missed).
+    pub fn spawn_sync(self: &Arc<Self>) {
+        let me = self.clone();
+        tokio::spawn(async move {
+            loop {
+                match sqlx::postgres::PgListener::connect_with(&me.db).await {
+                    Ok(mut listener) => match listener.listen("loom_plugins_changed").await {
+                        Ok(()) => loop {
+                            if let Err(e) = me.sync().await {
+                                tracing::error!("syncing plugins failed: {}", e);
+                            }
+                            let next =
+                                tokio::time::timeout(Duration::from_secs(60), listener.recv())
+                                    .await;
+                            if matches!(next, Ok(Err(_))) {
+                                break;
+                            }
+                        },
+                        Err(e) => tracing::warn!("plugins: LISTEN failed: {}", e),
+                    },
+                    Err(e) => tracing::warn!("plugins: no listener: {}", e),
+                }
+                tokio::time::sleep(Duration::from_secs(5)).await;
+            }
+        });
+    }
+
     /// The running version of `name`, if it is active.
     pub async fn active(&self, name: &str) -> Option<Arc<ActivePlugin>> {
         self.plugins.lock().await.get(name)?.active.clone()
