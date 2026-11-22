@@ -2,12 +2,11 @@
 
 This plan covers the plugin system and Plugin Studio (`LOOM_PLUGIN_BRIEF.md`).
 It follows on from `PLAN.md` (Phases 1–4, all done). It records what the code
-does today, what is missing, the design for phases P1–P4, the risks, and the
-questions I need you to answer before I write code.
+does today, what is missing, the design for phases P1–P4 and the risks.
 
-Each decision gives a recommendation and its reason. §9 lists the questions
-whose answer changes what gets built, each with the default I'll use if you
-approve the plan as it stands.
+**Status: approved** with changes, which are folded into the sections below.
+§9 records the owner's answers to the open questions. Each decision gives its
+reason.
 
 Original project: <https://github.com/shridarpatil/loom> by Shridar Patil,
 AGPL-3.0. The licence and attribution are kept.
@@ -98,7 +97,7 @@ New code, and where it lives:
 | Memory per runtime | 64 MB | `set_memory_limit`. Allocation fails, the invocation throws, and the runtime is discarded. |
 | Stack | 1 MB | `set_max_stack_size`. A `RangeError`, then the runtime is discarded. |
 | CPU per invocation | 2 s for hooks, routes and service calls; 60 s for jobs, schedules and migrations | `set_interrupt_handler` checks a budget that only counts time **while JS is running**. The clock pauses while a host call is pending, so a slow query doesn't count as CPU. |
-| Wall clock per invocation | 10 s for hooks and routes; 300 s for jobs | A Tokio timeout on the whole invocation, host calls included. |
+| Wall clock per invocation | 5 s for in-transaction hooks (they hold row locks); 10 s for routes, `after_commit` and service calls; 300 s for jobs, schedules and migrations | A Tokio timeout on the whole invocation, host calls included. |
 | Host calls per invocation | 500 | Counted in the broker, like `max_db_calls` today. |
 | Concurrency | 4 | The pool size and semaphore described above. |
 
@@ -141,7 +140,12 @@ The Rhai broker already solves the first point. I'll generalise it into `loom_co
 - The `HostCall` is language-neutral: a service key, a method and JSON. A future WASM host implements the same enum. That's the "design for WASM later" requirement.
 - Rhai's `DbRequest` becomes a subset of `HostCall` (`docs.*`), and `script/serve.rs` becomes the `docs` service implementation. The code moves, nothing is duplicated, and the existing Rhai tests guard the refactor. This is P1's first refactor commit, with no behaviour change.
 
-**Who executes the JS.** Each pooled runtime lives in a Tokio task. The invocation is sent to it over a channel, and it drives the JS promise with `rquickjs`'s async executor. QuickJS only runs between host-call awaits, which the CPU budget accounts for. A tight JS loop blocks one Tokio worker thread until the interrupt handler stops it (2 s at most). To keep that off the request-serving threads, plugin runtimes run on a **dedicated multi-thread Tokio runtime** ("plugin executor", 2 threads by default) owned by the `PluginHost`.
+**Who executes the JS.** Each pooled runtime lives in a Tokio task. The invocation is sent to it over a channel, and it drives the JS promise with `rquickjs`'s async executor. QuickJS only runs between host-call awaits, which the CPU budget accounts for. A tight JS loop blocks one Tokio worker thread until the interrupt handler stops it (2 s at most for interactive work). To keep that off the request-serving threads, plugin runtimes run on **two dedicated Tokio runtimes** owned by the `PluginHost`:
+
+- the **interactive executor** (hooks, routes, service calls, `after_commit`; 2 threads by default);
+- the **background executor** (jobs, schedules, migrations; 1 thread by default).
+
+A plugin's pool is split the same way, so a 60 s job can never take the runtime or the thread a save is waiting for.
 
 ### 3.3 Manifest
 
@@ -152,9 +156,9 @@ The Rhai broker already solves the first point. I'll generalise it into `loom_co
 - **`version`:** semver.
 - **`loom_api`:** a semver range checked against the host's API version, `1.0.0` at P1's release.
 - **`requires` / `optional`:** `key@major` (`docs@1`). Unknown core keys are an error; unknown plugin keys mean "waiting for a provider".
-- **`provides`:** the key must be namespaced by the plugin (`messaging.whatsapp` is allowed for `whatsapp-assistant` only if no other installed plugin provides it; see §9 Q6). The version is semver, and `types` points at a `.d.ts` that `loom plugin types` makes available to consumers.
+- **`provides`:** either a **well-known interface key** defined by the core (`llm.provider.<name>`, `notify.channel.<name>`, `messaging.<name>`, `payment.<name>`), whose TypeScript interface ships in the SDK and which any plugin may implement, or a key in the plugin's own namespace, `<namespace>.<name>`. Anything else is refused. When two plugins provide the same well-known key, the install review shows the conflict and the admin picks which one is active. The version is semver; for a namespaced key, `types` points at a `.d.ts` that `loom plugin types` makes available to consumers.
 - **`permissions`:** every string parses into a typed `Permission` (§3.5). Unknown or malformed strings are an error, not ignored.
-- **DocTypes** in `doctypes/*.json` must be named `<NAMESPACE> <Name>` (`WA Conversation`), with `module` set to the plugin's title. Fields of DocTypes the plugin doesn't own can't be added in v1, which keeps the namespacing rule simple. Custom fields on core DocTypes are a later addition.
+- **DocTypes** in `doctypes/*.json` must be named `<NAMESPACE> <Name>` (`WA Conversation`), with `module` set to the plugin's title. Fields of DocTypes the plugin doesn't own can't be added in v1, which keeps the namespacing rule simple. Custom fields on other DocTypes are a later addition, and the names they will use, `<namespace>_<field>`, are **reserved now**: a site field, an app field or another plugin's field named with any installed plugin's `<namespace>_` prefix is refused at validation, so adding custom fields later can't collide.
 - **`limits`:** quotas, enforced in P2 (`llm_tokens_per_day`, `http_calls_per_minute`). P1 accepts and stores them.
 
 ### 3.4 Service registry, lifecycle and registration tracking
@@ -195,7 +199,7 @@ The Rhai broker already solves the first point. I'll generalise it into `loom_co
 6. Drop the runtimes.
 7. **Verify**: zero rows in `__plugin_registration` for the plugin and empty in-memory tables. In tests and debug builds a leak is a hard error naming the leaked entries. In release builds it's logged at error level and the entries are force-removed.
 
-**Uninstall** = disable, then (in the changeset) either keep the plugin's DocTypes and data, or delete them: run the down migrations, then drop the DocTypes through the existing `delete_doctype` operation, which is destructive and needs confirmation. Then `kv`, `secrets` and `settings` rows are deleted, and the package versions are kept for audit unless purged.
+**Uninstall** = disable, then (in the changeset) either keep the plugin's DocTypes and data, or delete them: run the down migrations, then drop the DocTypes through the existing `delete_doctype` operation, which is destructive and needs confirmation. Before deleting, the review screen offers an **export** of the plugin's data (its DocTypes' records, settings and KV, never secrets) as a JSON archive, also available as `loom plugin export-data <name>`. Then `kv`, `secrets` and `settings` rows are deleted, and the package versions are kept for audit unless purged.
 
 ### 3.5 Permissions and who a plugin acts as
 
@@ -237,7 +241,7 @@ where `PluginGrant { plugin, version, approved: PermissionSet, service_user: boo
 - **Protected DocTypes** are written by no plugin, ever. That covers `CORE_DOCTYPES`, any DocType with `protected`, and every `__plugin*` and `__*` system table, which aren't DocTypes anyway. Reading `User` and `Role` is allowed with a grant, minus Password fields. The check sits **before** the grant check, so even a wrongly approved `doc:write:User` is refused (acceptance test P1.4).
 - **Through services:** a service call runs in the provider's runtime with the **provider's** grant. In a user context it's also intersected with the same user. Without one, it uses the provider's service user. The caller needs `service:<key>`. Providers act on their own authority, so a provider that exposes "read any invoice" to a caller lends its grant. That risk is documented and goes in the P4 security review. The SDK's provider guide tells providers to check the calling context, which they can read as `ctx.caller` (`{ plugin, user }`).
 - **Phase.** Every invocation carries a `Phase`:
-  - `InTransaction` for `before_insert`, `before_save`, `validate`, `before_submit`, `before_cancel` and migrations;
+  - `InTransaction` for `before_insert`, `before_save`, `validate`, `before_submit`, `before_cancel`, `after_save`, `on_submit`, `on_cancel` and migrations;
   - `Free` for everything else.
 
   In `InTransaction`, the broker rejects `http`, `llm`, `email`, `notify`, `realtime` and `queue.enqueue … { delay }` with `NotAllowedInTransaction`, whose message suggests "enqueue a job or use after_commit". Plain `queue.enqueue` is allowed, because it writes into the same transaction, as Rhai's does today. The phase propagates through service calls, so a provider called from a `before_save` hook also can't make HTTP calls (acceptance test P1.5).
@@ -245,8 +249,11 @@ where `PluginGrant { plugin, version, approved: PermissionSet, service_user: boo
 ### 3.6 Hooks, the hook runner and the outbox
 
 - **One `HookRunner` for everything.** `AppState.hook_runner: Arc<RhaiHookRunner>` becomes `Arc<CompositeHookRunner>`, which owns the Rhai runner and the plugin host. For each event it runs the DocType's Rhai script first, then plugin hooks in activation order, then by registration order within a plugin. Every caller that takes `&dyn HookRunner` (controller, worker, changeset tests, the assistant's tool layer) gets plugin hooks with no further changes. The `.limits()` and loading methods callers use today move to the composite. This is the "change it once" item.
-- **v1 hook events:** `before_insert`, `before_save`, `validate`, `before_submit`, `before_cancel` (in the transaction; the hook may return a patch, as Rhai hooks do), and `after_commit`.
-  - The in-transaction "after write" events (`after_insert`, `on_update`, `on_submit` …) aren't exposed in v1, which keeps the API small. They can be added later, but not changed.
+- **v1 hook events**, all `InTransaction` except the last:
+  - before the write: `before_insert`, `before_save`, `validate`, `before_submit`, `before_cancel`. The hook may return a patch, as Rhai hooks do.
+  - after the write, before the commit: `after_save` (after every insert or update), `on_submit`, `on_cancel`. The document is stored; the hook can write other documents in the same transaction or throw to roll everything back, but its return value is ignored. These map onto the controller's existing `after_save`, `on_submit` and `on_cancel` points.
+  - `after_commit` (`Free`, through the outbox).
+  - `after_insert`, `on_update` and `on_trash` aren't exposed in v1. They can be added later, but not changed.
 - **`after_commit` through the outbox:**
   - The composite runner, at the existing `after_save`, `on_submit`, `on_cancel` and `on_trash` points, writes **one** row to `__plugin_outbox (id, event, doctype, docname, doc jsonb, user, created, delivered_at, attempts)` **in the same transaction**, only if some active plugin has an `after_commit` hook for that DocType.
   - A rollback discards the row, so after_commit never fires for a rolled-back save.
@@ -275,7 +282,7 @@ where `PluginGrant { plugin, version, approved: PermissionSet, service_user: boo
 
   `ctx.queue.handle(name)` registers `<handler> = job:<name>`. `enqueue` options are `{ delay, dedupeKey, retries }`.
 - **Scheduler.** `ctx.scheduler.cron`, `daily` and `every` register schedules in the plugin host. The existing scheduler tick, which runs in every process, becomes `Scheduler::tick(now)`:
-  - for each due app task or plugin schedule it enqueues with `dedupe_key = "sched:<id>:<minute>"`, so N processes still give **one** job;
+  - for each due app task or plugin schedule, in one transaction: `INSERT INTO __scheduler_run (task_id, slot) … ON CONFLICT DO NOTHING`, where `(task_id, slot)` is the primary key and `slot` is the minute; only the process whose insert succeeded enqueues the job, in the same transaction. N processes give **one** job per slot, even after an earlier slot's job has finished (a dedupe key only covers queued and running jobs, so it can't do this). Rows older than 7 days are deleted by the tick;
   - `every` is limited to a resolution of one minute or more.
 
   A `Clock` trait (`SystemClock`, or `TestClock` in tests and Studio) drives the tick, so tests can "move time forward". The hand-written cron matcher stays: it supports what we need, and replacing it is out of scope.
@@ -320,7 +327,7 @@ After the commit, every process's lifecycle manager reconciles: it activates, de
 **Disable** is the one exception to "everything through a changeset" (see §9 Q1). The circuit breaker must be able to disable a plugin immediately, and so must an admin during an incident. So:
 - `SetPluginState { enabled: false }` exists as an operation;
 - there is also a direct `POST /api/plugins/:name/disable` for System Managers, recorded in the audit log;
-- **enabling** always goes through a changeset.
+- **enabling** always goes through a changeset. Re-enabling **the same version with the same permissions** is a lightweight changeset: one `SetPluginState { enabled: true }` operation with no tests to run, whose review screen shows the version, the unchanged permissions and why it was disabled. A different version or new permissions need the full install or upgrade review.
 
 ### 3.9 Core services in P1
 
@@ -331,7 +338,7 @@ After the commit, every process's lifecycle manager reconciles: it activates, de
 | `api@1` | `get, post, put, delete(path, handler, { auth })` | §3.7 |
 | `queue@1` | `handle, enqueue` | §3.7 |
 | `scheduler@1` | `cron, daily, every` | §3.7 |
-| `settings@1` | `ctx.settings.get()` and `ctx.settings.<field>` | Typed from `settings` in the manifest. Stored in `__plugin_settings` as JSON, validated against that DocType's fields. Edited in the desk via the generic form. Read-only to the plugin in v1. |
+| `settings@1` | `ctx.settings.get()` and `ctx.settings.<field>` | Typed from `settings` in the manifest. Stored in `__plugin_settings` as JSON, validated against that DocType's fields. Edited in the desk via the generic form. Read-only to the plugin in v1. Saving settings sends `NOTIFY loom_plugins_changed`, and every process deactivates and reactivates the plugin, so `setup` runs again with the new values. |
 | `secrets@1` | `get(name)` | Needs `secret:<name>`. Stored in `__plugin_secret`, encrypted with AES-256-GCM (`aes-gcm`, MIT/Apache) under a site key `encryption_key` in `site_config.json`, generated by `new-site` or on first use. Set by admins through the CLI or desk, never through plugin code. Values are **never logged**: the plugin's log and error text are scrubbed of every secret value fetched in that invocation, and the Studio call log shows `secrets.get("x") → ●●●●`. |
 | `kv@1` | `get, set, delete, list(prefix)` | `__plugin_kv (plugin, key, value jsonb, expires_at)`. 64 KB per value, 10,000 keys per plugin. Writes join the current transaction when there is one. |
 | `log@1` | `debug, info, warn, error(msg, fields?)` | Structured. Written to `tracing` with `plugin=`, and to a capped ring table `__plugin_log` (the last 10,000 lines per plugin) for the observability page. |
@@ -391,7 +398,10 @@ Tests run **in Loom's QuickJS runtime**, not in Node, so they exercise the real 
 
 1. A refactor with no behaviour change: the broker moves from `script/runtime.rs` to `loom_core::host` (`HostCall`, policy hook), Rhai uses it, and the `wasm/` placeholder and the unused `wasmtime` dependency go.
 2. `Principal` and `PluginGrant` in `RequestContext`, plus `perms::check_for` replacing the direct checks, with tests for both modes and for protected DocTypes.
-3. Queue additions (`run_at`, `dedupe_key`, `owner`, `cancelled`), exactly-once scheduler ticks, `Clock`, and the outbox table and dispatcher.
+3. Queue additions (`run_at`, `dedupe_key`, `owner`, `cancelled`), exactly-once scheduler ticks (`__scheduler_run`), `Clock`, and the outbox table and dispatcher.
+
+**Review stop.** After commit 3, and before commit 4 builds on it, a throwaway `rquickjs` spike checks limits, interrupts, async host calls and dropping a runtime mid-promise. Its results are reported for review.
+
 4. The `loom_plugin` crate: runtime, limits and pool, with sandbox tests (acceptance test 3).
 5. Manifest, permissions parsing and plain-language text, the service registry, lifecycle, and registration tracking with the leak check (acceptance tests 1 and 2).
 6. Core services, then `CompositeHookRunner` and the route mounts (acceptance tests 4, 5 and 7).
@@ -405,16 +415,16 @@ Tests run **in Loom's QuickJS runtime**, not in Node, so they exercise the real 
 
 | Item | Design |
 |---|---|
-| `http@1` | `reqwest` with redirects off. Redirects are followed manually (up to 5), and **each hop** must be an allowlisted domain. **SSRF protection:** a custom `dns::Resolve` resolves the name and refuses the connection if **any** address is loopback, private (RFC 1918), CGNAT, link-local (including `169.254.169.254`), unique-local or multicast, or is IPv4-mapped IPv6 of any of those. It then connects to the vetted IP, so a DNS rebind between check and connect isn't possible. Literal IPs in URLs are refused unless explicitly allowlisted. Timeout 10 s, response cap 5 MB, quotas (`http_calls_per_minute`). Only `https` (with `http://localhost` allowed in dev mode only, see §9 Q5). |
+| `http@1` | `reqwest` with redirects off. Redirects are followed manually (up to 5), and **each hop** must be an allowlisted domain. **SSRF protection:** a custom `dns::Resolve` resolves the name and refuses the connection if **any** address is loopback, private (RFC 1918), CGNAT, link-local (including `169.254.169.254`), unique-local or multicast, or is IPv4-mapped IPv6 of any of those. It then connects to the vetted IP, so a DNS rebind between check and connect isn't possible. Literal IPs in URLs are refused unless explicitly allowlisted. Timeout 10 s, response cap 5 MB, quotas (`http_calls_per_minute`). Only `https`, with no development-mode exception (§9 Q5); tests and Studio use HTTP mocks. |
 | `email@1` | New: SMTP through `lettre`, configured in `site_config.json`. `send` writes an `__email_queue` row in the current transaction, so it's allowed only in `Free` (§3.5). A worker job delivers it with retries. |
-| `notify@1` | `send({ to, channel, title, body, link })`. **Channels are services**: `notify.channel.<name>@1`. The core provides `notify.channel.inapp` (the `Notification` DocType from P1). `plugins/email-channel` (**dogfood 1**) provides `notify.channel.email`: it looks up the user's email, renders a template and calls `ctx.email.send`. |
+| `notify@1` | `send({ to, channel, title, body, link })`. **Channels are services**: `notify.channel.<name>@1`. The core provides `notify.channel.inapp` (the `Notification` DocType from P1). `plugins/email-channel` (**dogfood 1**) provides `notify.channel.email`, a well-known interface key (§3.3): it looks up the user's email, renders a template and calls `ctx.email.send`. |
 | `realtime@1` | `publish(topic, payload)`, where the topic is namespaced to `plugin:<ns>:<topic>`. Subscribers are desk sessions and the plugin's iframe pages. Delivery across processes uses `pg_notify` with payloads over 7 KB passed by reference. |
-| `llm@1` | `run({ instructions, messages, tools, limits, model? })`. **Tools are plugin functions** registered for that call only. The model sees only their schemas, and each tool call is an invocation of the plugin with the **same principal** as the caller (a user context stays a user context). That makes "tools scoped to the current customer" a matter of the tool's code and the user's permissions, not of the prompt (acceptance test P2.5). Per-plugin token quota per day. The provider is the `llm.provider@1` service. `plugins/anthropic` (**dogfood 2**) implements it with `ctx.http.fetch` to `api.anthropic.com` and `secret:anthropic_api_key`. The `LlmProvider` trait moves from `loom_api` to `loom_core`, and the assistant uses whichever `llm.provider` is active. The Rust adapter stays as a fallback until the plugin passes the same replay tests (see §9 Q4). |
+| `llm@1` | `run({ instructions, messages, tools, limits, model? })`. **Tools are plugin functions** registered for that call only. The model sees only their schemas, and each tool call is an invocation of the plugin with the **same principal** as the caller (a user context stays a user context). That makes "tools scoped to the current customer" a matter of the tool's code and the user's permissions, not of the prompt (acceptance test P2.5). Per-plugin token quota per day. Providers implement the well-known interface `llm.provider.<name>@1`. A site setting `llm_provider` picks which one serves `ctx.llm`. `plugins/anthropic` (**dogfood 2**) provides `llm.provider.anthropic` with `ctx.http.fetch` to `api.anthropic.com` and `secret:anthropic_api_key`, and serves `ctx.llm`. The **built-in Rust Anthropic adapter stays** the provider for the in-app assistant and Plugin Studio's agent, so the tools that build plugins don't depend on a plugin. |
 | `ai.tool` | `loom_core::ai` gains a `ToolSource` trait: the static tools, plus the plugin host's registered tools (named `<ns>__<tool>`). `tool_specs()` becomes `tool_specs(ctx)`. The assistant and `loom_mcp` both ask for it per request, and `loom_mcp` sends `notifications/tools/list_changed` on `loom_plugins_changed`. Calls run as the assistant's or MCP's user, intersected with the plugin grant. |
 | Packaging | §5.2 |
 | Upgrades and rollback | `migrations/<version>.ts` exports `up(ctx)` and `down(ctx)`. They run in order from the installed version to the new one in the apply transaction, and in reverse on rollback. Acceptance test P2.2 adds a field in 1.1.0 with an `up` that fills it; rolling back drops that column (confirmed), keeps every 1.0.0 row and value, and reactivates 1.0.0. |
 | Quotas and observability | Counters per plugin per minute in `__plugin_usage` (invocations, errors, CPU ms, peak memory, host calls, HTTP calls, LLM tokens). Quotas are checked in the broker. The desk page `/app/plugins/<name>` shows state, version history, permissions, registrations, logs, errors, usage charts and the circuit-breaker history. |
-| Iframe UI | `ctx.ui.page({ route, title, entry })` and `ctx.ui.widget(...)`. Bundles from `dist/ui/` are served from `/api/plugin-ui/<ns>/<version>/…` with a strict CSP (`default-src 'self'`, no `connect-src` beyond the bridge). The page is embedded as `<iframe sandbox="allow-scripts allow-forms">`, **without** `allow-same-origin`, so it has an opaque origin: no cookies, no access to the desk's DOM or storage. `@loom/plugin-ui` talks to the desk over `postMessage`, with a per-frame `MessageChannel` port handed over at load. The desk validates every message against a schema and performs data calls **as the user ∩ the plugin's grant** through the same `perms::check_for`. Theme: the desk sends its shadcn CSS variables at load and on theme change. The UI kit (React and our shadcn components) is bundled inside the iframe. |
+| Iframe UI | `ctx.ui.page({ route, title, entry })` and `ctx.ui.widget(...)`. Bundles from `dist/ui/` are served from `/api/plugin-ui/<ns>/<version>/…`, preferably on a **separate origin** (site setting `plugin_ui_origin`, for example `https://plugins.<site>`), falling back to the site's own host. A null-origin iframe loading module scripts makes CORS requests, so bundles are served with `Access-Control-Allow-Origin: *`. They are public, versioned files with no credentials, so that leaks nothing. The CSP is strict (`script-src` limited to the plugin UI origin, `connect-src 'none'`, since data goes through the bridge). Inside a null-origin document `'self'` matches nothing useful, so the CSP names the plugin UI origin explicitly, and a browser test loads a page in a null-origin iframe to check the CSP allows the plugin's own scripts and blocks everything else. The page is embedded as `<iframe sandbox="allow-scripts allow-forms">`, **without** `allow-same-origin`, so it has an opaque origin: no cookies, no access to the desk's DOM or storage. `@loom/plugin-ui` talks to the desk over `postMessage`, with a per-frame `MessageChannel` port handed over at load. The desk validates every message against a schema and performs data calls **as the user ∩ the plugin's grant** through the same `perms::check_for`. Theme: the desk sends its shadcn CSS variables at load and on theme change. The UI kit (React and our shadcn components) is bundled inside the iframe. |
 | Trusted slots and field types | Only for plugins a System Manager marks `trusted` (a separate, audited action, never set by a changeset written by the AI). They load as ES modules in the desk, sharing React and `@loom/ui` through an import map. This replaces the upstream `[[pages]]` `import()`, which stays for app pages from disk. Slots: `form.sidebar`, `form.header.actions`, `list.row.actions`, `navbar.right`, plus `ctx.ui.fieldType`. |
 
 ---
@@ -428,7 +438,8 @@ All are system tables (`__*`), never writable by plugins:
 | Table | Holds |
 |---|---|
 | `__plugin` | name, namespace, state (`enabled`/`disabled`), `disabled_reason`, current version, trusted, approved permissions, limits overrides |
-| `__plugin_version` | plugin, version, manifest, package sha256, package bytes, signature, server test report, installed by changeset |
+| `__plugin_version` | plugin, version, manifest, package sha256, signature, server test report, installed by changeset |
+| `__plugin_package` | sha256 (primary key), package bytes. Identical packages are stored once. Packages over **20 MB** are refused at upload |
 | `__plugin_registration` | §3.4 |
 | `__plugin_settings`, `__plugin_secret`, `__plugin_kv` | §3.9 |
 | `__plugin_outbox` | §3.6 |
@@ -451,7 +462,7 @@ A `tar.gz` (`tar` and `flate2`, MIT/Apache) containing:
 
 The package's own SHA-256 is its identity (`PackageRef`). The **optional signature** is ed25519 (`ed25519-dalek`, BSD-3) over the `CHECKSUMS` file. The site keeps trusted publisher keys in `site_config.json`, and the approval screen shows *signed by …* / *unsigned* / *signature invalid* (invalid blocks approval).
 
-Packages are stored in `__plugin_version.package` (bytea). Object storage is a later addition (see §9 Q7).
+Packages are stored in `__plugin_package` (bytea), deduplicated by SHA-256, with a 20 MB cap. Object storage is a later addition.
 
 ---
 
@@ -535,20 +546,18 @@ As in the brief. Notes on design:
 
 ---
 
-## 9. Open questions
+## 9. Decisions on the open questions
 
-Each has the default I'll use if you approve without changes.
-
-1. **Disabling outside changesets.** The brief puts enable, disable and uninstall through changesets. I'd add one exception: an immediate disable for System Managers and the circuit breaker, audited. Enabling stays changeset-only. **Default: yes.**
-2. **`after_commit` and the outbox move into P1** (the brief puts the outbox in P2), because `hooks@1` includes `after_commit`. **Default: yes.**
-3. **Build sandbox.** Subprocess with `unshare -n` and rlimits, or a Docker container with `--network none`? **Default:** subprocess; Docker when `plugin_build.sandbox = "docker"` is set in `site_config.json`.
-4. **LLM dogfooding.** Should the Anthropic plugin become the **default** provider for the assistant once it passes the same replay tests, with the Rust adapter removed in P4? Or should the Rust adapter stay as a built-in fallback? **Default:** the plugin becomes the default in P2 and the Rust adapter is removed in P4. Keeping two adapters would be duplication.
-5. **Outbound `http`.** HTTPS only, except `http://localhost` and private IPs when `developer_mode` is on, for local mocks? **Default:** HTTPS only, **no** dev-mode exception. Studio mocks don't need real sockets.
-6. **Service keys.** Can a plugin provide an un-namespaced key like `messaging.whatsapp` (first provider wins, with a conflict error at install), or must keys be `<namespace>.<name>`? The brief's example uses `messaging.whatsapp`. **Default:** un-namespaced keys allowed, at most one provider per key per site, and a conflict refused at install.
-7. **Package storage.** Database only (bytea) in v1? **Default: yes.**
-8. **Plugin data on uninstall.** The brief says ask the admin. That becomes the `delete_data` flag on `UninstallPlugin`, chosen on the approval screen. **Default:** keep the data.
-9. **Studio's sample data from the real site.** Off by default, with the admin turning it on per session? **Default: yes.**
-10. **The `ctx.docs` naming for Currency.** Strings, matching the HTTP API since Phase 1, with `ctx.decimal` for math. **Default: yes.**
+1. **Disabling outside changesets:** yes. System Managers and the circuit breaker can disable immediately (audited). Re-enabling the same version with the same permissions is a lightweight changeset (§3.8).
+2. **`after_commit` and the outbox in P1:** yes.
+3. **Build sandbox:** a subprocess with `unshare -n` and rlimits; Docker when `plugin_build.sandbox = "docker"`.
+4. **LLM dogfooding:** the built-in Rust Anthropic adapter stays the provider for the assistant and Studio. The Anthropic plugin is the dogfood example and serves `ctx.llm`.
+5. **Outbound `http`:** HTTPS only, no dev-mode exception.
+6. **Service keys:** core-defined well-known interface keys (`llm.provider.<name>`, `notify.channel.<name>`, `messaging.<name>`, `payment.<name>`) that any plugin may implement, with conflicts resolved by the admin at install. Every other key is `<namespace>.<name>`. A site setting picks the default LLM provider.
+7. **Package storage:** the database, with a 20 MB cap and storage deduplicated by SHA-256.
+8. **Uninstall:** keep data by default, and offer an export before deleting.
+9. **Real-site sample data in Studio:** off by default, the admin turns it on per session.
+10. **Currency in `ctx.docs`:** strings, with `ctx.decimal` for math.
 
 ---
 
@@ -560,5 +569,5 @@ As the brief says:
 - Node APIs;
 - importing other plugins' code;
 - custom fields on DocTypes a plugin doesn't own;
-- in-transaction "after write" hook events;
+- `after_insert`, `on_update` and `on_trash` hook events;
 - one process serving several sites (multi-site), which Loom doesn't support yet.
