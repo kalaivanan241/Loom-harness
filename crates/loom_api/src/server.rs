@@ -304,6 +304,7 @@ pub fn build_router(state: AppState, frontend_dir: Option<String>) -> Router {
         .route("/api/studio/:id/run", post(routes::studio::run_code))
         .route("/api/studio/:id/propose", post(routes::studio::propose))
         .route("/api/studio/:id/types", get(routes::studio::types))
+        .route("/api/studio/:id/installed", get(routes::studio::installed))
         .route(
             "/api/studio/proposals/:changeset",
             get(routes::studio::proposal),

@@ -1,5 +1,12 @@
 use serde::Deserialize;
 
+#[derive(Debug, Default, Deserialize)]
+pub struct StudioSiteConfig {
+    pub max_sessions: Option<usize>,
+    pub sample_rows: Option<usize>,
+    pub dry_run_seconds: Option<u64>,
+}
+
 #[derive(Debug, Deserialize)]
 #[allow(dead_code)]
 pub struct SiteConfig {
@@ -41,6 +48,10 @@ pub struct SiteConfig {
     /// limits), `{ "sandbox": "docker", "image": "node:22-bookworm-slim" }`,
     /// or `{ "sandbox": "none" }` (a developer's own machine only).
     pub plugin_build: Option<loom_plugin::studio::build::BuildSandbox>,
+
+    /// Plugin Studio's limits:
+    /// `{ "max_sessions": 3, "sample_rows": 10, "dry_run_seconds": 60 }`.
+    pub plugin_studio: Option<StudioSiteConfig>,
 
     /// Publishers whose signed plugin packages the site trusts:
     /// `[{ "name": "Acme", "key": "<base64 ed25519 public key>" }]`.

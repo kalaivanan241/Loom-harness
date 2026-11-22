@@ -1,9 +1,10 @@
 //! The dry run that goes with a proposal: the built plugin in a fresh
 //! sandbox with the session's kind of sample data, its hooked documents
-//! saved again, then a week on the clock, a day at a time. The report says
-//! what it would have done: documents created, changed and deleted, email,
-//! notifications, HTTP requests (all mocked), failed jobs, logs and the
-//! resources it used.
+//! saved again, then a week on the clock, an hour at a time, within a time
+//! budget. The report says what it would have done: documents created,
+//! changed and deleted, email, notifications, HTTP requests (all mocked),
+//! failed jobs, logs and the resources it used, and how much of the week it
+//! got through.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
@@ -23,10 +24,26 @@ use crate::sandbox::Sandbox;
 pub const DAYS: u32 = 7;
 /// Examples kept of each kind of outcome.
 const EXAMPLES: usize = 10;
+/// Dry-run schemas are `loom_studio_dry_<unix seconds>_<random>`.
+const PREFIX: &str = "loom_studio_dry_";
+/// A dry-run schema this old was left by a process that stopped.
+const STALE_SECS: i64 = 3600;
+
+/// Whether dry-run schema `name` was left behind (`now` in unix seconds).
+pub fn is_stale(name: &str, now: i64) -> bool {
+    name.strip_prefix(PREFIX)
+        .and_then(|rest| rest.split('_').next())
+        .and_then(|t| t.parse::<i64>().ok())
+        .is_some_and(|t| now - t > STALE_SECS)
+}
 
 #[derive(Debug, Clone, Default, Serialize, serde::Deserialize, PartialEq)]
 pub struct DryRunReport {
     pub days: u32,
+    /// Hours of the week it got through (`days * 24` unless it stopped).
+    pub hours: u32,
+    /// Why it stopped before the week was out.
+    pub stopped: Option<String>,
     /// Sample documents saved again, per DocType the plugin hooks.
     pub resaved: BTreeMap<String, usize>,
     /// Saves its hooks refused or failed.
@@ -76,6 +93,18 @@ impl DryRunReport {
         parts.push(plural(self.http_requests, "HTTP call", "HTTP calls"));
         parts.push(plural(self.failed_jobs.len(), "failed job", "failed jobs"));
         self.summary = parts.join(", ");
+        if self.stopped.is_some() {
+            self.summary = format!("in the first {}: {}", span(self.hours), self.summary);
+        }
+    }
+}
+
+/// "2 days 5 h", "7 h".
+fn span(hours: u32) -> String {
+    match (hours / 24, hours % 24) {
+        (0, h) => format!("{h} h"),
+        (d, 0) => format!("{d} day{}", if d == 1 { "" } else { "s" }),
+        (d, h) => format!("{d} day{} {h} h", if d == 1 { "" } else { "s" }),
     }
 }
 
@@ -125,7 +154,7 @@ impl Studio {
         }
         let sb = match Sandbox::create(
             &self.site,
-            "loom_studio_dry",
+            &format!("{PREFIX}{}", chrono::Utc::now().timestamp()),
             self.site_metas().await,
             Some(mocks.clone() as Arc<dyn crate::outbound::Transport>),
             mocks.clone(),
@@ -255,10 +284,27 @@ impl Studio {
             }
         }
 
-        // A week on the clock.
-        for _ in 0..DAYS {
-            match sb.advance("1d").await {
-                Ok(n) => report.jobs_per_day.push(n),
+        // A week on the clock, an hour at a time (so the jobs each hour
+        // makes all run), until the budget runs out.
+        let started = std::time::Instant::now();
+        for hour in 0..DAYS * 24 {
+            if started.elapsed() > self.config.dry_run_budget {
+                let jobs: usize = report.jobs_per_day.iter().sum();
+                report.stopped = Some(format!(
+                    "the dry run's {} s ran out after {} of the week, {jobs} jobs in",
+                    self.config.dry_run_budget.as_secs(),
+                    span(hour)
+                ));
+                break;
+            }
+            match sb.advance("1h").await {
+                Ok(n) => {
+                    if hour % 24 == 0 {
+                        report.jobs_per_day.push(0);
+                    }
+                    *report.jobs_per_day.last_mut().unwrap() += n;
+                    report.hours = hour + 1;
+                }
                 Err(e) => {
                     report.error = Some(format!("moving the clock: {}", e.message));
                     break;
@@ -304,7 +350,7 @@ impl Studio {
         report.email_examples = emails
             .into_iter()
             .take(EXAMPLES)
-            .map(|(to, subject)| json!({ "to": to, "subject": subject }))
+            .map(|(r, subject)| json!({ "to": r["to"], "subject": subject }))
             .collect();
         let notes: Vec<(String, String)> =
             sqlx::query_as("SELECT user_email, subject FROM \"__notification\" ORDER BY id")
@@ -361,4 +407,27 @@ fn mocks_seen(sb: &Sandbox) -> Vec<Value> {
         .into_iter()
         .map(|r| json!({ "method": r.method, "url": r.url.to_string() }))
         .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{is_stale, span};
+
+    #[test]
+    fn spans_and_stale_schemas() {
+        assert_eq!(span(7), "7 h");
+        assert_eq!(span(24), "1 day");
+        assert_eq!(span(53), "2 days 5 h");
+        let now = 1_800_000_000;
+        assert!(is_stale(
+            &format!("loom_studio_dry_{}_abc123", now - 7200),
+            now
+        ));
+        assert!(!is_stale(
+            &format!("loom_studio_dry_{}_abc123", now - 60),
+            now
+        ));
+        assert!(!is_stale("loom_studio_abc123", now));
+        assert!(!is_stale("loom_studio_dry_x_abc", now));
+    }
 }

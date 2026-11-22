@@ -590,3 +590,25 @@ pub async fn types(
         Err(e) => studio_error(e),
     }
 }
+
+/// GET /api/studio/:id/installed: the installed version's sources, when
+/// the session works on an installed plugin (404 otherwise).
+pub async fn installed(
+    State(state): State<AppState>,
+    Extension(ctx): Extension<RequestContext>,
+    Path(id): Path<String>,
+) -> Response {
+    let studio = match studio(&state, &ctx) {
+        Ok(s) => s,
+        Err(r) => return *r,
+    };
+    match studio.installed(&id, &ctx.user).await {
+        Ok(Some(v)) => Json(v).into_response(),
+        Ok(None) => refuse(
+            StatusCode::NOT_FOUND,
+            "This session isn't working on an installed plugin",
+            "NotFound",
+        ),
+        Err(e) => studio_error(e),
+    }
+}

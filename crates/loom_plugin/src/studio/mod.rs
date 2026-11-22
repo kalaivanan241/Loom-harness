@@ -36,6 +36,8 @@ pub struct StudioConfig {
     pub sample_rows: usize,
     /// How builds are isolated.
     pub build: build::BuildSandbox,
+    /// The most a proposal's dry run may take; it reports how far it got.
+    pub dry_run_budget: Duration,
 }
 
 impl Default for StudioConfig {
@@ -45,6 +47,7 @@ impl Default for StudioConfig {
             idle: Duration::from_secs(24 * 3600),
             sample_rows: 10,
             build: build::BuildSandbox::default(),
+            dry_run_budget: Duration::from_secs(60),
         }
     }
 }
@@ -606,6 +609,34 @@ impl Studio {
         .map_err(internal)
     }
 
+    /// The installed version's sources, when session `id` works on an
+    /// installed plugin (for the editor's diff).
+    pub async fn installed(&self, id: &str, user: &str) -> Result<Option<Value>, StudioError> {
+        self.owned(id, user).await?;
+        let plugin: Option<String> =
+            sqlx::query_scalar("SELECT plugin FROM \"__studio_session\" WHERE id = $1")
+                .bind(id)
+                .fetch_one(&self.site)
+                .await
+                .map_err(internal)?;
+        let Some(plugin) = plugin else {
+            return Ok(None);
+        };
+        let version: Option<String> =
+            sqlx::query_scalar("SELECT version FROM \"__plugin\" WHERE name = $1")
+                .bind(&plugin)
+                .fetch_optional(&self.site)
+                .await
+                .map_err(internal)?;
+        let Some(version) = version else {
+            return Ok(None);
+        };
+        let files = workspace::installed_sources(&self.site, &plugin).await?;
+        Ok(Some(
+            json!({ "plugin": plugin, "version": version, "files": files }),
+        ))
+    }
+
     /// Let plugins in session `id` reach `host` for real (a person's
     /// decision, audited).
     pub async fn approve_host(&self, id: &str, user: &str, host: &str) -> Result<(), StudioError> {
@@ -1093,15 +1124,33 @@ impl Studio {
         for (id, user) in &idle {
             self.shut(id, user, "idle_close").await;
         }
+        // Dry runs a stopped process left behind (a dry run takes minutes).
+        let dry: Vec<String> = sqlx::query_scalar(
+            "SELECT nspname::text FROM pg_namespace WHERE nspname LIKE 'loom\\_studio\\_dry\\_%'",
+        )
+        .fetch_all(&self.site)
+        .await
+        .unwrap_or_default();
+        let now = chrono::Utc::now().timestamp();
+        for schema in dry {
+            if dryrun::is_stale(&schema, now) {
+                let _ = sqlx::query(&format!("DROP SCHEMA IF EXISTS \"{schema}\" CASCADE"))
+                    .execute(&self.site)
+                    .await;
+            }
+        }
         idle.len()
     }
 
-    /// Sweep every ten minutes.
+    /// Sweep now, then every ten minutes.
     pub fn spawn_sweeper(self: &Arc<Self>) {
         let studio = Arc::downgrade(self);
         tokio::spawn(async move {
+            let mut first = true;
             loop {
-                tokio::time::sleep(Duration::from_secs(600)).await;
+                if !std::mem::take(&mut first) {
+                    tokio::time::sleep(Duration::from_secs(600)).await;
+                }
                 let Some(s) = studio.upgrade() else { break };
                 let closed = s.sweep().await;
                 if closed > 0 {

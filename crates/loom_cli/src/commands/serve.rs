@@ -247,15 +247,29 @@ pub async fn run(args: ServeArgs) -> anyhow::Result<()> {
         crate::file_watcher::start_watcher(Arc::new(pool.clone()), registry.clone(), rhai.clone());
     }
 
+    let studio_config = {
+        let site = crate::site_config::load_site_config(args.site.as_deref());
+        let limits = site
+            .as_ref()
+            .and_then(|c| c.plugin_studio.as_ref())
+            .map(|s| (s.max_sessions, s.sample_rows, s.dry_run_seconds))
+            .unwrap_or_default();
+        let d = loom_plugin::studio::StudioConfig::default();
+        loom_plugin::studio::StudioConfig {
+            build: site.and_then(|c| c.plugin_build).unwrap_or_default(),
+            max_sessions: limits.0.unwrap_or(d.max_sessions),
+            sample_rows: limits.1.unwrap_or(d.sample_rows),
+            dry_run_budget: limits
+                .2
+                .map(std::time::Duration::from_secs)
+                .unwrap_or(d.dry_run_budget),
+            ..d
+        }
+    };
     let studio = Arc::new(loom_plugin::studio::Studio::new(
         pool.clone(),
         registry.clone(),
-        loom_plugin::studio::StudioConfig {
-            build: crate::site_config::load_site_config(args.site.as_deref())
-                .and_then(|c| c.plugin_build)
-                .unwrap_or_default(),
-            ..Default::default()
-        },
+        studio_config,
     ));
     studio.spawn_sweeper();
     let state = AppState {

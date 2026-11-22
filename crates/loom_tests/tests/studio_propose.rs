@@ -189,6 +189,13 @@ async fn a_tested_covered_plugin_is_proposed_with_its_reports_and_installs_when_
         .as_str()
         .unwrap()
         .ends_with("is overdue"));
+    assert!(
+        dry["email_examples"][0]["to"][0]
+            .as_str()
+            .unwrap()
+            .ends_with("@example.com"),
+        "{dry}"
+    );
     // A reminder recorded for each email, and nothing else touched (the
     // re-saved invoices already have a status, so their hook changes nothing).
     assert_eq!(
