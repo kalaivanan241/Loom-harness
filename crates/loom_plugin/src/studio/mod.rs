@@ -1032,6 +1032,30 @@ impl Studio {
         Ok(value)
     }
 
+    /// The assistant conversation session `id` builds with, if it has one.
+    pub async fn ai_session(&self, id: &str, user: &str) -> Result<Option<String>, StudioError> {
+        self.owned(id, user).await?;
+        sqlx::query_scalar::<_, Option<String>>(
+            "SELECT ai_session FROM \"__studio_session\" WHERE id = $1",
+        )
+        .bind(id)
+        .fetch_one(&self.site)
+        .await
+        .map_err(internal)
+    }
+
+    /// Link session `id` to assistant conversation `ai`.
+    pub async fn set_ai_session(&self, id: &str, user: &str, ai: &str) -> Result<(), StudioError> {
+        self.owned(id, user).await?;
+        sqlx::query("UPDATE \"__studio_session\" SET ai_session = $2 WHERE id = $1")
+            .bind(id)
+            .bind(ai)
+            .execute(&self.site)
+            .await
+            .map_err(internal)?;
+        Ok(())
+    }
+
     /// Session `id`'s audit log, oldest first.
     pub async fn events(&self, id: &str) -> Result<Vec<Value>, StudioError> {
         sqlx::query_scalar(

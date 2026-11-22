@@ -192,6 +192,18 @@ fn tool_defs(tools: Option<&dyn ai::ToolSource>) -> Vec<ToolDef> {
         .collect()
 }
 
+/// Which tools the model gets.
+pub enum Tools {
+    /// The site's tools, and the plugins' (the assistant).
+    Site {
+        script_limits: loom_core::script::ScriptLimits,
+        plugin_tools: Option<std::sync::Arc<dyn ai::ToolSource>>,
+    },
+    /// These and no others (Plugin Studio): the model never gets the
+    /// site's tools.
+    Only(std::sync::Arc<dyn ai::ToolSource>),
+}
+
 /// Process one user message in `session`: loop over model calls and tool
 /// calls until the model ends its turn or a limit is hit. Events go to
 /// `events`; everything is logged in `__ai_message`.
@@ -202,6 +214,32 @@ pub async fn run(
     text: String,
     script_limits: loom_core::script::ScriptLimits,
     plugin_tools: Option<std::sync::Arc<dyn ai::ToolSource>>,
+    events: &UnboundedSender<AgentEvent>,
+) -> Result<(), String> {
+    let tools = Tools::Site {
+        script_limits,
+        plugin_tools,
+    };
+    run_with(
+        assistant,
+        ctx,
+        session,
+        text,
+        system_prompt(ctx),
+        tools,
+        events,
+    )
+    .await
+}
+
+/// `run` with its own system prompt and tools.
+pub async fn run_with(
+    assistant: &Assistant,
+    ctx: &RequestContext,
+    session: &str,
+    text: String,
+    system: String,
+    tools: Tools,
     events: &UnboundedSender<AgentEvent>,
 ) -> Result<(), String> {
     let provider = assistant.provider.clone().ok_or_else(|| {
@@ -222,14 +260,37 @@ pub async fn run(
     append(&pool, session, &user_msg).await.map_err(db)?;
     history.push(user_msg);
 
-    let env = ToolEnv {
-        ctx,
-        limits: script_limits,
-        session: Some(session.to_string()),
-        tools: plugin_tools.clone(),
+    enum Dispatch<'a> {
+        Site(ToolEnv<'a>),
+        Only(std::sync::Arc<dyn ai::ToolSource>),
+    }
+    let (dispatch, tool_defs) = match tools {
+        Tools::Site {
+            script_limits,
+            plugin_tools,
+        } => {
+            let defs = tool_defs(plugin_tools.as_deref());
+            let env = ToolEnv {
+                ctx,
+                limits: script_limits,
+                session: Some(session.to_string()),
+                tools: plugin_tools,
+            };
+            (Dispatch::Site(env), defs)
+        }
+        Tools::Only(source) => {
+            let defs = source
+                .specs()
+                .into_iter()
+                .map(|s| ToolDef {
+                    name: s.name,
+                    description: s.description,
+                    input_schema: s.input_schema,
+                })
+                .collect();
+            (Dispatch::Only(source), defs)
+        }
     };
-    let system = system_prompt(ctx);
-    let tools = tool_defs(plugin_tools.as_deref());
 
     for _ in 0..limits.max_turns_per_message {
         let t = totals(&pool, session).await.map_err(db)?;
@@ -256,7 +317,7 @@ pub async fn run(
         let req = LlmRequest {
             system: system.clone(),
             messages: history.clone(),
-            tools: tools.clone(),
+            tools: tool_defs.clone(),
             max_tokens: limits.max_output_tokens,
         };
         let resp = provider.send(&req, &text_tx).await;
@@ -312,7 +373,18 @@ pub async fn run(
                     json!({ "error": { "code": "limit", "message": format!("tool call limit ({}) reached for this conversation; summarise and stop", limits.max_tool_calls) } }),
                 )
             } else {
-                match ai::call(&env, &name, input).await {
+                let out = match &dispatch {
+                    Dispatch::Site(env) => ai::call(env, &name, input).await,
+                    Dispatch::Only(source) => {
+                        source.call(ctx, &name, input).await.unwrap_or_else(|| {
+                            Err(ai::ToolError::new(
+                                "unknown_tool",
+                                format!("there is no tool named '{name}'"),
+                            ))
+                        })
+                    }
+                };
+                match out {
                     Ok(v) => (true, v),
                     Err(e) => (false, json!({ "error": e })),
                 }

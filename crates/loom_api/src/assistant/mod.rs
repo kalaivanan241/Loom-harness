@@ -4,6 +4,7 @@
 pub mod agent;
 pub mod anthropic;
 pub mod provider;
+pub mod studio;
 
 use std::sync::Arc;
 

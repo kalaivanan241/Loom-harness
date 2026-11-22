@@ -431,3 +431,92 @@ pub async fn run_code(
         Err(e) => studio_error(e),
     }
 }
+
+#[derive(Deserialize)]
+pub struct StudioMessage {
+    content: String,
+}
+
+/// POST /api/studio/:id/messages: a message to the Studio agent, its work
+/// streamed as server-sent events (the assistant's events).
+pub async fn send_message(
+    State(state): State<AppState>,
+    Extension(ctx): Extension<RequestContext>,
+    Path(id): Path<String>,
+    Json(body): Json<StudioMessage>,
+) -> Response {
+    use crate::assistant::agent::AgentEvent;
+    use axum::response::sse::{Event, KeepAlive, Sse};
+    use tokio_stream::StreamExt;
+    let studio = match studio(&state, &ctx) {
+        Ok(s) => s,
+        Err(r) => return *r,
+    };
+    if let Err(e) = studio.owned(&id, &ctx.user).await {
+        return studio_error(e);
+    }
+    if body.content.trim().is_empty() {
+        return refuse(
+            StatusCode::BAD_REQUEST,
+            "The message is empty",
+            "ValidationError",
+        );
+    }
+    if state.assistant.provider.is_none() {
+        let reason = state
+            .assistant
+            .disabled_reason
+            .clone()
+            .unwrap_or_else(|| "The assistant is not configured".into());
+        return refuse(StatusCode::SERVICE_UNAVAILABLE, reason, "Unavailable");
+    }
+    let studio = state.studio.clone().expect("checked by studio()");
+    let (tx, rx) = tokio::sync::mpsc::unbounded_channel::<AgentEvent>();
+    tokio::spawn(async move {
+        if let Err(message) = crate::assistant::studio::message(
+            &state.assistant,
+            studio,
+            &ctx,
+            &id,
+            body.content,
+            &tx,
+        )
+        .await
+        {
+            let _ = tx.send(AgentEvent::Error { message });
+        }
+        let _ = tx.send(AgentEvent::Done);
+    });
+    let stream = tokio_stream::wrappers::UnboundedReceiverStream::new(rx).map(|e| {
+        Ok::<_, std::convert::Infallible>(
+            Event::default().data(serde_json::to_string(&e).unwrap_or_else(|_| "{}".into())),
+        )
+    });
+    Sse::new(stream)
+        .keep_alive(KeepAlive::default())
+        .into_response()
+}
+
+/// GET /api/studio/:id/messages: the conversation with the Studio agent.
+pub async fn messages(
+    State(state): State<AppState>,
+    Extension(ctx): Extension<RequestContext>,
+    Path(id): Path<String>,
+) -> Response {
+    let studio = match studio(&state, &ctx) {
+        Ok(s) => s,
+        Err(r) => return *r,
+    };
+    let ai = match studio.ai_session(&id, &ctx.user).await {
+        Ok(ai) => ai,
+        Err(e) => return studio_error(e),
+    };
+    let messages = match ai {
+        None => Vec::new(),
+        Some(ai) => match crate::assistant::agent::messages(&state.pool, &ai).await {
+            Ok(m) => m,
+            Err(e) => return studio_error(StudioError::Internal(e.to_string())),
+        },
+    };
+    Json(json!({ "messages": messages })).into_response()
+}
