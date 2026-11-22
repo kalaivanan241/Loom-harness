@@ -32,18 +32,51 @@ pub struct TestDb {
     base_url: String,
 }
 
+/// Drop test databases more than an hour old, once per test process.
+/// `Drop` can't always clean up before the process exits, and thousands of
+/// leftover databases fill PostgreSQL's shared memory (its statistics).
+async fn drop_leftovers(admin: &PgPool, now: u64) {
+    static ONCE: tokio::sync::OnceCell<()> = tokio::sync::OnceCell::const_new();
+    ONCE.get_or_init(|| async {
+        let names: Vec<String> = sqlx::query_scalar(
+            "SELECT datname FROM pg_database WHERE datname LIKE 'loom\\_test\\_%'",
+        )
+        .fetch_all(admin)
+        .await
+        .unwrap_or_default();
+        for name in names {
+            let created = name
+                .strip_prefix("loom_test_")
+                .and_then(|rest| rest.split('_').next())
+                .and_then(|t| t.parse::<u64>().ok());
+            if created.is_some_and(|t| t + 3600 < now) {
+                let _ = sqlx::query(&format!("DROP DATABASE IF EXISTS \"{name}\" WITH (FORCE)"))
+                    .execute(admin)
+                    .await;
+            }
+        }
+    })
+    .await;
+}
+
 impl TestDb {
     pub async fn new() -> Self {
         let base_url = std::env::var("TEST_DATABASE_URL")
             .expect("TEST_DATABASE_URL must be set for integration tests");
 
+        // The creation time is in the name, so leftovers can be found.
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_secs();
         let db_name = format!(
-            "loom_test_{}",
+            "loom_test_{now}_{}",
             uuid::Uuid::new_v4().simple().to_string().get(..12).unwrap()
         );
 
         // Connect to the admin database to create our test DB
         let admin_pool = PgPool::connect(&base_url).await.unwrap();
+        drop_leftovers(&admin_pool, now).await;
         sqlx::query(&format!("CREATE DATABASE \"{}\"", db_name))
             .execute(&admin_pool)
             .await
