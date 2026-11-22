@@ -1,0 +1,564 @@
+//! Plugin Studio: sessions where a person (and the Studio agent) builds a
+//! plugin against a preview sandbox, never the real site.
+//!
+//! Each open session has a [`Sandbox`]: a schema with the site's DocTypes
+//! and sample data (generated, or an anonymised copy of real rows when the
+//! admin allows it for the session), fake secrets, mocked HTTP (real calls
+//! only to domains a person approves for the session), and a test clock.
+//! Sessions are capped per site and closed after a day idle. Everything
+//! that happens in one is recorded in `__studio_event`.
+
+pub mod sample;
+
+use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::sync::{Arc, Mutex, RwLock};
+use std::time::Duration;
+
+use loom_core::doctype::meta::Meta;
+use loom_core::doctype::DocTypeRegistry;
+use serde_json::{json, Value};
+use sqlx::PgPool;
+
+use crate::outbound::{Mocks, Network, Request, Response, SystemLookup, Transport};
+use crate::sandbox::Sandbox;
+
+#[derive(Debug, Clone, Copy)]
+pub struct StudioConfig {
+    /// Open sessions per site.
+    pub max_sessions: usize,
+    /// A session idle this long is closed.
+    pub idle: Duration,
+    /// Generated rows per DocType (or copied, when allowed).
+    pub sample_rows: usize,
+}
+
+impl Default for StudioConfig {
+    fn default() -> Self {
+        Self {
+            max_sessions: 3,
+            idle: Duration::from_secs(24 * 3600),
+            sample_rows: 10,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Default)]
+pub struct OpenOptions {
+    pub title: String,
+    /// Copy an anonymised sample of the real site's rows instead of
+    /// generating them (the admin's choice, per session).
+    pub real_sample: bool,
+    /// An installed plugin to work on (a new version of it).
+    pub plugin: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum StudioError {
+    NotFound,
+    /// Someone else's session.
+    Forbidden,
+    /// A rule says no; the message says which.
+    Refused(String),
+    Internal(String),
+}
+
+impl std::fmt::Display for StudioError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            StudioError::NotFound => f.write_str("no such Studio session"),
+            StudioError::Forbidden => f.write_str("this Studio session is someone else's"),
+            StudioError::Refused(m) | StudioError::Internal(m) => f.write_str(m),
+        }
+    }
+}
+
+fn internal(e: impl std::fmt::Display) -> StudioError {
+    StudioError::Internal(e.to_string())
+}
+
+/// Plugins' HTTP in a session: mocked, except to domains a person approved
+/// for it.
+#[derive(Debug)]
+pub struct StudioTransport {
+    pub mocks: Arc<Mocks>,
+    network: Network,
+    approved: RwLock<BTreeSet<String>>,
+}
+
+impl StudioTransport {
+    pub fn new(mocks: Arc<Mocks>, approved: BTreeSet<String>) -> Self {
+        Self {
+            mocks,
+            network: Network::new(Arc::new(SystemLookup)),
+            approved: RwLock::new(approved),
+        }
+    }
+
+    pub fn approve(&self, host: &str) {
+        self.approved
+            .write()
+            .unwrap()
+            .insert(host.to_ascii_lowercase());
+    }
+
+    pub fn approved(&self) -> Vec<String> {
+        self.approved.read().unwrap().iter().cloned().collect()
+    }
+}
+
+#[async_trait::async_trait]
+impl Transport for StudioTransport {
+    async fn send(&self, request: Request) -> Result<Response, String> {
+        let host = request
+            .url
+            .host_str()
+            .unwrap_or_default()
+            .to_ascii_lowercase();
+        let real = self.approved.read().unwrap().contains(&host);
+        match real {
+            true => self.network.send(request).await,
+            false => self.mocks.send(request).await,
+        }
+    }
+}
+
+/// An open Studio session and its sandbox.
+pub struct Session {
+    pub id: String,
+    pub user: String,
+    pub sandbox: Sandbox,
+    pub transport: Arc<StudioTransport>,
+    /// Secret name → the fake value the sandbox holds for it.
+    fake_secrets: Mutex<BTreeMap<String, String>>,
+}
+
+impl std::fmt::Debug for Session {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Session")
+            .field("id", &self.id)
+            .field("user", &self.user)
+            .field("schema", &self.sandbox.schema)
+            .finish()
+    }
+}
+
+impl Session {
+    /// The fake value of `plugin`'s secret `name` in this sandbox, made
+    /// (and stored, encrypted as usual) the first time it's asked for.
+    pub async fn fake_secret(&self, plugin: &str, name: &str) -> Result<String, StudioError> {
+        let existing = self.fake_secrets.lock().unwrap().get(name).cloned();
+        if let Some(v) = existing {
+            return Ok(v);
+        }
+        let value = format!(
+            "fake_{name}_{}",
+            &crate::package::sha256_hex(uuid::Uuid::new_v4().as_bytes())[..16]
+        );
+        crate::secrets::set(&self.sandbox.pool, &self.sandbox.key, plugin, name, &value)
+            .await
+            .map_err(internal)?;
+        self.fake_secrets
+            .lock()
+            .unwrap()
+            .insert(name.to_string(), value.clone());
+        Ok(value)
+    }
+
+    /// Every fake secret value this session holds.
+    pub fn fake_secret_values(&self) -> Vec<String> {
+        self.fake_secrets
+            .lock()
+            .unwrap()
+            .values()
+            .cloned()
+            .collect()
+    }
+
+    /// `text` with every fake secret value replaced by its name, for what
+    /// reaches the agent (a second line of defence: the sandbox only holds
+    /// fakes in the first place).
+    pub fn scrub(&self, text: &str) -> String {
+        let secrets = self.fake_secrets.lock().unwrap();
+        let mut out = text.to_string();
+        for (name, value) in secrets.iter() {
+            out = out.replace(value, &format!("[secret {name}]"));
+        }
+        out
+    }
+}
+
+pub struct Studio {
+    site: PgPool,
+    registry: Arc<DocTypeRegistry>,
+    config: StudioConfig,
+    live: tokio::sync::Mutex<HashMap<String, Arc<Session>>>,
+}
+
+/// Record something that happened in a session.
+pub async fn audit(pool: &PgPool, session: &str, user: &str, kind: &str, detail: Value) {
+    let _ = sqlx::query(
+        "INSERT INTO \"__studio_event\" (session_id, user_email, kind, detail) VALUES ($1, $2, $3, $4)",
+    )
+    .bind(session)
+    .bind(user)
+    .bind(kind)
+    .bind(detail)
+    .execute(pool)
+    .await;
+}
+
+impl std::fmt::Debug for Studio {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Studio")
+            .field("config", &self.config)
+            .finish()
+    }
+}
+
+impl Studio {
+    pub fn new(site: PgPool, registry: Arc<DocTypeRegistry>, config: StudioConfig) -> Self {
+        Self {
+            site,
+            registry,
+            config,
+            live: Default::default(),
+        }
+    }
+
+    pub fn site(&self) -> &PgPool {
+        &self.site
+    }
+
+    pub fn site_registry(&self) -> &Arc<DocTypeRegistry> {
+        &self.registry
+    }
+
+    /// The site's DocTypes, copied into each sandbox.
+    async fn site_metas(&self) -> Vec<Meta> {
+        let mut metas = Vec::new();
+        for name in self.registry.all_doctypes().await {
+            if let Ok(m) = self.registry.get_meta(&name).await {
+                metas.push(m);
+            }
+        }
+        metas
+    }
+
+    /// A new session for `user`, with its sandbox ready.
+    pub async fn open(&self, user: &str, options: OpenOptions) -> Result<String, StudioError> {
+        let open: i64 =
+            sqlx::query_scalar("SELECT COUNT(*) FROM \"__studio_session\" WHERE status = 'open'")
+                .fetch_one(&self.site)
+                .await
+                .map_err(internal)?;
+        if open as usize >= self.config.max_sessions {
+            return Err(StudioError::Refused(format!(
+                "this site has {open} open Studio sessions, the most it allows; close one first"
+            )));
+        }
+        if let Some(p) = &options.plugin {
+            let installed: Option<String> =
+                sqlx::query_scalar("SELECT name FROM \"__plugin\" WHERE name = $1")
+                    .bind(p)
+                    .fetch_optional(&self.site)
+                    .await
+                    .map_err(internal)?;
+            if installed.is_none() {
+                return Err(StudioError::Refused(format!("{p} is not installed")));
+            }
+        }
+        let id = uuid::Uuid::new_v4().simple().to_string();
+        let title = match options.title.trim() {
+            "" => "New plugin".to_string(),
+            t => t.to_string(),
+        };
+        sqlx::query(
+            "INSERT INTO \"__studio_session\" (id, user_email, title, plugin, real_sample) VALUES ($1, $2, $3, $4, $5)",
+        )
+        .bind(&id)
+        .bind(user)
+        .bind(&title)
+        .bind(&options.plugin)
+        .bind(options.real_sample)
+        .execute(&self.site)
+        .await
+        .map_err(internal)?;
+        match self
+            .start(&id, user, options.real_sample, BTreeSet::new())
+            .await
+        {
+            Ok((_, counts)) => {
+                audit(
+                    &self.site,
+                    &id,
+                    user,
+                    "open",
+                    json!({ "title": title, "plugin": options.plugin, "real_sample": options.real_sample, "sample": counts }),
+                )
+                .await;
+                Ok(id)
+            }
+            Err(e) => {
+                let _ = sqlx::query("UPDATE \"__studio_session\" SET status = 'failed', closed = NOW() WHERE id = $1")
+                    .bind(&id)
+                    .execute(&self.site)
+                    .await;
+                Err(e)
+            }
+        }
+    }
+
+    /// Build a session's sandbox and keep it live.
+    async fn start(
+        &self,
+        id: &str,
+        user: &str,
+        real_sample: bool,
+        approved: BTreeSet<String>,
+    ) -> Result<(Arc<Session>, BTreeMap<String, usize>), StudioError> {
+        let mocks = Arc::new(Mocks::default());
+        let transport = Arc::new(StudioTransport::new(mocks.clone(), approved));
+        let sandbox = Sandbox::create(
+            &self.site,
+            "loom_studio",
+            self.site_metas().await,
+            Some(transport.clone()),
+            mocks,
+        )
+        .await
+        .map_err(StudioError::Internal)?;
+        let counts = match real_sample {
+            false => sample::generate(&sandbox, self.config.sample_rows).await,
+            true => {
+                sample::copy_anonymised(
+                    &self.site,
+                    &self.registry,
+                    &sandbox,
+                    self.config.sample_rows,
+                )
+                .await
+            }
+        };
+        let counts = match counts {
+            Ok(c) => c,
+            Err(e) => {
+                sandbox.destroy().await;
+                return Err(StudioError::Internal(format!("sample data: {e}")));
+            }
+        };
+        sqlx::query(
+            "UPDATE \"__studio_session\" SET schema_name = $2, last_active = NOW() WHERE id = $1",
+        )
+        .bind(id)
+        .bind(&sandbox.schema)
+        .execute(&self.site)
+        .await
+        .map_err(internal)?;
+        let session = Arc::new(Session {
+            id: id.to_string(),
+            user: user.to_string(),
+            sandbox,
+            transport,
+            fake_secrets: Mutex::new(BTreeMap::new()),
+        });
+        self.live
+            .lock()
+            .await
+            .insert(id.to_string(), session.clone());
+        Ok((session, counts))
+    }
+
+    /// `user`'s open session `id`, its sandbox rebuilt if this process
+    /// doesn't have it (after a restart): the workspace is kept in the
+    /// database, the sandbox is fresh.
+    pub async fn session(&self, id: &str, user: &str) -> Result<Arc<Session>, StudioError> {
+        type Row = (String, String, Option<String>, bool, Value);
+        let row: Option<Row> = sqlx::query_as(
+            "SELECT user_email, status, schema_name, real_sample, approved_hosts FROM \"__studio_session\" WHERE id = $1",
+        )
+        .bind(id)
+        .fetch_optional(&self.site)
+        .await
+        .map_err(internal)?;
+        let Some((owner, status, schema, real_sample, approved)) = row else {
+            return Err(StudioError::NotFound);
+        };
+        if owner != user {
+            return Err(StudioError::Forbidden);
+        }
+        if status != "open" {
+            return Err(StudioError::Refused(format!(
+                "this Studio session is {status}"
+            )));
+        }
+        let _ = sqlx::query("UPDATE \"__studio_session\" SET last_active = NOW() WHERE id = $1")
+            .bind(id)
+            .execute(&self.site)
+            .await;
+        if let Some(s) = self.live.lock().await.get(id) {
+            return Ok(s.clone());
+        }
+        if let Some(old) = schema {
+            let _ = sqlx::query(&format!(
+                "DROP SCHEMA IF EXISTS \"{}\" CASCADE",
+                old.replace('"', "")
+            ))
+            .execute(&self.site)
+            .await;
+        }
+        let approved: BTreeSet<String> = approved
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|v| v.as_str().map(String::from))
+            .collect();
+        let (session, counts) = self.start(id, &owner, real_sample, approved).await?;
+        audit(&self.site, id, user, "restore", json!({ "sample": counts })).await;
+        Ok(session)
+    }
+
+    /// Close `user`'s session `id`: its sandbox is dropped; its files and
+    /// audit log are kept.
+    pub async fn close(&self, id: &str, user: &str) -> Result<(), StudioError> {
+        let owner: Option<String> =
+            sqlx::query_scalar("SELECT user_email FROM \"__studio_session\" WHERE id = $1")
+                .bind(id)
+                .fetch_optional(&self.site)
+                .await
+                .map_err(internal)?;
+        match owner {
+            None => return Err(StudioError::NotFound),
+            Some(o) if o != user => return Err(StudioError::Forbidden),
+            Some(_) => {}
+        }
+        self.shut(id, user, "close").await;
+        Ok(())
+    }
+
+    async fn shut(&self, id: &str, user: &str, why: &str) {
+        let live = self.live.lock().await.remove(id);
+        let schema = match live {
+            Some(s) => {
+                let schema = s.sandbox.schema.clone();
+                match Arc::try_unwrap(s) {
+                    Ok(session) => session.sandbox.destroy().await,
+                    // Still in use: drop the schema; the pool goes with the last user.
+                    Err(_) => {
+                        let _ = sqlx::query(&format!("DROP SCHEMA IF EXISTS \"{schema}\" CASCADE"))
+                            .execute(&self.site)
+                            .await;
+                    }
+                }
+                Some(schema)
+            }
+            None => None,
+        };
+        let stored: Option<String> = sqlx::query_scalar(
+            "UPDATE \"__studio_session\" SET status = 'closed', closed = NOW() WHERE id = $1 AND status = 'open' RETURNING schema_name",
+        )
+        .bind(id)
+        .fetch_optional(&self.site)
+        .await
+        .ok()
+        .flatten();
+        if let Some(old) = stored.filter(|s| Some(s) != schema.as_ref()) {
+            let _ = sqlx::query(&format!(
+                "DROP SCHEMA IF EXISTS \"{}\" CASCADE",
+                old.replace('"', "")
+            ))
+            .execute(&self.site)
+            .await;
+        }
+        audit(&self.site, id, user, why, json!({})).await;
+    }
+
+    /// `user`'s sessions, newest first.
+    pub async fn list(&self, user: &str) -> Result<Vec<Value>, StudioError> {
+        sqlx::query_scalar(
+            "SELECT jsonb_build_object('id', id, 'title', title, 'status', status, 'plugin', plugin, \
+             'real_sample', real_sample, 'created', created, 'last_active', last_active) \
+             FROM \"__studio_session\" WHERE user_email = $1 ORDER BY created DESC LIMIT 50",
+        )
+        .bind(user)
+        .fetch_all(&self.site)
+        .await
+        .map_err(internal)
+    }
+
+    /// Let plugins in session `id` reach `host` for real (a person's
+    /// decision, audited).
+    pub async fn approve_host(&self, id: &str, user: &str, host: &str) -> Result<(), StudioError> {
+        let host = host.trim().to_ascii_lowercase();
+        let ok = !host.is_empty()
+            && host.len() <= 253
+            && host.contains('.')
+            && host
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b == b'.' || b == b'-');
+        if !ok {
+            return Err(StudioError::Refused(format!(
+                "'{host}' is not a domain name"
+            )));
+        }
+        let session = self.session(id, user).await?;
+        session.transport.approve(&host);
+        sqlx::query("UPDATE \"__studio_session\" SET approved_hosts = $2 WHERE id = $1")
+            .bind(id)
+            .bind(json!(session.transport.approved()))
+            .execute(&self.site)
+            .await
+            .map_err(internal)?;
+        audit(
+            &self.site,
+            id,
+            user,
+            "http_approved",
+            json!({ "host": host }),
+        )
+        .await;
+        Ok(())
+    }
+
+    /// Session `id`'s audit log, oldest first.
+    pub async fn events(&self, id: &str) -> Result<Vec<Value>, StudioError> {
+        sqlx::query_scalar(
+            "SELECT jsonb_build_object('id', id, 'kind', kind, 'user', user_email, 'detail', detail, 'created', created) \
+             FROM \"__studio_event\" WHERE session_id = $1 ORDER BY id",
+        )
+        .bind(id)
+        .fetch_all(&self.site)
+        .await
+        .map_err(internal)
+    }
+
+    /// Close sessions idle longer than the limit. Returns how many.
+    pub async fn sweep(&self) -> usize {
+        let idle: Vec<(String, String)> = sqlx::query_as(
+            "SELECT id, user_email FROM \"__studio_session\" WHERE status = 'open' \
+             AND last_active < NOW() - make_interval(secs => $1)",
+        )
+        .bind(self.config.idle.as_secs_f64())
+        .fetch_all(&self.site)
+        .await
+        .unwrap_or_default();
+        for (id, user) in &idle {
+            self.shut(id, user, "idle_close").await;
+        }
+        idle.len()
+    }
+
+    /// Sweep every ten minutes.
+    pub fn spawn_sweeper(self: &Arc<Self>) {
+        let studio = Arc::downgrade(self);
+        tokio::spawn(async move {
+            loop {
+                tokio::time::sleep(Duration::from_secs(600)).await;
+                let Some(s) = studio.upgrade() else { break };
+                let closed = s.sweep().await;
+                if closed > 0 {
+                    tracing::info!("closed {closed} idle Studio session(s)");
+                }
+            }
+        });
+    }
+}

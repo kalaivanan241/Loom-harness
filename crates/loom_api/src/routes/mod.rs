@@ -12,6 +12,7 @@ pub mod plugin_ui;
 pub mod plugins_admin;
 pub mod resource;
 pub mod settings;
+pub mod studio;
 pub mod upload;
 
 use axum::{http::StatusCode, Json};

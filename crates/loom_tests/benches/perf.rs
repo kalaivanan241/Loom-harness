@@ -218,6 +218,7 @@ async fn main() {
         realtime: RealtimeHub::new(),
         cache: AppCache::new(),
         assistant: Arc::new(Assistant::disabled("benchmarks")),
+        studio: None,
     };
     let app = build_router(state, None);
 

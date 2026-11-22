@@ -40,6 +40,8 @@ pub struct AppState {
     pub realtime: RealtimeHub,
     pub cache: AppCache,
     pub assistant: Arc<crate::assistant::Assistant>,
+    /// Plugin Studio; `None` where it isn't set up.
+    pub studio: Option<Arc<loom_plugin::studio::Studio>>,
 }
 
 /// Reload DocTypes and scripts when another process applies or rolls back
@@ -275,6 +277,17 @@ pub fn build_router(state: AppState, frontend_dir: Option<String>) -> Router {
         // Plugin administration (System Managers)
         .route("/api/plugins", get(routes::plugins_admin::list))
         .route("/api/plugins/ui", get(routes::plugin_ui::list))
+        // Plugin Studio
+        .route(
+            "/api/studio/sessions",
+            get(routes::studio::list).post(routes::studio::open),
+        )
+        .route(
+            "/api/studio/:id",
+            get(routes::studio::get).delete(routes::studio::close),
+        )
+        .route("/api/studio/:id/http", post(routes::studio::approve_host))
+        .route("/api/studio/:id/events", get(routes::studio::events))
         .route("/api/plugins/:name/bridge", post(routes::plugin_ui::bridge))
         .route(
             "/api/plugins/:name/navigated",

@@ -247,6 +247,12 @@ pub async fn run(args: ServeArgs) -> anyhow::Result<()> {
         crate::file_watcher::start_watcher(Arc::new(pool.clone()), registry.clone(), rhai.clone());
     }
 
+    let studio = Arc::new(loom_plugin::studio::Studio::new(
+        pool.clone(),
+        registry.clone(),
+        Default::default(),
+    ));
+    studio.spawn_sweeper();
     let state = AppState {
         pool,
         registry,
@@ -264,6 +270,7 @@ pub async fn run(args: ServeArgs) -> anyhow::Result<()> {
             a.developer_mode = config.and_then(|c| c.developer_mode).unwrap_or(false);
             a
         }),
+        studio: Some(studio),
     };
     if let Some(reason) = &state.assistant.disabled_reason {
         tracing::info!("Assistant disabled: {}", reason);

@@ -38,6 +38,7 @@ async fn build_test_app(db: &TestDb, registry: Arc<DocTypeRegistry>) -> axum::Ro
         realtime: RealtimeHub::new(),
         cache: AppCache::new(),
         assistant: std::sync::Arc::new(loom_api::assistant::Assistant::disabled("tests")),
+        studio: None,
     };
     build_router(state, None)
 }

@@ -361,6 +361,38 @@ pub async fn migrate_system_tables(pool: &PgPool) -> LoomResult<()> {
             data JSONB NOT NULL,
             created TIMESTAMPTZ NOT NULL DEFAULT NOW()
         )",
+        // Plugin Studio: sessions (each with a sandbox schema while open),
+        // their workspace files, and everything that happened in them.
+        "CREATE TABLE IF NOT EXISTS \"__studio_session\" (
+            id VARCHAR(32) PRIMARY KEY,
+            user_email VARCHAR(140) NOT NULL,
+            title TEXT NOT NULL DEFAULT '',
+            status VARCHAR(10) NOT NULL DEFAULT 'open',
+            schema_name VARCHAR(64),
+            plugin VARCHAR(64),
+            real_sample BOOLEAN NOT NULL DEFAULT FALSE,
+            approved_hosts JSONB NOT NULL DEFAULT '[]',
+            ai_session VARCHAR(32),
+            created TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+            last_active TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+            closed TIMESTAMPTZ
+        )",
+        "CREATE TABLE IF NOT EXISTS \"__studio_file\" (
+            session_id VARCHAR(32) NOT NULL,
+            path VARCHAR(255) NOT NULL,
+            content TEXT NOT NULL,
+            modified TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+            PRIMARY KEY (session_id, path)
+        )",
+        "CREATE TABLE IF NOT EXISTS \"__studio_event\" (
+            id BIGSERIAL PRIMARY KEY,
+            session_id VARCHAR(32) NOT NULL,
+            user_email VARCHAR(140) NOT NULL,
+            kind VARCHAR(40) NOT NULL,
+            detail JSONB NOT NULL DEFAULT '{}',
+            created TIMESTAMPTZ NOT NULL DEFAULT NOW()
+        )",
+        "CREATE INDEX IF NOT EXISTS idx_studio_event_session ON \"__studio_event\" (session_id, id)",
         // What each plugin used, per minute (observability, quotas).
         "CREATE TABLE IF NOT EXISTS \"__plugin_usage\" (
             plugin VARCHAR(64) NOT NULL,

@@ -13,26 +13,22 @@ use std::time::{Duration, Instant};
 use loom_core::context::RequestContext;
 use loom_core::doctype::controller::{self, HookRunner};
 use loom_core::doctype::crud::ListArgs;
-use loom_core::doctype::hook_runner::RhaiHookRunner;
 use loom_core::doctype::hooks::HookEvent;
 use loom_core::doctype::meta::Meta;
-use loom_core::doctype::DocTypeRegistry;
 use loom_core::error::LoomError;
-use loom_queue::{outbox, Scheduler, TestClock, Worker};
+use loom_queue::outbox;
 use serde::Serialize;
 use serde_json::{json, Map, Value};
 use sqlx::PgPool;
 
 use crate::error::{HostError, PluginError};
-use crate::hook_runner::CompositeHookRunner;
-use crate::jobs::PluginJobs;
 use crate::limits::{InvocationLimits, RuntimeLimits};
-use crate::manager::{InstallRequest, ManagerConfig, PluginManager};
+use crate::manager::InstallRequest;
 use crate::manifest::ValidManifest;
-use crate::pool::{Event, Invocation, Lane, PluginHost, PoolConfig};
+use crate::pool::{Event, Invocation, Lane, PoolConfig};
 use crate::registry::{ActivePlugin, Kind};
 use crate::runtime::{Bindings, HostRequest, PluginSpec};
-use crate::secrets::SecretKey;
+use crate::sandbox::Sandbox;
 use crate::serve::{self, CallEnv, Conn, Phase};
 
 const TEST_RUNTIME: &str = include_str!("../../../packages/plugin-test/runtime.js");
@@ -104,86 +100,23 @@ impl Report {
 
 /// Run `suite` in a temporary schema of `site`'s database.
 pub async fn run(site: &PgPool, suite: Suite) -> Result<Report, String> {
-    let schema = format!(
-        "loom_plugin_test_{}",
-        crate::package::sha256_hex(&rand_bytes())[..12].to_owned()
-    );
-    sqlx::query(&format!("CREATE SCHEMA \"{schema}\""))
-        .execute(site)
-        .await
-        .map_err(|e| format!("can't create a schema for the tests: {e}"))?;
-    let options = (*site.connect_options())
-        .clone()
-        .options([("search_path", schema.as_str())]);
-    let out = match sqlx::postgres::PgPoolOptions::new()
-        .max_connections(8)
-        .connect_with(options)
-        .await
-    {
-        Ok(pool) => {
-            let out = run_in(&pool, suite).await;
-            pool.close().await;
-            out
-        }
-        Err(e) => Err(e.to_string()),
-    };
-    let _ = sqlx::query(&format!("DROP SCHEMA \"{schema}\" CASCADE"))
-        .execute(site)
-        .await;
-    out
-}
-
-fn rand_bytes() -> [u8; 16] {
-    use rand::RngCore;
-    let mut b = [0u8; 16];
-    rand::thread_rng().fill_bytes(&mut b);
-    b
-}
-
-async fn run_in(pool: &PgPool, suite: Suite) -> Result<Report, String> {
-    let e = |e: LoomError| e.to_string();
-    loom_core::db::migrate::migrate_system_tables(pool)
-        .await
-        .map_err(e)?;
-    let registry = Arc::new(DocTypeRegistry::new());
-    registry.register(Meta::doctype_meta()).await;
     let mut metas = suite.site_doctypes.clone();
     let own: Vec<&Meta> = suite
         .doctypes
         .iter()
         .chain(suite.providers.iter().flat_map(|p| &p.doctypes))
         .collect();
-    metas.retain(|m| !own.iter().any(|o| o.name == m.name) && m.name != "DocType");
+    metas.retain(|m| !own.iter().any(|o| o.name == m.name));
     metas.extend(own.into_iter().cloned());
-    for meta in &metas {
-        loom_core::db::migrate::migrate_doctype(pool, meta)
-            .await
-            .map_err(e)?;
-        registry.register(meta.clone()).await;
-    }
-
-    let host = Arc::new(PluginHost::new(Default::default()).map_err(|e| e.to_string())?);
-    let key = Arc::new(SecretKey::generate().0);
     let mocks = Arc::new(crate::outbound::Mocks::default());
-    let config = ManagerConfig {
-        http: mocks.clone(),
-        record: true,
-        secret_key: Some(key.clone()),
-        drain: Duration::from_secs(1),
-        ..ManagerConfig::default()
-    };
-    let manager = PluginManager::new(host.clone(), pool.clone(), config);
-    let base = RequestContext::system(pool.clone(), registry.clone());
-    let rhai = RhaiHookRunner::new(
-        Arc::new(loom_core::script::create_engine()),
-        loom_core::script::ScriptCache::new(),
-    );
-    let hooks = Arc::new(CompositeHookRunner::new(
-        Arc::new(rhai),
-        manager.registry().clone(),
-    ));
-    manager.set_event_context(hooks.clone(), base.clone());
+    let sandbox = Sandbox::create(site, "loom_plugin_test", metas, None, mocks).await?;
+    let out = run_in(&sandbox, suite).await;
+    sandbox.destroy().await;
+    out
+}
 
+async fn run_in(sb: &Sandbox, suite: Suite) -> Result<Report, String> {
+    let manager = &sb.manager;
     for p in &suite.providers {
         let request = InstallRequest {
             manifest: p.manifest.clone(),
@@ -239,7 +172,7 @@ async fn run_in(pool: &PgPool, suite: Suite) -> Result<Report, String> {
             ("@loom/plugin-test/runner".into(), TEST_RUNNER.into()),
         ],
     };
-    let tests = host.pool(
+    let tests = sb.host.pool(
         spec,
         PoolConfig {
             interactive: 1,
@@ -250,30 +183,9 @@ async fn run_in(pool: &PgPool, suite: Suite) -> Result<Report, String> {
         return Ok(Report::failed(format!("the test bundle didn't load: {e}")));
     }
 
-    let jobs = Arc::new(PluginJobs::new(
-        manager.registry().clone(),
-        hooks.clone(),
-        base.clone(),
-    ));
-    let clock = Arc::new(TestClock::at(chrono::Utc::now()));
-    let mut scheduler = Scheduler::new(Arc::new(pool.clone())).with_clock(clock.clone());
-    scheduler.add_source(jobs.clone());
-    let worker = Worker::new(Arc::new(pool.clone()), registry.clone(), "default")
-        .with_hooks(hooks.clone(), Default::default())
-        .with_external(jobs.clone());
     let t = Harness {
-        pool: pool.clone(),
-        registry: registry.clone(),
+        sb,
         plugin: plugin.clone(),
-        manager: &manager,
-        hooks: hooks.clone(),
-        jobs,
-        scheduler,
-        worker,
-        clock,
-        key,
-        mocks,
-        tables: metas.iter().map(|m| m.name.clone()).collect(),
     };
 
     let mut outcomes = Vec::new();
@@ -384,19 +296,8 @@ impl Bindings for TestBindings {
 }
 
 struct Harness<'a> {
-    pool: PgPool,
-    registry: Arc<DocTypeRegistry>,
+    sb: &'a Sandbox,
     plugin: Arc<ActivePlugin>,
-    manager: &'a PluginManager,
-    hooks: Arc<CompositeHookRunner>,
-    jobs: Arc<PluginJobs>,
-    scheduler: Scheduler,
-    worker: Worker,
-    clock: Arc<TestClock>,
-    key: Arc<SecretKey>,
-    mocks: Arc<crate::outbound::Mocks>,
-    /// DocType tables, emptied between tests.
-    tables: Vec<String>,
 }
 
 impl Harness<'_> {
@@ -424,6 +325,7 @@ impl Harness<'_> {
     /// Each test starts from empty tables, no secrets, no jobs.
     async fn reset(&self) -> sqlx::Result<()> {
         let mut tables: Vec<String> = self
+            .sb
             .tables
             .iter()
             .map(|t| loom_core::ident::quote_ident(&loom_core::doctype::doctype_table_name(t)))
@@ -443,9 +345,9 @@ impl Harness<'_> {
             tables.push(format!("\"{system}\""));
         }
         sqlx::query(&format!("TRUNCATE {}", tables.join(", ")))
-            .execute(&self.pool)
+            .execute(&self.sb.pool)
             .await?;
-        self.mocks.clear();
+        self.sb.mocks.clear();
         Ok(())
     }
 
@@ -469,15 +371,15 @@ impl Harness<'_> {
             )
             .bind(&user)
             .bind(json!(roles))
-            .execute(&self.pool)
+            .execute(&self.sb.pool)
             .await;
         }
         RequestContext::new(
             user,
             roles,
             "test".into(),
-            self.pool.clone(),
-            self.registry.clone(),
+            self.sb.pool.clone(),
+            self.sb.registry.clone(),
         )
     }
 
@@ -494,7 +396,7 @@ impl Harness<'_> {
         let arg = |i: usize| r.args.get(i).cloned().unwrap_or(Value::Null);
         let text = |i: usize| arg(i).as_str().map(String::from).unwrap_or_default();
         let meta = |name: String| async move {
-            self.registry.get_meta(&name).await.map_err(|_| {
+            self.sb.registry.get_meta(&name).await.map_err(|_| {
                 HostError::new(
                     "NotFound",
                     format!("DocType {name} doesn't exist in the test site"),
@@ -507,14 +409,14 @@ impl Harness<'_> {
                 let ctx = self.person(&arg(0)).await;
                 let mut doc = arg(1);
                 let meta = meta(doc["doctype"].as_str().unwrap_or_default().to_string()).await?;
-                controller::insert(&ctx, &meta, &mut doc, self.hooks.as_ref())
+                controller::insert(&ctx, &meta, &mut doc, self.sb.hooks.as_ref())
                     .await
                     .map_err(error)
             }
             "list" => {
                 let meta = meta(text(0)).await?;
                 let opts = arg(1);
-                let admin = RequestContext::system(self.pool.clone(), self.registry.clone());
+                let admin = RequestContext::system(self.sb.pool.clone(), self.sb.registry.clone());
                 let args = ListArgs {
                     filters: opts.get("filters"),
                     fields: None,
@@ -537,11 +439,13 @@ impl Harness<'_> {
                     d.entry("doctype").or_insert(json!(doctype));
                 }
                 let mut tx = self
+                    .sb
                     .pool
                     .begin()
                     .await
                     .map_err(|e| HostError::new("Error", e.to_string()))?;
                 let out = self
+                    .sb
                     .hooks
                     .run_hook(event, &doctype, &mut doc, &ctx, &mut tx)
                     .await;
@@ -551,23 +455,28 @@ impl Harness<'_> {
             "request" => self.request(&arg(0), &text(1), &text(2), &arg(3)).await,
             "runJob" => {
                 let name = text(0);
-                let handler = self.manager.registry().job(plugin, &name).ok_or_else(|| {
-                    HostError::new("NotFound", format!("no ctx.queue.handle(\"{name}\")"))
-                })?;
+                let handler = self
+                    .sb
+                    .manager
+                    .registry()
+                    .job(plugin, &name)
+                    .ok_or_else(|| {
+                        HostError::new("NotFound", format!("no ctx.queue.handle(\"{name}\")"))
+                    })?;
                 let ctx = serve::service_user(
-                    &RequestContext::system(self.pool.clone(), self.registry.clone()),
+                    &RequestContext::system(self.sb.pool.clone(), self.sb.registry.clone()),
                     &self.plugin,
                 );
                 let env = CallEnv::new(
                     ctx,
-                    self.hooks.as_ref(),
+                    self.sb.hooks.as_ref(),
                     Phase::Free,
                     self.plugin.clone(),
-                    self.manager.registry(),
+                    self.sb.manager.registry(),
                 );
                 let args = vec![arg(1), json!({ "jobId": 0, "attempt": 1 })];
                 let inv = Invocation::new(handler.id, args, Phase::Free.limits(Lane::Background));
-                serve::invoke(&mut Conn::Pool(&self.pool), &env, Lane::Background, inv)
+                serve::invoke(&mut Conn::Pool(&self.sb.pool), &env, Lane::Background, inv)
                     .await
                     .map(|_| Value::Null)
                     .map_err(|e| HostError::new("JobFailed", e.to_string()))
@@ -579,7 +488,7 @@ impl Harness<'_> {
                         .as_str()
                         .map(String::from)
                         .unwrap_or_else(|| value.to_string());
-                    crate::secrets::set(&self.pool, &self.key, plugin, &name, &value)
+                    crate::secrets::set(&self.sb.pool, &self.sb.key, plugin, &name, &value)
                         .await
                         .map_err(|e| HostError::new("Error", e.to_string()))?;
                 }
@@ -593,8 +502,8 @@ impl Harness<'_> {
                     false => format!("{}__{name}", self.plugin.manifest.namespace()),
                 };
                 let tools = crate::tools::PluginTools::new(
-                    self.manager.registry().clone(),
-                    self.hooks.clone(),
+                    self.sb.manager.registry().clone(),
+                    self.sb.hooks.clone(),
                 );
                 match loom_core::ai::ToolSource::call(&tools, &ctx, &full, arg(2)).await {
                     None => Err(HostError::new("NotFound", format!("no tool {full}"))),
@@ -613,7 +522,7 @@ impl Harness<'_> {
                 // As another plugin would: the provider's own grant, as this person.
                 let ctx = self.person(&arg(0)).await;
                 let key = text(1);
-                if self.manager.registry().provider_of(&key).as_deref() != Some(plugin) {
+                if self.sb.manager.registry().provider_of(&key).as_deref() != Some(plugin) {
                     return Err(HostError::new(
                         "NotFound",
                         format!("this plugin doesn't provide {key}"),
@@ -621,14 +530,14 @@ impl Harness<'_> {
                 }
                 let env = CallEnv::new(
                     ctx,
-                    self.hooks.as_ref(),
+                    self.sb.hooks.as_ref(),
                     Phase::Free,
                     self.plugin.clone(),
-                    self.manager.registry(),
+                    self.sb.manager.registry(),
                 );
                 let args = arg(3).as_array().cloned().unwrap_or_default();
                 serve::run_service(
-                    &mut Conn::Pool(&self.pool),
+                    &mut Conn::Pool(&self.sb.pool),
                     &env,
                     &key,
                     &text(2),
@@ -650,7 +559,7 @@ impl Harness<'_> {
                      WHERE plugin = $1 ORDER BY id",
                 )
                 .bind(plugin)
-                .fetch_all(&self.pool)
+                .fetch_all(&self.sb.pool)
                 .await
                 .map_err(|e| HostError::new("Error", e.to_string()))?;
                 Ok(rows
@@ -666,7 +575,7 @@ impl Harness<'_> {
                 let rows: Vec<Row> = sqlx::query_as(
                     "SELECT user_email, subject, message, link FROM \"__notification\" ORDER BY id",
                 )
-                .fetch_all(&self.pool)
+                .fetch_all(&self.sb.pool)
                 .await
                 .map_err(|e| HostError::new("Error", e.to_string()))?;
                 Ok(rows
@@ -680,10 +589,11 @@ impl Harness<'_> {
                     one => vec![one],
                 };
                 let responses = list.into_iter().map(mock_response).collect();
-                self.mocks.set(&text(0), responses);
+                self.sb.mocks.set(&text(0), responses);
                 Ok(Value::Null)
             }
             "httpRequests" => Ok(self
+                .sb
                 .mocks
                 .seen()
                 .into_iter()
@@ -737,7 +647,8 @@ impl Harness<'_> {
             })
             .collect();
         let namespace = self.plugin.manifest.namespace();
-        let Some((route, params)) = self.manager.registry().route(namespace, &method, &path) else {
+        let Some((route, params)) = self.sb.manager.registry().route(namespace, &method, &path)
+        else {
             return Ok(
                 json!({ "status": 404, "headers": {}, "body": { "error": "No such plugin route" } }),
             );
@@ -784,29 +695,30 @@ impl Harness<'_> {
         let ctx = match &person {
             Some(p) => serve::acting_for(p, &self.plugin),
             None => serve::service_user(
-                &RequestContext::system(self.pool.clone(), self.registry.clone()),
+                &RequestContext::system(self.sb.pool.clone(), self.sb.registry.clone()),
                 &self.plugin,
             ),
         };
         let env = CallEnv::new(
             ctx,
-            self.hooks.as_ref(),
+            self.sb.hooks.as_ref(),
             Phase::Free,
             self.plugin.clone(),
-            self.manager.registry(),
+            self.sb.manager.registry(),
         );
         let inv = Invocation::new(
             route.handler.id,
             vec![req],
             Phase::Free.limits(Lane::Interactive),
         );
-        let out =
-            match serve::invoke(&mut Conn::Pool(&self.pool), &env, Lane::Interactive, inv).await {
-                Ok(v) => crate::http::response(v),
-                Err(e) => crate::http::response(
-                    json!({ "status": 500, "body": { "error": e.to_string() } }),
-                ),
-            };
+        let out = match serve::invoke(&mut Conn::Pool(&self.sb.pool), &env, Lane::Interactive, inv)
+            .await
+        {
+            Ok(v) => crate::http::response(v),
+            Err(e) => {
+                crate::http::response(json!({ "status": 500, "body": { "error": e.to_string() } }))
+            }
+        };
         let mut headers: Map<String, Value> = out
             .headers
             .into_iter()
@@ -832,24 +744,26 @@ impl Harness<'_> {
         let mut left = by;
         while left > chrono::Duration::zero() {
             let step = left.min(chrono::Duration::minutes(1));
-            self.clock.advance(step);
+            self.sb.clock.advance(step);
             left -= step;
-            self.scheduler
+            self.sb
+                .scheduler
                 .tick()
                 .await
                 .map_err(|e| fail(e.to_string()))?;
         }
         sqlx::query("UPDATE \"__job_queue\" SET run_at = run_at - make_interval(secs => $1) WHERE status = 'queued'")
             .bind(by.num_seconds() as f64)
-            .execute(&self.pool)
+            .execute(&self.sb.pool)
             .await
             .map_err(|e| fail(e.to_string()))?;
         let mut ran = 0;
         for _ in 0..1000 {
-            outbox::dispatch_pending(&self.pool, self.jobs.as_ref(), 100)
+            outbox::dispatch_pending(&self.sb.pool, self.sb.jobs.as_ref(), 100)
                 .await
                 .map_err(|e| fail(e.to_string()))?;
             match self
+                .sb
                 .worker
                 .run_one()
                 .await

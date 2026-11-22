@@ -60,6 +60,7 @@ async fn empty_site_with(configure: impl FnOnce(&mut Assistant)) -> Site {
             configure(&mut a);
             a
         }),
+        studio: None,
     };
     Site {
         app: build_router(state, None),

@@ -69,6 +69,7 @@ async fn site() -> Site {
         realtime: RealtimeHub::new(),
         cache: AppCache::new(),
         assistant: Arc::new(Assistant::disabled("not configured")),
+        studio: None,
     };
     Site {
         app: build_router(state.clone(), None),
