@@ -32,29 +32,53 @@ pub struct TestDb {
     base_url: String,
 }
 
-/// Drop test databases more than an hour old, once per test process.
-/// `Drop` can't always clean up before the process exits, and thousands of
-/// leftover databases fill PostgreSQL's shared memory (its statistics).
+/// Whether `name` is a test database this crate made more than an hour
+/// before `now` (Unix seconds), and so may be dropped. Only exactly
+/// `loom_test_<10-digit creation time>_<12 lowercase hex>` qualifies, the
+/// shape [`TestDb::new`] uses: nothing else (`loom`, `loom_dev`,
+/// `loom_e2e`, a site's database, a near miss of the pattern) ever does.
+pub fn is_old_test_database(name: &str, now: u64) -> bool {
+    let Some(rest) = name.strip_prefix("loom_test_") else {
+        return false;
+    };
+    let Some((created, id)) = rest.split_once('_') else {
+        return false;
+    };
+    let created_ok = created.len() == 10 && created.bytes().all(|b| b.is_ascii_digit());
+    let id_ok = id.len() == 12 && id.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'));
+    if !(created_ok && id_ok) {
+        return false;
+    }
+    created.parse::<u64>().is_ok_and(|t| t + 3600 < now)
+}
+
+/// Drop this crate's test databases more than an hour old; returns their
+/// names. `Drop` can't always clean up before the process exits, and
+/// thousands of leftover databases fill PostgreSQL's shared memory (its
+/// statistics). Only names [`is_old_test_database`] accepts are touched.
+pub async fn drop_old_test_databases(admin: &PgPool, now: u64) -> Vec<String> {
+    let names: Vec<String> = sqlx::query_scalar(
+        "SELECT datname FROM pg_database WHERE datname LIKE 'loom\\_test\\_%' ORDER BY datname",
+    )
+    .fetch_all(admin)
+    .await
+    .unwrap_or_default();
+    let mut dropped = Vec::new();
+    for name in names.into_iter().filter(|n| is_old_test_database(n, now)) {
+        // The name was checked above, so it needs no quoting beyond this.
+        let sql = format!("DROP DATABASE IF EXISTS \"{name}\" WITH (FORCE)");
+        if sqlx::query(&sql).execute(admin).await.is_ok() {
+            dropped.push(name);
+        }
+    }
+    dropped
+}
+
+/// [`drop_old_test_databases`], once per test process.
 async fn drop_leftovers(admin: &PgPool, now: u64) {
     static ONCE: tokio::sync::OnceCell<()> = tokio::sync::OnceCell::const_new();
     ONCE.get_or_init(|| async {
-        let names: Vec<String> = sqlx::query_scalar(
-            "SELECT datname FROM pg_database WHERE datname LIKE 'loom\\_test\\_%'",
-        )
-        .fetch_all(admin)
-        .await
-        .unwrap_or_default();
-        for name in names {
-            let created = name
-                .strip_prefix("loom_test_")
-                .and_then(|rest| rest.split('_').next())
-                .and_then(|t| t.parse::<u64>().ok());
-            if created.is_some_and(|t| t + 3600 < now) {
-                let _ = sqlx::query(&format!("DROP DATABASE IF EXISTS \"{name}\" WITH (FORCE)"))
-                    .execute(admin)
-                    .await;
-            }
-        }
+        drop_old_test_databases(admin, now).await;
     })
     .await;
 }
@@ -317,4 +341,58 @@ pub fn user_ctx(
 /// Get the NoopHookRunner for tests that don't need hooks.
 pub fn noop_hooks() -> NoopHookRunner {
     NoopHookRunner
+}
+
+#[cfg(test)]
+mod cleanup_tests {
+    use super::is_old_test_database;
+
+    const NOW: u64 = 1_800_000_000;
+
+    #[test]
+    fn only_old_test_databases_of_the_exact_shape_qualify() {
+        // Made by TestDb::new two hours ago: dropped.
+        assert!(is_old_test_database(
+            "loom_test_1799992800_0123456789ab",
+            NOW
+        ));
+        // ...but not within the hour.
+        assert!(!is_old_test_database(
+            "loom_test_1799999000_0123456789ab",
+            NOW
+        ));
+        // Never the dev, e2e, site or system databases, or near misses.
+        for name in [
+            "loom",
+            "loom_dev",
+            "loom_e2e",
+            "loom_obs",
+            "postgres",
+            "template0",
+            "template1",
+            "mysite",
+            "erp_production",
+            "loom_test",
+            "loom_test_",
+            "loom_test_dev",
+            "loom_test_e2e",
+            "loom_test_1000000000",
+            "loom_test_1000000000_",
+            "loom_test_1000000000_0123456789a",
+            "loom_test_1000000000_0123456789abc",
+            "loom_test_1000000000_0123456789AB",
+            "loom_test_1000000000_0123456789ag",
+            "loom_test_100000000_0123456789ab",
+            "loom_test_10000000000_0123456789ab",
+            "loom_test_1000000000_0123456789ab_x",
+            "loom_test_1000000000_dev_0123456789",
+            "loom_testing_1000000000_0123456789ab",
+            "xloom_test_1000000000_0123456789ab",
+            "LOOM_TEST_1000000000_0123456789AB",
+            "loom_test_100000000a_0123456789ab",
+            "loom_test_0123456789ab",
+        ] {
+            assert!(!is_old_test_database(name, NOW), "{name}");
+        }
+    }
 }
