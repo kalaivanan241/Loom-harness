@@ -8,6 +8,7 @@ members = [
     "crates/loom_cli",
     "crates/loom_tests",
     "crates/loom_mcp",
+    "crates/loom_plugin",
 ]
 
 [workspace.package]
@@ -35,6 +36,9 @@ toml = "0.8"
 
 # Scripting
 rhai = { version = "1", features = ["sync", "serde", "decimal"] }
+
+# Plugin JavaScript runtime: QuickJS-ng bindings (MIT)
+rquickjs = { version = "=0.14.0", features = ["futures", "parallel", "loader"] }
 
 # JSON Schemas for AI tool inputs (MIT)
 schemars = { version = "1", features = ["chrono04"] }

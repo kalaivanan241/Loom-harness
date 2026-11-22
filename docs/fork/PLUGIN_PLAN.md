@@ -79,14 +79,16 @@ New code, and where it lives:
 
 ### 3.1 Runtime and pooling
 
-- **Engine:** `rquickjs` with `futures` (an async runtime that runs promises on Tokio), `macro` and `parallel`. `parallel` makes the runtime `Send`, so a pooled runtime can move between Tokio worker threads. There is no `loader` feature: the runtime evaluates **one ES module from a string** (`dist/server.js`). An `import` of anything except the virtual `@loom/plugin-sdk` module fails to resolve.
+- **Engine:** `rquickjs` with `futures` (an async runtime that runs promises on Tokio), `parallel` and `loader`. `parallel` makes the runtime `Send`, so a pooled runtime can move between Tokio worker threads. The runtime evaluates **one ES module from a string** (`dist/server.js`). `loader` is used only for a built-in resolver that knows one module, the virtual `@loom/plugin-sdk`; any other `import` fails to resolve.
+- **The JS side of the host API** (`crates/loom_plugin/src/js/prelude.js`) is generic. `ctx` is a proxy: `ctx.<service>.<method>(...args)` becomes one host call `(service, method, JSON args)`, and the host decides which services exist. Functions passed during `setup` (handlers) become `{"$handler": id}` references, and invocations name a handler by that id. Ids are assigned in registration order, so they match across replicas whose setup registers the same things. Host errors arrive as a JSON envelope and are thrown as a real `Error` with `name` and `permission`.
 - **Unit of isolation:** a `PluginRuntime` is one QuickJS `AsyncRuntime` plus one context, holding one plugin version for one site. Plugins never share a heap.
-- **One invocation at a time per runtime.** Each runtime runs at most one invocation (a hook, a request, a job, a service call). A plugin's concurrency limit is the size of its **pool**: N runtimes, created lazily up to `max_concurrency` (default 4), behind a semaphore. Callers beyond the limit wait in a bounded queue (default 64, 5 s wait). When it is full they get `503` with `Retry-After` for routes, or a retry for jobs.
+- **One invocation at a time per runtime.** Each runtime runs at most one invocation (a hook, a request, a job, a service call). A plugin's concurrency limit is the size of its **pool**: N runtimes per lane, created lazily up to the lane's size (4 interactive and 2 background by default), behind one semaphore per lane. Callers beyond the limit wait in a bounded queue (default 64, 5 s wait). When it is full they get `503` with `Retry-After` for routes, or a retry for jobs.
   - Why not interleave invocations in one runtime, the way Node does? Because QuickJS has no `AsyncLocalStorage`. Handlers call `ctx.docs.*` on the plugin-level `ctx` from `setup(ctx)`. With one invocation per runtime, "the current invocation" is a single slot the host owns, so identity, transaction and phase can never leak between concurrent invocations (acceptance test P1.7). Interleaving would force the identity into every handler's arguments and make AI-written code worse.
 - **Replicas and registration.** Every runtime in the pool runs `setup(ctx)`. Only the **first** run records registrations (§3.4). Every later replica must produce the **identical** list of `(kind, key)` pairs, otherwise the plugin fails to activate with *"setup() must register the same things every time"*.
   - To make that hold, **`setup` may only register** (hooks, routes, jobs, schedules, services, UI, tools) and read `ctx.plugin` and `ctx.settings`.
   - Data, HTTP, KV, secret and LLM calls during setup throw `NotAvailableDuringSetup`. The host enforces this.
-- **Reuse.** The host caches the module's bytecode per plugin version, so a new replica skips parsing. P4 measures the gain.
+- **Reuse.** The host caches the module's bytecode per plugin version, so a new replica skips parsing (the spike measured 7× faster). P4 measures it on real bundles.
+- **Settling.** After each invocation the runtime refuses further host calls and runs until idle, so a promise a handler left running settles before the runtime serves anyone else. Calls sent before the handler returned are still served, in that invocation. A runtime that doesn't settle within 2 s is discarded.
   - Runtimes stay alive between invocations and are discarded on upgrade, disable or a limit hit. A runtime that hit its memory or CPU limit is **never returned to the pool**, because its state may be half-updated.
 - **Re-entrance.** Plugin A's hook might save a document that fires plugin A's hook again. That nested invocation can't wait for the pool, or it would deadlock against itself. Nested invocations in the same call chain **bypass the semaphore** and get a fresh runtime. They are bounded by the existing `script_depth` limit (8), which already applies across Rhai and plugins.
 
@@ -99,7 +101,7 @@ New code, and where it lives:
 | CPU per invocation | 2 s for hooks, routes and service calls; 60 s for jobs, schedules and migrations | `set_interrupt_handler` checks a budget that only counts time **while JS is running**. The clock pauses while a host call is pending, so a slow query doesn't count as CPU. |
 | Wall clock per invocation | 5 s for in-transaction hooks (they hold row locks); 10 s for routes, `after_commit` and service calls; 300 s for jobs, schedules and migrations | A Tokio timeout on the whole invocation, host calls included. |
 | Host calls per invocation | 500 | Counted in the broker, like `max_db_calls` today. |
-| Concurrency | 4 | The pool size and semaphore described above. |
+| Concurrency | 4 interactive, 2 background | The pool size and semaphore described above. |
 
 **Errors.** An uncaught exception or limit hit fails only that invocation:
 - a hook error fails the save, the same as a Rhai `throw`;
