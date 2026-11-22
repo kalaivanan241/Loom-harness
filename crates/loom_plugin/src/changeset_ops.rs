@@ -303,14 +303,19 @@ impl PluginOps for PluginChangesetOps {
                             ),
                         }
                     }
-                    let affected =
-                        crate::upgrade::needs_migration(conn, &installed_metas, &pkg.doctypes)
-                            .await;
+                    let assessed = crate::upgrade::assess(
+                        conn,
+                        &crate::upgrade::risks(&installed_metas, &pkg.doctypes),
+                    )
+                    .await;
+                    let affected: Vec<&crate::upgrade::Assessed> =
+                        assessed.iter().filter(|a| a.rows > 0).collect();
                     if !affected.is_empty() && migrations.is_empty() {
+                        let list: Vec<&str> = affected.iter().map(|a| a.message.as_str()).collect();
                         return Err(bad(format!(
                             "upgrading {plugin} to {} affects existing data: {}; add migrations/{}.ts with up(ctx) (and down(ctx)) to move it",
                             m.version,
-                            affected.join("; "),
+                            list.join("; "),
                             m.version
                         )));
                     }
@@ -341,6 +346,18 @@ impl PluginOps for PluginChangesetOps {
                             list.join(", ")
                         ));
                     }
+                    // What the reviewer approves about the site's data;
+                    // applying refuses if it's different by then.
+                    let changes: Vec<&str> = affected.iter().map(|a| a.change.as_str()).collect();
+                    plan.review.push(format!(
+                        "  {}: {}",
+                        loom_core::changeset::plugins::DATA_REVIEW,
+                        if changes.is_empty() {
+                            "nothing to move".to_string()
+                        } else {
+                            format!("to move, by its migrations: {}", changes.join("; "))
+                        }
+                    ));
                     describe_dependencies(m, &rows, &mut plan.review);
                     describe_permissions(
                         Some(&old.manifest.permissions),

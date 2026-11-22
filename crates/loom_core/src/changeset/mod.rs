@@ -477,9 +477,29 @@ pub async fn apply(
             cs.status.as_str()
         )));
     }
-    let mut resolved = engine::resolve(conn, &ctx.registry, &cs.operations).await?;
+    // It resolved when it was reviewed; if it doesn't now, the site has
+    // changed under it.
+    let mut resolved = engine::resolve(conn, &ctx.registry, &cs.operations)
+        .await
+        .map_err(|e| match e {
+            LoomError::Validation(m) => LoomError::Validation(format!(
+                "changeset {name} no longer applies as it was reviewed: {m}"
+            )),
+            other => other,
+        })?;
     if let Some(plan) = resolved.plugins.as_mut() {
         plan.changeset = name.to_string();
+        // Resolved again inside this transaction (with the affected tables
+        // locked): what it says about the site's data must be what was
+        // reviewed.
+        for line in &plan.review {
+            let line = line.trim();
+            if line.starts_with(plugins::DATA_REVIEW) && !cs.diff.contains(line) {
+                return Err(LoomError::Validation(format!(
+                    "the site's data has changed since changeset {name} was reviewed: now \"{line}\"; reject it and draft the upgrade again, so it is reviewed and tested as things are"
+                )));
+            }
+        }
     }
     let snapshot = engine::apply_in(conn, &resolved, confirm_destructive, ctx).await?;
     let cs = save(

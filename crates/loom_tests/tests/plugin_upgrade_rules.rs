@@ -283,3 +283,189 @@ async fn an_upgrade_changeset_that_needs_a_migration_is_refused_without_one() {
     .await
     .unwrap();
 }
+
+/// Drafted, tested and approved when the site's data said one thing,
+/// applied when it says another: refused, inside the apply transaction.
+#[tokio::test]
+async fn apply_refuses_when_the_sites_data_changed_since_review() {
+    skip_without_db!();
+    loom_plugin::register_changeset_ops();
+    let (db, registry) =
+        TestDb::with_doctypes(vec![Meta::doctype_meta(), changeset::changeset_meta()]).await;
+    let admin = system_ctx(&db.pool, registry.clone());
+    let host = Arc::new(PluginHost::new(HostConfig::default()).unwrap());
+    let plugins = PluginManager::new(host, db.pool.clone(), ManagerConfig::default());
+    let hooks = loom_plugin::hook_runner::CompositeHookRunner::without_plugins(
+        loom_core::doctype::RhaiHookRunner::new(
+            Arc::new(loom_core::script::create_engine()),
+            loom_core::script::ScriptCache::new(),
+        ),
+    );
+    // Draft `pkg`, test and approve it; the diff it was reviewed with.
+    let approved = |bytes: Vec<u8>, upgrade: bool| {
+        let (pool, admin) = (db.pool.clone(), admin.clone());
+        async move {
+            let sha = package::store(&pool, &bytes).await.unwrap();
+            let op = match upgrade {
+                false => ChangesetOp::InstallPlugin {
+                    package: sha,
+                    approve_permissions: vec![],
+                },
+                true => ChangesetOp::UpgradePlugin {
+                    plugin: "ur".into(),
+                    package: sha,
+                    approve_permissions: vec![],
+                },
+            };
+            let mut conn = pool.acquire().await.unwrap();
+            let cs = changeset::create(&mut conn, &admin, "ur", None)
+                .await
+                .unwrap();
+            let (_, preview) = changeset::set_operations(&mut conn, &admin, &cs.name, vec![op])
+                .await
+                .unwrap();
+            let (tested, _) = changeset::run_tests(&mut conn, &admin, &cs.name, Default::default())
+                .await
+                .unwrap();
+            assert!(tested.tests_passed, "{:?}", tested.test_results);
+            changeset::approve(&mut conn, &admin, &cs.name)
+                .await
+                .unwrap();
+            (cs.name, preview.diff)
+        }
+    };
+    let apply = |name: String| {
+        let (pool, admin) = (db.pool.clone(), admin.clone());
+        async move {
+            let mut tx = pool.begin().await.unwrap();
+            // Confirmed: a rename drops the old column (its migration moved it).
+            match changeset::apply(&mut tx, &admin, &name, true, false).await {
+                Ok((_, resolved)) => {
+                    tx.commit().await.unwrap();
+                    Ok(resolved)
+                }
+                Err(e) => Err(e.to_string()),
+            }
+        }
+    };
+    let v1 = json!([{ "fieldname": "title", "fieldtype": "Data" }, { "fieldname": "size", "fieldtype": "Data" }]);
+    let (name, _) = approved(pkg("1.0.0", v1, false), false).await;
+    let resolved = apply(name).await.unwrap();
+    changeset::reload(&db.pool, &registry, &hooks, &resolved.doctypes)
+        .await
+        .unwrap();
+    plugins.sync().await.unwrap();
+    let thing = registry.get_meta("UR Thing").await.unwrap();
+
+    // Reviewed with no rows (nothing to move, so no migration needed)…
+    let v2 = json!([{ "fieldname": "title", "fieldtype": "Data" }, { "fieldname": "dimensions", "fieldtype": "Data" }]);
+    let (up, diff) = approved(pkg("1.1.0", v2.clone(), false), true).await;
+    assert!(diff.contains("Existing data: nothing to move"), "{diff}");
+    // …then a row arrives before it's applied: refused, and nothing changed.
+    controller::insert(
+        &admin,
+        &thing,
+        &mut json!({ "title": "t", "size": "L" }),
+        &NoopHookRunner,
+    )
+    .await
+    .unwrap();
+    let err = apply(up.clone()).await.unwrap_err();
+    assert!(
+        err.contains(
+            "no longer applies as it was reviewed: upgrading ur to 1.1.0 affects existing data"
+        ),
+        "{err}"
+    );
+    let status: String = sqlx::query_scalar("SELECT status FROM changeset WHERE id = $1")
+        .bind(&up)
+        .fetch_one(&db.pool)
+        .await
+        .unwrap();
+    assert_eq!(status, "Approved");
+    let version: String = sqlx::query_scalar("SELECT version FROM \"__plugin\" WHERE name = 'ur'")
+        .fetch_one(&db.pool)
+        .await
+        .unwrap();
+    assert_eq!(version, "1.0.0");
+
+    // Reviewed with the row (and a migration to move it)…
+    let (up2, diff) = approved(pkg("1.1.0", v2, true), true).await;
+    assert!(
+        diff.contains(
+            "Existing data: to move, by its migrations: UR Thing.size looks renamed to dimensions"
+        ),
+        "{diff}"
+    );
+    // …then the rows go: what was approved no longer describes the site.
+    sqlx::query(&format!(
+        "DELETE FROM {}",
+        loom_core::ident::quote_ident(&loom_core::doctype::doctype_table_name("UR Thing"))
+    ))
+    .execute(&db.pool)
+    .await
+    .unwrap();
+    let err = apply(up2.clone()).await.unwrap_err();
+    assert!(
+        err.contains("now \"Existing data: nothing to move\""),
+        "{err}"
+    );
+    // Unchanged since review, it applies.
+    controller::insert(
+        &admin,
+        &thing,
+        &mut json!({ "title": "u", "size": "M" }),
+        &NoopHookRunner,
+    )
+    .await
+    .unwrap();
+    apply(up2).await.unwrap();
+    let version: String = sqlx::query_scalar("SELECT version FROM \"__plugin\" WHERE name = 'ur'")
+        .fetch_one(&db.pool)
+        .await
+        .unwrap();
+    assert_eq!(version, "1.1.0");
+}
+
+/// Inside a transaction (applying), checking the data locks the tables it
+/// counted, so no write can change the answer before the transaction ends;
+/// outside one (drafting), it holds nothing.
+#[tokio::test]
+async fn the_check_holds_its_tables_inside_a_transaction() {
+    skip_without_db!();
+    let (db, old) = site(&[json!({ "note": "a", "code": "X" })]).await;
+    let removed = changed(|f| f.retain(|x| x["fieldname"] != "code"));
+    let risks = loom_plugin::upgrade::risks(&old, &removed);
+    let table = loom_core::ident::quote_ident(&loom_core::doctype::doctype_table_name("UR Order"));
+    let insert = format!("INSERT INTO {table} (id, note) VALUES (gen_random_uuid()::text, 'b')");
+    let write = |sql: String| {
+        let pool = db.pool.clone();
+        async move {
+            let mut other = pool.acquire().await.unwrap();
+            sqlx::query("SET lock_timeout = '300ms'")
+                .execute(&mut *other)
+                .await
+                .unwrap();
+            sqlx::query(&sql)
+                .execute(&mut *other)
+                .await
+                .map(|_| ())
+                .map_err(|e| e.to_string())
+        }
+    };
+
+    let mut tx = db.pool.begin().await.unwrap();
+    let assessed = loom_plugin::upgrade::assess(&mut tx, &risks).await;
+    assert_eq!(assessed[0].rows, 1);
+    let err = write(insert.clone()).await.unwrap_err();
+    assert!(err.contains("lock timeout"), "{err}");
+    tx.rollback().await.unwrap();
+    write(insert.clone()).await.unwrap();
+
+    let mut conn = db.pool.acquire().await.unwrap();
+    assert_eq!(
+        loom_plugin::upgrade::assess(&mut conn, &risks).await[0].rows,
+        2
+    );
+    write(insert).await.unwrap();
+}

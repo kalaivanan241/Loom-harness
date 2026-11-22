@@ -15,6 +15,11 @@ use crate::doctype::meta::Meta;
 use crate::doctype::DocTypeRegistry;
 use crate::error::LoomResult;
 
+/// Starts the review line about an upgrade's effect on the site's data. The
+/// line is in the changeset's diff when it's reviewed; applying recomputes
+/// it and refuses if it differs.
+pub const DATA_REVIEW: &str = "Existing data";
+
 /// What a changeset's plugin operations will do.
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct PluginPlan {
