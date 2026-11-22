@@ -652,3 +652,50 @@ async fn a_second_provider_of_a_key_is_refused_at_review() {
         .await;
     assert!(ok.is_ok(), "{ok:?}");
 }
+
+#[tokio::test]
+async fn a_plugins_data_can_be_exported_before_it_is_deleted() {
+    skip_without_db!();
+    let s = site(vec![]).await;
+    let v1 = s.upload(&package("1.0.0", false, V1_PERMISSIONS)).await;
+    s.install(&v1, V1_PERMISSIONS).await;
+    s.message("keep me").await;
+    sqlx::query("INSERT INTO \"__plugin_kv\" (plugin, key, value) VALUES ('wa', 'cursor', '42')")
+        .execute(&s.db.pool)
+        .await
+        .unwrap();
+    sqlx::query("INSERT INTO \"__plugin_secret\" (plugin, name, nonce, value) VALUES ('wa', 'graph_token', '\\x00', '\\x01')")
+        .execute(&s.db.pool)
+        .await
+        .unwrap();
+
+    // The review offers the export when the data is to be deleted.
+    let (_, diff) = s
+        .draft(vec![ChangesetOp::UninstallPlugin {
+            plugin: "wa".into(),
+            delete_data: true,
+        }])
+        .await
+        .unwrap();
+    assert!(diff.contains("Export it first"), "{diff}");
+    assert!(diff.contains("/api/plugins/wa/export"), "{diff}");
+
+    let doc = loom_plugin::admin::export(&s.db.pool, "wa")
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(doc["plugin"], "wa");
+    assert_eq!(doc["version"], "1.0.0");
+    assert_eq!(doc["records"]["WA Message"][0]["body"], "keep me ✓");
+    assert_eq!(
+        doc["kv"][0],
+        json!({ "key": "cursor", "value": 42, "expires_at": null })
+    );
+    // Secret names only, never values.
+    assert_eq!(doc["secret_names"], json!(["graph_token"]));
+    assert!(!doc.to_string().contains("\\u0001"));
+    assert!(loom_plugin::admin::export(&s.db.pool, "nope")
+        .await
+        .unwrap()
+        .is_none());
+}

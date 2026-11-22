@@ -1,5 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { AlertTriangle, CircleCheck, CircleX, ShieldAlert } from "lucide-react";
+import { AlertTriangle, CircleCheck, CircleX, Download, ShieldAlert } from "lucide-react";
 import { useState } from "react";
 import { toast } from "sonner";
 import { PageHeader } from "@/components/shell/page-header";
@@ -49,7 +49,16 @@ export function PluginPage({ name }: { name: string }) {
         subtitle={`${plugin.name} ${plugin.version} · namespace ${plugin.manifest.namespace}`}
         breadcrumb={{ label: "Plugins", to: "/app/plugins" }}
         badge={<StatePill plugin={status} />}
-        actions={plugin.state === "enabled" && <DisableNow name={plugin.name} title={plugin.manifest.title} />}
+        actions={
+          <>
+            <Button variant="ghost" size="sm" asChild>
+              <a href={`/api/plugins/${encodeURIComponent(plugin.name)}/export`} download>
+                <Download /> Export data
+              </a>
+            </Button>
+            {plugin.state === "enabled" && <DisableNow name={plugin.name} title={plugin.manifest.title} />}
+          </>
+        }
       />
       <div className="mx-auto flex w-full max-w-6xl flex-1 flex-col gap-4 overflow-y-auto p-4 md:p-6">
         {plugin.manifest.description && <p className="text-sm text-muted-foreground">{plugin.manifest.description}</p>}

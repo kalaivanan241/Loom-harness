@@ -390,6 +390,11 @@ impl PluginOps for PluginChangesetOps {
                                 row.manifest.manifest.title,
                                 if row.doctypes.is_empty() { "no DocTypes".to_string() } else { row.doctypes.join(", ") }
                             ));
+                            plan.review.push(format!(
+                                "  Export it first if you may want it back: Export data on the plugin's page (GET /api/plugins/{plugin}/export)"
+                            ));
+                            plan.flags
+                                .push(format!("{plugin}: its data will be deleted"));
                             plan.delete_doctypes.extend(row.doctypes.iter().cloned());
                         }
                         false => plan.review.push(format!(

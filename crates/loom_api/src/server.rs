@@ -299,6 +299,10 @@ pub fn build_router(state: AppState, frontend_dir: Option<String>) -> Router {
             "/api/plugins/:name/trust",
             post(routes::plugins_admin::trust),
         )
+        .route(
+            "/api/plugins/:name/export",
+            get(routes::plugins_admin::export),
+        )
         .route("/api/plugins/:name", get(routes::plugins_admin::detail))
         .route(
             "/api/plugins/dev/load",

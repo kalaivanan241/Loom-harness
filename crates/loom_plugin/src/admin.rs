@@ -102,6 +102,60 @@ pub async fn set_settings(
     tx.commit().await.map_err(db)
 }
 
+/// Everything a plugin keeps, as one JSON document, for keeping before its
+/// data is deleted: the records of its own DocTypes (child tables
+/// included), its settings, its key-value store and the names of its
+/// secrets (never their values). `None` if it isn't installed.
+pub async fn export(pool: &PgPool, plugin: &str) -> sqlx::Result<Option<Value>> {
+    let row: Option<(String, Value, Option<Value>)> = sqlx::query_as(
+        "SELECT p.version, v.doctypes, s.value FROM \"__plugin\" p \
+         JOIN \"__plugin_version\" v ON v.plugin = p.name AND v.version = p.version \
+         LEFT JOIN \"__plugin_settings\" s ON s.plugin = p.name WHERE p.name = $1",
+    )
+    .bind(plugin)
+    .fetch_optional(pool)
+    .await?;
+    let Some((version, doctypes, settings)) = row else {
+        return Ok(None);
+    };
+    let mut records = serde_json::Map::new();
+    for doctype in doctypes
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(Value::as_str)
+    {
+        let table =
+            loom_core::ident::quote_ident(&loom_core::doctype::meta::doctype_table_name(doctype));
+        let rows: Vec<Value> =
+            sqlx::query_scalar(&format!("SELECT to_jsonb(t.*) FROM {table} t ORDER BY 1"))
+                .fetch_all(pool)
+                .await
+                .unwrap_or_default();
+        records.insert(doctype.to_string(), Value::Array(rows));
+    }
+    let kv: Vec<(String, Value, Option<chrono::DateTime<chrono::Utc>>)> = sqlx::query_as(
+        "SELECT key, value, expires_at FROM \"__plugin_kv\" WHERE plugin = $1 ORDER BY key",
+    )
+    .bind(plugin)
+    .fetch_all(pool)
+    .await?;
+    let secrets: Vec<String> =
+        sqlx::query_scalar("SELECT name FROM \"__plugin_secret\" WHERE plugin = $1 ORDER BY name")
+            .bind(plugin)
+            .fetch_all(pool)
+            .await?;
+    Ok(Some(json!({
+        "plugin": plugin,
+        "version": version,
+        "exported": chrono::Utc::now(),
+        "settings": settings.unwrap_or_else(|| json!({})),
+        "records": records,
+        "kv": kv.into_iter().map(|(k, v, e)| json!({ "key": k, "value": v, "expires_at": e })).collect::<Vec<_>>(),
+        "secret_names": secrets,
+    })))
+}
+
 async fn audit(
     tx: &mut sqlx::PgConnection,
     plugin: &str,

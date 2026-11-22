@@ -247,6 +247,50 @@ pub async fn trust(
     }
 }
 
+/// GET /api/plugins/:name/export: the plugin's records, settings,
+/// key-value store and secret names as a JSON download, before its data is
+/// deleted. Audited.
+pub async fn export(
+    State(state): State<AppState>,
+    Extension(ctx): Extension<RequestContext>,
+    Path(name): Path<String>,
+) -> Response {
+    if let Some(r) = not_a_manager(&ctx) {
+        return r;
+    }
+    match loom_plugin::admin::export(&state.pool, &name).await {
+        Ok(Some(doc)) => {
+            let _ = sqlx::query(
+                "INSERT INTO \"__plugin_audit\" (plugin, action, user_email, detail) VALUES ($1, 'export', $2, '{}')",
+            )
+            .bind(&name)
+            .bind(&ctx.user)
+            .execute(&state.pool)
+            .await;
+            let file = format!(
+                "attachment; filename=\"{name}-{}-export.json\"",
+                doc["version"].as_str().unwrap_or_default()
+            );
+            let mut res = Json(doc).into_response();
+            if let Ok(v) = axum::http::HeaderValue::from_str(&file) {
+                res.headers_mut()
+                    .insert(axum::http::header::CONTENT_DISPOSITION, v);
+            }
+            res
+        }
+        Ok(None) => refuse(
+            StatusCode::NOT_FOUND,
+            format!("{name} is not installed"),
+            "NotFound",
+        ),
+        Err(e) => refuse(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            e.to_string(),
+            "DatabaseError",
+        ),
+    }
+}
+
 /// GET /api/plugins/:name/usage?hours=24
 pub async fn usage(
     State(state): State<AppState>,

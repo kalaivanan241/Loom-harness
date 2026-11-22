@@ -28,7 +28,7 @@ done.
 | 5 | Outbound `http`: HTTPS only, no dev-mode exception | ✅ | `617abf4` |
 | 6 | Well-known interface keys any plugin may implement, conflicts resolved by the admin at install; other keys `<namespace>.<name>`; a site setting picks the LLM provider | ✅ / ⏳ | `9e1f37a` (key rules); `1bc8b97` (`llm_provider`); `5a12c90` (a second provider of a key is refused at review). Choosing between providers at install: P4, as agreed in P2.1. |
 | 7 | Packages in the database, 20 MB cap, deduplicated by SHA-256 | ✅ | `2d207f3`; `28cd057` (signatures) |
-| 8 | Uninstall keeps data by default, and offers an export before deleting | ✅ / ❌ | Keeping data by default: `38a974b`, with migrations' `down()` run on delete in `6ffb0e8`. **The export before deleting is not done**; nothing offers one yet. |
+| 8 | Uninstall keeps data by default, and offers an export before deleting | ✅ | Keeping data by default: `38a974b`, with migrations' `down()` run on delete in `6ffb0e8`. The export (`GET /api/plugins/<name>/export`, Export data on the plugin's page, offered by the delete review): the first P3 commit. |
 | 9 | Real-site sample data in Studio off by default, per session | ⏳ | Studio is P3. |
 | 10 | Currency in `ctx.docs` as strings, `ctx.decimal` for arithmetic | ✅ | `daf2b0c` (strings in and out, and `ctx.decimal`); `c140459` (its API entries and types) |
 
