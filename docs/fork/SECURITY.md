@@ -190,6 +190,22 @@ send any data it shows to other websites"), and `ui:read` limits what a
 page can be given. A separate `plugin_ui_origin` keeps plugin files off the
 site's origin entirely.
 
+## Changesets
+
+A changeset changes only through its own actions: draft, test, approve, apply, reject and roll back. The document controller refuses any other insert, update, delete, submit, cancel, amend or workflow action on a Changeset unless the context carries the changeset module's own flag (`perms::access::CHANGESET_WRITER`). That includes Administrator through the generic document API, scripts, the assistant and MCP. Before this, `PUT /api/resource/Changeset/<name>` with `{ "tests_passed": true, "status": "Approved" }` was accepted, and the changeset could then be applied untested. Approval refuses a plugin install or upgrade (or a script) whose tests haven't run on the server and passed for its current operations. A package without tests counts as failing. (`changeset_approval_gate.rs`.)
+
+## Plugin Studio's editor: Monaco and DOMPurify
+
+The workbench's editor is Monaco (`monaco-editor` 0.57, MIT). It's lazy-loaded: the desk's main bundle doesn't include it, and no Monaco chunk or worker is fetched before a Studio workbench opens (checked in `e2e/studio.spec.ts`).
+
+Monaco renders hover and suggestion markdown through DOMPurify, and 0.57 pins `dompurify` 3.4.15, which has published advisories (GHSA-p98j-92pf-mc4p, GHSA-6688-9rhm-gjv2, GHSA-c6gr-qvv4-5v3f, GHSA-cg2g-xh64-v4q7, GHSA-mrv2-3pqr-j5jr). `frontend/package.json` overrides it:
+
+```json
+"overrides": { "monaco-editor": { "dompurify": "^3.5.0" } }
+```
+
+`npm audit` reports no vulnerabilities. `src/features/studio/dependencies.test.ts` fails if the lockfile ever resolves an older DOMPurify, or a copy nested under Monaco. The e2e opens a TypeScript hover, which DOMPurify sanitises, and checks the page raised no errors. Remove the override once a Monaco release depends on a fixed DOMPurify, and run that test and the e2e after upgrading either package.
+
 ## Residual risks and recommendations
 
 - **Session cache lag.** Disabling a user, changing their roles or their

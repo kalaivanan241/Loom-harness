@@ -39,10 +39,19 @@ async function choose(page: Page, label: string, option: string | RegExp) {
 }
 
 test("a plugin is built, tried and proposed in the workbench", async ({ page }) => {
-  test.setTimeout(150_000);
+  test.setTimeout(180_000);
+  // Monaco and its workers load only on the workbench.
+  const requested: string[] = [];
+  page.on("request", (r) => requested.push(r.url()));
+  const errors: string[] = [];
+  page.on("pageerror", (e) => errors.push(e.message));
+  const monaco = (urls: string[]) => urls.filter((u) => /code-editor|editor\.api|ts\.worker|editor\.worker/.test(u));
   await login(page);
 
+  await page.goto("/app");
   await page.goto("/app/plugins");
+  await expect(page.getByRole("link", { name: "Plugin Studio" })).toBeVisible();
+  expect(monaco(requested), "the desk loaded Monaco before the workbench").toEqual([]);
   await page.getByRole("link", { name: "Plugin Studio" }).click();
   await page.getByRole("button", { name: "New session" }).click();
   await page.getByLabel("Title").fill("Overdue reminders (workbench)");
@@ -59,8 +68,39 @@ test("a plugin is built, tried and proposed in the workbench", async ({ page }) 
   const files = page.getByRole("navigation", { name: "Files" });
   await expect(files.getByRole("button", { name: "src/server.ts" })).toBeVisible();
   await files.getByRole("button", { name: "src/server.ts" }).click();
-  // Monaco, with the plugin's source.
-  await expect(page.getByTestId("code-editor").locator(".view-lines")).toContainText("definePlugin", { timeout: 30_000 });
+  // Monaco, with the plugin's source, loaded now.
+  const editor = page.getByTestId("code-editor");
+  await expect(editor.locator(".view-lines")).toContainText("definePlugin", { timeout: 30_000 });
+  expect(monaco(requested).some((u) => u.includes("editor.api"))).toBeTruthy();
+
+  // Edited in Monaco and saved with Ctrl+S.
+  await editor.locator(".view-lines").click();
+  await page.keyboard.press("Control+End");
+  await page.keyboard.type("\n// edited in Monaco\n");
+  await expect(page.getByText("(unsaved)")).toBeVisible();
+  await page.keyboard.press("Control+s");
+  await expect(page.getByText("(unsaved)")).toHaveCount(0);
+  const saved = await (await page.request.get(`/api/studio/${session}/files/src/server.ts`)).json();
+  expect(saved.content).toContain("// edited in Monaco");
+
+  // A type hover: its markdown is sanitised by DOMPurify (3.5, through the
+  // npm override), and nothing throws.
+  // Monaco's "show hover" (Ctrl+K Ctrl+I) on the word, once the TypeScript
+  // worker answers. Ctrl+K in the editor is Monaco's, not the desk's
+  // command palette.
+  const hover = page.locator(".monaco-hover:not(.hidden)").filter({ hasText: "definePlugin" });
+  await expect(async () => {
+    // Line 1 is `import { definePlugin } …`: put the cursor in the word.
+    await editor.locator(".view-lines").click();
+    await page.keyboard.press("Control+Home");
+    for (let i = 0; i < 10; i++) await page.keyboard.press("ArrowRight");
+    expect(await page.evaluate(() => Boolean(document.activeElement?.closest(".monaco-editor")))).toBe(true);
+    await page.keyboard.press("Control+k");
+    await page.keyboard.press("Control+i");
+    await expect(hover.first()).toBeVisible({ timeout: 3_000 });
+  }).toPass({ timeout: 60_000 });
+  await expect(page.getByPlaceholder("Search apps, DocTypes and tools…")).toHaveCount(0);
+  expect(errors).toEqual([]);
 
   // A wrong DocType name shows in Problems (with what follows from it), at its line.
   const broken = fixtureFiles()["src/server.ts"]!.replace('ctx.docs.list("Demo Invoice"', 'ctx.docs.list("Demo Invoices"');

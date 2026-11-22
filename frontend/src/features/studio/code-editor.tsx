@@ -2,10 +2,10 @@
  * against the SDK and the site's DocTypes, plugin.json against its schema,
  * build errors as markers, and a diff against the installed version. */
 import { useEffect, useRef } from "react";
+// The whole editor: the API alone has no hover, suggestions, find or
+// folding (its contributions), and its languages' grammars load lazily.
+import "monaco-editor/editor/editor.main";
 import * as monaco from "monaco-editor/editor/editor.api";
-import "monaco-editor/languages/definitions/typescript/register";
-import "monaco-editor/languages/definitions/javascript/register";
-import "monaco-editor/languages/definitions/markdown/register";
 import * as typescript from "monaco-editor/languages/features/typescript/register";
 import * as json from "monaco-editor/languages/features/json/register";
 import EditorWorker from "monaco-editor/editor/editor.worker?worker";
@@ -55,11 +55,13 @@ function language(path: string) {
   return "plaintext";
 }
 
-function model(path: string, value: string, suffix = "") {
-  const uri = monaco.Uri.parse(`file:///${suffix}${path}`);
+/** The model for `path`, made with `value`; an existing one is set to
+ * `value` only when `replace` (the text changed from outside the editor). */
+function model(path: string, value: string, replace: boolean, prefix = "") {
+  const uri = monaco.Uri.parse(`file:///${prefix}${path}`);
   const existing = monaco.editor.getModel(uri);
   if (existing) {
-    if (existing.getValue() !== value) existing.setValue(value);
+    if (replace && existing.getValue() !== value) existing.setValue(value);
     return existing;
   }
   return monaco.editor.createModel(value, language(path), uri);
@@ -75,6 +77,8 @@ const options: monaco.editor.IStandaloneEditorConstructionOptions = {
 
 export interface CodeEditorProps {
   path: string;
+  /** The file as the server has it. The editor holds the text being
+   * typed; it's replaced only when this changes. */
   value: string;
   types: EditorTypes | undefined;
   errors: BuildError[];
@@ -90,6 +94,8 @@ export default function CodeEditor({ path, value, types, errors, onChange, onSav
   const diff = useRef<monaco.editor.IStandaloneDiffEditor | null>(null);
   const callbacks = useRef({ onChange, onSave });
   callbacks.current = { onChange, onSave };
+  const emitRef = useRef((text: string) => callbacks.current.onChange(text));
+  const shown = useRef<{ path: string; original: string | null | undefined } | null>(null);
   const diffing = original !== undefined && original !== null;
 
   useEffect(() => {
@@ -112,14 +118,20 @@ export default function CodeEditor({ path, value, types, errors, onChange, onSav
     if (diffing) {
       const d = monaco.editor.createDiffEditor(host.current, { ...options, readOnly: false, originalEditable: false });
       diff.current = d;
+      shown.current = null;
+      const modified = d.getModifiedEditor();
+      const changes = modified.onDidChangeModelContent(() => emitRef.current(modified.getValue()));
+      modified.addCommand(monaco.KeyMod.CtrlCmd | monaco.KeyCode.KeyS, () => callbacks.current.onSave());
       return () => {
+        changes.dispose();
         d.dispose();
         diff.current = null;
       };
     }
     const e = monaco.editor.create(host.current, options);
     editor.current = e;
-    const changes = e.onDidChangeModelContent(() => callbacks.current.onChange(e.getValue()));
+    shown.current = null;
+    const changes = e.onDidChangeModelContent(() => emitRef.current(e.getValue()));
     e.addCommand(monaco.KeyMod.CtrlCmd | monaco.KeyCode.KeyS, () => callbacks.current.onSave());
     return () => {
       changes.dispose();
@@ -129,19 +141,19 @@ export default function CodeEditor({ path, value, types, errors, onChange, onSav
   }, [diffing]);
 
   useEffect(() => {
+    // `value` changes only from outside (another file, a save, the agent
+    // writing it): keystrokes stay in the model.
+    const moved = shown.current?.path !== path || shown.current?.original !== original;
+    shown.current = { path, original };
     if (editor.current) {
-      const m = model(path, value);
+      const m = model(path, value, true);
       if (editor.current.getModel() !== m) editor.current.setModel(m);
-      else if (m.getValue() !== value) m.setValue(value);
     }
     if (diff.current) {
-      const modified = model(path, value);
-      diff.current.setModel({ original: model(path, original ?? "", "installed/"), modified });
-      const e = diff.current.getModifiedEditor();
-      const changes = e.onDidChangeModelContent(() => callbacks.current.onChange(e.getValue()));
-      return () => changes.dispose();
+      const modified = model(path, value, true);
+      if (moved) diff.current.setModel({ original: model(path, original ?? "", true, "installed/"), modified });
     }
-  }, [path, value, original]);
+  }, [path, value, original, diffing]);
 
   // The last build's errors in this file.
   useEffect(() => {

@@ -231,7 +231,7 @@ export function Workbench({ session }: { session: string }) {
                 <Suspense fallback={<Skeleton className="m-3 h-64" />}>
                   <CodeEditor
                     path={path}
-                    value={value}
+                    value={content.data ?? ""}
                     types={types.data}
                     errors={errors}
                     original={original}

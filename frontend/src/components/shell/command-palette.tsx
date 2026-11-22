@@ -27,7 +27,10 @@ export function CommandPalette() {
 
   useEffect(() => {
     function onKey(e: KeyboardEvent) {
-      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "k") {
+      // A code editor has Ctrl+K chords of its own (Monaco's show hover,
+      // comment lines…): leave them to it.
+      const inEditor = e.target instanceof Element && e.target.closest(".monaco-editor");
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "k" && !inEditor) {
         e.preventDefault();
         setOpen(!useUi.getState().commandOpen);
       }
