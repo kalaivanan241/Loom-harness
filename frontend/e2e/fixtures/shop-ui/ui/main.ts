@@ -10,16 +10,16 @@ async function show() {
 }
 await show();
 
-$("add").addEventListener("submit", async (e) => {
-  e.preventDefault();
-  const input = (e.target as HTMLFormElement).elements.namedItem("title") as HTMLInputElement;
-  await loom.docs.insert({ doctype: "SHOPUI Item", title: input.value });
+// Forms can't submit in the sandbox: a button, and the plugin's route.
+$("add").addEventListener("click", async () => {
+  const input = $("title") as HTMLInputElement;
+  await loom.api.post("/items", { title: input.value });
   input.value = "";
   await show();
   loom.toast("Added", { kind: "success" });
 });
 
-// Data outside the plugin's permissions is refused.
+// Data outside its ui:read permissions is refused.
 try {
   await loom.docs.list("DocType");
   $("refused").textContent = "allowed";

@@ -107,9 +107,12 @@ widgets to its home page. Each is an HTML file in `ui/`, registered in
 setup and approved with `ui:page` or `ui:widget`:
 
 ```ts
-ctx.ui.page({ route: "orders", title: "Orders", entry: "index.html" });
+ctx.ui.page({ route: "orders", title: "Orders", entry: "index.html" });   // ui:page
 ctx.ui.widget({ name: "late", title: "Late orders", entry: "late.html", size: "small" });
+ctx.api.post("/orders/:id/hold", (req) => ctx.docs.update("Sales Order", req.params.id, { on_hold: 1 }));
 ```
+
+with `"ui:read:Sales Order"` in permissions for what the pages may read.
 
 ```html
 <!-- ui/index.html -->
@@ -123,17 +126,28 @@ import { connect } from "@loom/plugin-ui";
 
 const loom = await connect();
 const orders = await loom.docs.list("Sales Order", { fields: ["name", "customer"] });
-loom.listen("orders.changed", () => location.reload());
+await loom.api.post(`/orders/${orders[0].name}/hold`);
+loom.listen("orders.changed", () => render());
 ```
 
-The page runs in a sandboxed iframe with no network of its own: it gets
-data through `loom.docs` (as the person using the desk, within the
-plugin's permissions) and `loom.api` (the plugin's own routes), and
-messages through `loom.listen` (`ctx.realtime.publish`). The desk's theme
-variables (`--background`, `--primary`, …) are applied to the page and
-follow the desk's light or dark mode. `loom plugin build` bundles each
-page's scripts; inline scripts and scripts from elsewhere are refused,
-because the page's CSP would block them.
+The page runs in an iframe sandboxed with `allow-scripts` only: no network
+of its own, no forms, popups or top-level navigation. It **reads** the
+DocTypes in its `ui:read:<DocType>` permissions through `loom.docs` (as
+the person using the desk, within the plugin's grant) and **changes** data
+through `loom.api`, the plugin's own routes, where its server code
+decides. Messages come through `loom.listen` (`ctx.realtime.publish`). The
+desk's theme variables (`--background`, `--primary`, …) are applied to the
+page and follow the desk's light or dark mode.
+
+A page must never load another document in its frame (navigate, reload,
+submit a form): the desk takes that as the page leaving the plugin's
+files, closes it and **disables the plugin**, with an audit entry. Use
+`loom.navigate("/app/…")` to move the desk, and re-render instead of
+reloading.
+
+`loom plugin build` bundles each page's scripts; inline scripts and
+scripts from elsewhere are refused, because the page's CSP would block
+them.
 
 ## Code in the desk (trusted plugins)
 
@@ -149,13 +163,17 @@ ctx.ui.fieldType("stars", { entry: "stars.js" });            // ui:fieldtype
 
 Slots are `navbar.right`, `form.header.actions`, `form.sidebar` and
 `list.row.actions`. Each entry is a top-level `ui/*.ts` module exporting
-`mount(element, props)`, which may return a `destroy()` function or
-`{ update(props), destroy() }`, so it works with any framework or none.
+`mount(element, props)`, which **must** return how to unmount it: a
+function, or `{ update(props), unmount() }`. The desk calls it when the
+page changes and when the plugin is disabled or no longer trusted, and a
+module that doesn't return one isn't mounted. It works with any framework
+or none.
 Form slots get `{ doctype, name, isNew, doc }`, list rows `{ doctype, doc }`,
 and all of them `navigate`, `toast` and `request`. A field uses a field type
 by naming it in its `widget` (`"widget": "shop.stars"`); the editor gets
 `{ value, onChange, field, readOnly }`, and the value is stored as the
-field's `fieldtype` says. Without trust, the field's own control is used.
+field's `fieldtype` says. While the plugin is disabled or not trusted, the
+field's own control is used.
 
 ## Sign it
 

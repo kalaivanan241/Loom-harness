@@ -9,6 +9,9 @@ describe("parseMessage", () => {
       id: 1, op: "call", service: "docs", method: "list", args: ["Item"],
     });
     expect(parseMessage({ id: 1, op: "call", service: "kv", method: "set", args: [] })).toBeNull();
+    // Reads only: a page changes data through its plugin's routes.
+    expect(parseMessage({ id: 1, op: "call", service: "docs", method: "insert", args: [{}] })).toBeNull();
+    expect(parseMessage({ id: 1, op: "call", service: "docs", method: "update", args: ["Item", "x", {}] })).toBeNull();
     expect(parseMessage({ id: 2, op: "api", method: "GET", path: "/orders/1" })).toMatchObject({ path: "/orders/1" });
     expect(parseMessage({ id: 2, op: "api", method: "GET", path: "/../../api/resource/User" })).toBeNull();
     expect(parseMessage({ id: 2, op: "api", method: "TRACE", path: "/x" })).toBeNull();

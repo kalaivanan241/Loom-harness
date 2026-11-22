@@ -33,6 +33,11 @@ const PERMISSIONS: &[&str] = &[
     "ui:fieldtype",
     "doc:read:Shop Order",
     "doc:read:Shop Secret",
+    "doc:read:Shop Payroll",
+    "doc:write:Shop Order",
+    // What its pages may read: not Shop Payroll.
+    "ui:read:Shop Order",
+    "ui:read:Shop Secret",
 ];
 
 fn ui_package(version: &str) -> Vec<u8> {
@@ -282,7 +287,16 @@ async fn pages_are_served_strictly_and_read_only_what_both_may() {
     let csp = h["content-security-policy"].to_str().unwrap();
     assert!(csp.contains("script-src http://erp.example.com;"), "{csp}");
     assert!(csp.contains("connect-src 'none'"));
-    assert!(csp.contains("sandbox allow-scripts allow-forms"));
+    assert!(csp.contains("sandbox allow-scripts;"), "{csp}");
+    assert!(csp.contains("form-action 'none'"));
+    for loose in [
+        "allow-forms",
+        "allow-popups",
+        "allow-top-navigation",
+        "allow-same-origin",
+    ] {
+        assert!(!csp.contains(loose), "{csp}");
+    }
     assert!(csp.contains("frame-ancestors http://erp.example.com"));
     let res = s
         .app
@@ -360,13 +374,21 @@ async fn pages_are_served_strictly_and_read_only_what_both_may() {
     // The plugin may read Shop Secret; Sam may not.
     let (status, _, out) = send(&s.app, call(&s.sam, "docs", "list", json!(["Shop Secret"]))).await;
     assert_eq!(status, StatusCode::FORBIDDEN, "{out}");
-    // Sam may read Shop Payroll; the plugin may not.
+    // Sam may read Shop Payroll, and so may the plugin's own code, but not
+    // its pages: no ui:read:Shop Payroll.
     let (status, _, out) = send(
         &s.app,
         call(&s.sam, "docs", "list", json!(["Shop Payroll"])),
     )
     .await;
     assert_eq!(status, StatusCode::FORBIDDEN, "{out}");
+    assert!(
+        out["error"]
+            .as_str()
+            .unwrap()
+            .contains("ui:read:Shop Payroll"),
+        "{out}"
+    );
     // The admin may read Shop Secret through it.
     let (status, _, out) = send(
         &s.app,
@@ -379,9 +401,86 @@ async fn pages_are_served_strictly_and_read_only_what_both_may() {
     )
     .await;
     assert_eq!(status, StatusCode::OK, "{out}");
-    // Only data calls.
-    let (status, _, out) = send(&s.app, call(&s.admin, "kv", "set", json!(["a", 1]))).await;
-    assert_eq!(status, StatusCode::NOT_FOUND, "{out}");
+    // Only reads: writes go through the plugin's own routes.
+    for (service, method, args) in [
+        ("kv", "set", json!(["a", 1])),
+        (
+            "docs",
+            "insert",
+            json!([{ "doctype": "Shop Order", "title": "O-2" }]),
+        ),
+        (
+            "docs",
+            "update",
+            json!(["Shop Order", "x", { "title": "y" }]),
+        ),
+    ] {
+        let (status, _, out) = send(&s.app, call(&s.admin, service, method, args)).await;
+        assert_eq!(status, StatusCode::NOT_FOUND, "{service}.{method}: {out}");
+    }
+
+    // The approval warns what a page can do.
+    let (_, _, page) = send(&s.app, get("/api/plugins/shop-ui", Some(&s.admin))).await;
+    let ui_page = page["permissions"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|p| p["permission"] == "ui:page")
+        .unwrap()
+        .clone();
+    assert!(
+        ui_page["description"]
+            .as_str()
+            .unwrap()
+            .contains("can send any data it shows to other websites"),
+        "{ui_page}"
+    );
+}
+
+#[tokio::test]
+async fn a_page_that_navigates_away_gets_its_plugin_disabled_and_audited() {
+    skip_without_db!();
+    let s = site().await;
+    let navigated = |key: &str| {
+        Request::post("/api/plugins/shop-ui/navigated")
+            .header("cookie", &s.sam)
+            .header("content-type", "application/json")
+            .body(Body::from(json!({ "key": key }).to_string()))
+            .unwrap()
+    };
+    // Only for a page or widget it has.
+    assert_eq!(
+        send(&s.app, navigated("nope")).await.0,
+        StatusCode::NOT_FOUND
+    );
+    let (status, _, out) = send(&s.app, navigated("orders")).await;
+    assert_eq!(status, StatusCode::OK, "{out}");
+
+    let (_, _, page) = send(&s.app, get("/api/plugins/shop-ui", Some(&s.admin))).await;
+    assert_eq!(page["state"], "disabled");
+    assert!(
+        page["disabled_reason"]
+            .as_str()
+            .unwrap()
+            .contains("its page orders loaded something other than the plugin's own files"),
+        "{page}"
+    );
+    let actions: Vec<(&str, &str)> = page["audit"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|a| (a["action"].as_str().unwrap(), a["user"].as_str().unwrap()))
+        .collect();
+    assert!(
+        actions.contains(&("ui_navigated", "sam@example.com")),
+        "{actions:?}"
+    );
+    assert!(
+        actions.contains(&("disable", "sam@example.com")),
+        "{actions:?}"
+    );
+    // Its pages are gone from the desk.
+    assert_eq!(listed(&s).await, Vec::<String>::new());
 }
 
 #[tokio::test]

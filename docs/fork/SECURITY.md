@@ -149,19 +149,30 @@ The language model is treated as an untrusted user that can only propose.
 ## Plugin pages
 
 A plugin's pages and widgets are its own HTML in an
-`<iframe sandbox="allow-scripts allow-forms">`, so they run in an opaque
-origin: no cookies, no access to the desk's DOM or storage. Their files are
-served with `Content-Security-Policy: default-src 'none'; script-src
-<plugin UI origin>; connect-src 'none'; … sandbox allow-scripts
-allow-forms`, so a page opened on its own is sandboxed too, can't run
-inline or foreign scripts, and has no network. Data comes only through the
-desk: `POST /api/plugins/<plugin>/bridge` runs the same host calls as the
-plugin's server code (documents only), acting as the signed-in person
-within the plugin's grant. The desk hands the bridge to a frame once; if the
-frame reloads or navigates, it gets nothing more. Tested in
-`plugin_ui.rs` (headers, both sides of the permission intersection) and
-`frontend/e2e/plugin-ui.spec.ts` (in a browser: theme, refusals, the CSP in
-the null-origin frame).
+`<iframe sandbox="allow-scripts">`: an opaque origin (no cookies, no access
+to the desk's DOM or storage), and no forms, popups or top-level
+navigation. Their files are served with `Content-Security-Policy:
+default-src 'none'; script-src <plugin UI origin>; connect-src 'none';
+form-action 'none'; … sandbox allow-scripts`, so a page opened on its own
+is sandboxed too, can't run inline or foreign scripts, and has no network.
+
+Data comes only through the desk, and only to read: `POST
+/api/plugins/<plugin>/bridge` runs `docs.get`, `list` and `count`, for the
+DocTypes in the plugin's `ui:read:<DocType>` permissions only, through the
+same host calls as the plugin's server code, acting as the signed-in person
+within the plugin's grant. Changes go through the plugin's own routes.
+
+The desk hands the bridge to a frame once. If the frame loads a second
+document (the page navigated away or reloaded), the desk removes it and
+calls `POST /api/plugins/<plugin>/navigated`, which disables the plugin
+and audits `ui_navigated` with who saw it. Any signed-in user who sees a
+page can trigger that, so a user could disable a plugin with pages; it is
+audited, and re-enabling is a changeset.
+
+Tested in `plugin_ui.rs` (headers, `ui:read`, both sides of the permission
+intersection, the navigated endpoint) and `frontend/e2e/plugin-ui.spec.ts`
+(in a browser: theme, refusals, the CSP in the null-origin frame, a page
+navigating away, trusted modules unmounting).
 
 Trusted slots and field types are the exception, and are labelled as such:
 their modules run in the desk with the signed-in person's full access. The
@@ -171,11 +182,12 @@ version trusted). No changeset operation sets it, so neither a package nor
 the assistant can, and installing or upgrading a version clears it, so new
 code always needs a new decision (`plugin_ui.rs`, `plugin-ui.spec.ts`).
 
-What is left: a page can navigate its own frame to another site and carry
-data it was given in the URL (CSP has no working `navigate-to`), so a
-page's data is as exposed as its plugin's server code with an `http:`
-permission. Approving `ui:page` deserves the same care as approving
-network access. A separate `plugin_ui_origin` keeps plugin files off the
+What is left: a page can still navigate its own frame to another site and
+carry data it was given in the URL (CSP has no working `navigate-to`). The
+desk notices the second load and disables the plugin, but that request has
+already left. So the approval for `ui:page` and `ui:widget` says so ("can
+send any data it shows to other websites"), and `ui:read` limits what a
+page can be given. A separate `plugin_ui_origin` keeps plugin files off the
 site's origin entirely.
 
 ## Residual risks and recommendations

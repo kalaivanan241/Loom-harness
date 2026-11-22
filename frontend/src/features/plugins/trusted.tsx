@@ -11,12 +11,23 @@ import { entryUrl, pluginUiQuery, type UiEntry } from "./ui-api";
  * server lists them only for plugins a System Manager has trusted. Each is
  * an ES module exporting
  *
- *   mount(element, props) → void | destroy() | { update?(props), destroy?() }
+ *   mount(element, props) → unmount() | { update?(props), unmount() }
  *
- * so plugins needn't share the desk's framework.
+ * so plugins needn't share the desk's framework. The desk unmounts it when
+ * the page changes and when the plugin is disabled or no longer trusted;
+ * a module that doesn't say how to unmount isn't mounted at all.
  */
-type Handle = { update?: (props: unknown) => void; destroy?: () => void };
-type Module = { mount?: (el: HTMLElement, props: unknown) => void | (() => void) | Handle };
+type Handle = { update?: (props: unknown) => void; unmount: () => void };
+type Module = { mount?: (el: HTMLElement, props: unknown) => unknown };
+
+function handleOf(out: unknown): Handle | null {
+  if (typeof out === "function") return { unmount: out as () => void };
+  if (out && typeof out === "object" && typeof (out as Handle).unmount === "function") {
+    const h = out as Handle;
+    return { unmount: () => h.unmount(), update: typeof h.update === "function" ? (p) => h.update?.(p) : undefined };
+  }
+  return null;
+}
 
 const modules = new Map<string, Promise<Module>>();
 
@@ -53,18 +64,25 @@ export function PluginMount({ entry, origin, props, className }: { entry: UiEntr
       .then((mod) => {
         if (cancelled || !ref.current) return;
         if (typeof mod.mount !== "function") throw new Error("it doesn't export mount(element, props)");
-        const out = mod.mount(ref.current, latest.current);
-        handle.current = typeof out === "function" ? { destroy: out } : (out ?? {});
+        const el = ref.current;
+        const out = mod.mount(el, latest.current);
+        const h = handleOf(out);
+        if (!h) {
+          el.replaceChildren();
+          throw new Error("mount(element, props) must return an unmount function, or { update, unmount }");
+        }
+        handle.current = h;
       })
       .catch((e: unknown) => console.warn(`${entry.plugin}: ${entry.kind} ${entry.key} didn't load:`, e));
     return () => {
       cancelled = true;
       try {
-        handle.current?.destroy?.();
+        handle.current?.unmount();
       } catch (e) {
         console.warn(e);
       }
       handle.current = null;
+      ref.current?.replaceChildren();
     };
   }, [entry, origin]);
 

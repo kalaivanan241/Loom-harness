@@ -161,3 +161,47 @@ pub async fn bridge(
         }
     }
 }
+
+#[derive(Debug, Deserialize)]
+pub struct Navigated {
+    /// The page's route or the widget's name.
+    pub key: String,
+}
+
+/// POST /api/plugins/:name/navigated: the desk saw a second document load in
+/// one of the plugin's frames (the page left the plugin's files). The
+/// plugin is disabled at once and the event audited, with who saw it.
+pub async fn navigated(
+    State(state): State<AppState>,
+    Extension(ctx): Extension<RequestContext>,
+    Path(name): Path<String>,
+    Json(body): Json<Navigated>,
+) -> Response {
+    let Some(plugins) = &state.plugins else {
+        return refuse(StatusCode::NOT_FOUND, "plugins are not set up", "NotFound");
+    };
+    match loom_plugin::ui::navigated_away(
+        &state.pool,
+        plugins.registry(),
+        &name,
+        &body.key,
+        &ctx.user,
+    )
+    .await
+    {
+        Ok(true) => {
+            let _ = plugins.sync().await;
+            Json(json!({ "disabled": true })).into_response()
+        }
+        Ok(false) => refuse(
+            StatusCode::NOT_FOUND,
+            format!("{name} has no running page or widget {}", body.key),
+            "NotFound",
+        ),
+        Err(e) => refuse(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            e.to_string(),
+            "DatabaseError",
+        ),
+    }
+}

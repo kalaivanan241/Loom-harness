@@ -229,7 +229,11 @@ pub async fn trust(
         );
     };
     match loom_plugin::admin::set_trusted(&state.pool, &name, &ctx.user, trusted).await {
-        Ok(true) => Json(json!({ "trusted": trusted })).into_response(),
+        Ok(true) => {
+            // Desk sessions drop (or load) its slots and field types now.
+            state.realtime.publish("plugins_changed", json!({}));
+            Json(json!({ "trusted": trusted })).into_response()
+        }
         Ok(false) => refuse(
             StatusCode::NOT_FOUND,
             format!("{name} is not installed"),

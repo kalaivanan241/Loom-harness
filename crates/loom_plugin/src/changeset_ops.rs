@@ -146,6 +146,9 @@ fn describe_permissions(
                 "{p}: anyone can call /api/public/{namespace}{path} without signing in"
             )),
             Permission::Secret(name) => Some(format!("{p}: a new secret, \u{201c}{name}\u{201d}")),
+            Permission::UiPage | Permission::UiWidget => {
+                Some(format!("{p}: can send any data it shows to other websites"))
+            }
             _ => None,
         };
         flags.extend(flag);

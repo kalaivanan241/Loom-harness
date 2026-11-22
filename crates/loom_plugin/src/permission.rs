@@ -36,6 +36,9 @@ pub enum Permission {
     Service(String),
     UiPage,
     UiWidget,
+    /// `ui:read:<DocType>`: a DocType the plugin's pages and widgets may
+    /// read through the desk's bridge (and no other).
+    UiRead(String),
     UiSlot(String),
     UiFieldType,
 }
@@ -123,6 +126,12 @@ impl Permission {
             ("ui", Some("page"), None) => Permission::UiPage,
             ("ui", Some("widget"), None) => Permission::UiWidget,
             ("ui", Some("fieldtype"), None) => Permission::UiFieldType,
+            ("ui", Some("read"), Some(doctype)) => {
+                if doctype.trim() != doctype || doctype.is_empty() || doctype.contains('*') {
+                    return bad("name one DocType its pages may read");
+                }
+                Permission::UiRead(doctype.to_string())
+            }
             ("ui", Some("slot"), Some(slot)) if valid_slot(slot) => {
                 Permission::UiSlot(slot.to_string())
             }
@@ -163,7 +172,10 @@ impl Permission {
             Permission::Notify(channel) => format!("Send notifications through {channel}"),
             Permission::LlmUse => "Use the AI model (counts towards the site's AI usage)".into(),
             Permission::Service(key) => format!("Use the {key} service"),
-            Permission::UiPage => "Add pages to the app".into(),
+            Permission::UiPage => {
+                "Add pages to the app. A page can send any data it shows to other websites".into()
+            }
+            Permission::UiRead(doctype) => format!("Show {doctype} records on its pages"),
             Permission::UiWidget => "Add dashboard widgets".into(),
             Permission::UiSlot(slot) => format!("Add content to the {slot} area of the app"),
             Permission::UiFieldType => "Add field types to forms".into(),
@@ -192,6 +204,7 @@ impl fmt::Display for Permission {
             Permission::Service(k) => write!(f, "service:{k}"),
             Permission::UiPage => f.write_str("ui:page"),
             Permission::UiWidget => f.write_str("ui:widget"),
+            Permission::UiRead(d) => write!(f, "ui:read:{d}"),
             Permission::UiSlot(s) => write!(f, "ui:slot:{s}"),
             Permission::UiFieldType => f.write_str("ui:fieldtype"),
         }

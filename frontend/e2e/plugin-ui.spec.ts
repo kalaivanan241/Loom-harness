@@ -1,34 +1,25 @@
+// Plugins in the desk, in Chromium.
+//
 // P2 acceptance test 4: a plugin's page renders with the site's theme,
 // reads data through the bridge within its permissions, and is refused
 // other data; its CSP lets its own scripts run in the null-origin frame
-// and blocks everything else.
+// and blocks everything else. A page that leaves the plugin's files gets
+// its plugin disabled. Trusted slots and field types run only while their
+// plugin is trusted and enabled, and leave nothing mounted behind.
 //
-// Needs DATABASE_URL (the site's database) so the fixture plugin can be
+// Needs DATABASE_URL (the site's database) so the fixture plugins can be
 // installed with `loom plugin install`; LOOM_BIN overrides the binary.
 import { execFileSync } from "node:child_process";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import {
-  expect,
-  test,
-  type APIRequestContext,
-  type Frame,
-  type Page,
-} from "@playwright/test";
+import { expect, test, type APIRequestContext, type Frame, type Page } from "@playwright/test";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const repo = resolve(here, "../..");
-const fixture = resolve(here, "fixtures/shop-ui");
 const bin = process.env.LOOM_BIN ?? resolve(repo, "target/debug/loom_cli");
-const ADMIN = {
-  email: "Administrator",
-  password: process.env.LOOM_ADMIN_PASSWORD ?? "admin",
-};
+const ADMIN = { email: "Administrator", password: process.env.LOOM_ADMIN_PASSWORD ?? "admin" };
 
-test.skip(
-  !process.env.DATABASE_URL,
-  "needs DATABASE_URL to install the fixture plugin",
-);
+test.skip(!process.env.DATABASE_URL, "needs DATABASE_URL to install the fixture plugins");
 
 async function login(page: Page) {
   await page.goto("/login");
@@ -38,75 +29,60 @@ async function login(page: Page) {
   await expect(page).toHaveURL(/\/app/);
 }
 
-async function install(request: APIRequestContext) {
-  await request.post("/api/auth/login", { data: ADMIN });
-  const plugins = (await (await request.get("/api/plugins")).json()) as {
-    data: { name: string }[];
-  };
-  if (plugins.data.some((p) => p.name === "shop-ui")) return;
-  execFileSync(bin, ["plugin", "pack", "--dir", fixture], { stdio: "pipe" });
-  const out = execFileSync(
-    bin,
-    ["plugin", "install", resolve(fixture, "shop-ui-1.0.0.loomplugin")],
-    { encoding: "utf8" },
-  );
+/** Pack a fixture plugin and install it with a changeset, once. */
+async function install(request: APIRequestContext, plugin: string) {
+  const plugins = (await (await request.get("/api/plugins")).json()) as { data: { name: string }[] };
+  if (plugins.data.some((p) => p.name === plugin)) return;
+  const dir = resolve(here, "fixtures", plugin);
+  execFileSync(bin, ["plugin", "pack", "--dir", dir], { stdio: "pipe" });
+  const out = execFileSync(bin, ["plugin", "install", resolve(dir, `${plugin}-1.0.0.loomplugin`)], { encoding: "utf8" });
   const name = out.match(/Drafted changeset (\S+):/)?.[1];
   expect(name, out).toBeTruthy();
   for (const step of ["test", "approve", "apply"]) {
-    const res = await request.post(`/api/changeset/${name}/${step}`, {
-      data: { confirm: true },
-    });
+    const res = await request.post(`/api/changeset/${name}/${step}`, { data: { confirm: true } });
     expect(res.ok(), `${step}: ${await res.text()}`).toBeTruthy();
   }
-  // Every process syncs on NOTIFY; wait until this one runs it.
-  await expect
-    .poll(
-      async () =>
-        (
-          (await (await request.get("/api/plugins/ui")).json()) as {
-            data: unknown[];
-          }
-        ).data.length,
-    )
-    .toBeGreaterThan(0);
 }
 
-function pluginFrame(page: Page): Frame {
-  const frame = page
-    .frames()
-    .find((f) => f.url().includes("/api/plugin-ui/shopui/"));
+function pluginFrame(page: Page, namespace = "shopui"): Frame {
+  const frame = page.frames().find((f) => f.url().includes(`/api/plugin-ui/${namespace}/`));
   if (!frame) throw new Error("the plugin's frame isn't there");
   return frame;
 }
 
-const background = (where: Page | Frame) =>
-  where.evaluate(() => getComputedStyle(document.body).backgroundColor);
+const background = (where: Page | Frame) => where.evaluate(() => getComputedStyle(document.body).backgroundColor);
+
+/** How many of shop-ui's desk modules are mounted now. */
+const live = (page: Page) => page.evaluate(() => (window as { __shopui?: number }).__shopui ?? 0);
 
 test.beforeAll(async ({ playwright, baseURL }) => {
   const request = await playwright.request.newContext({ baseURL });
-  await install(request);
+  await request.post("/api/auth/login", { data: ADMIN });
+  for (const plugin of ["shop-ui", "nav-probe"]) await install(request, plugin);
+  // Every process syncs on NOTIFY; wait until this one runs them.
+  await expect
+    .poll(async () => ((await (await request.get("/api/plugins/ui")).json()) as { data: unknown[] }).data.length)
+    .toBeGreaterThanOrEqual(3);
   await request.dispose();
 });
 
-test("a plugin page reads its data through the desk, in the desk's theme, and nothing else", async ({
-  page,
-}) => {
+test("a plugin page reads its data through the desk, in the desk's theme, and nothing else", async ({ page }) => {
   await login(page);
   await page.goto("/app/p/shopui/items");
   const frame = page.frameLocator('iframe[title="Items"]');
   await expect(frame.getByText("Signed in as Administrator")).toBeVisible();
+  expect(await page.locator('iframe[title="Items"]').getAttribute("sandbox")).toBe("allow-scripts");
 
-  // Its own data, both ways.
+  // It reads its data through the bridge and changes it through its route.
   const title = `Bolt ${Date.now()}`;
   await frame.getByLabel("New item").fill(title);
   await frame.getByRole("button", { name: "Add" }).click();
-  await expect(
-    frame.getByRole("listitem").filter({ hasText: title }),
-  ).toBeVisible();
+  await expect(frame.getByRole("listitem").filter({ hasText: title })).toBeVisible();
   await expect(page.getByText("Added")).toBeVisible();
 
   // Other data, and the network, are refused.
   await expect(frame.locator("#refused")).toContainText("PermissionDenied");
+  await expect(frame.locator("#refused")).toContainText("ui:read:DocType");
   await expect(frame.locator("#network")).toHaveText("fetch blocked");
 
   // The desk's theme, and a change of it.
@@ -120,9 +96,7 @@ test("a plugin page reads its data through the desk, in the desk's theme, and no
 
   // The widget, on the home page.
   await page.goto("/app");
-  await expect(
-    page.frameLocator('iframe[title="Item count"]').getByText(/\d+ items/),
-  ).toBeVisible();
+  await expect(page.frameLocator('iframe[title="Item count"]').getByText(/\d+ items/)).toBeVisible();
 });
 
 test("the page's CSP runs its own scripts in the null-origin frame and blocks the rest", async ({ playwright, baseURL }) => {
@@ -158,13 +132,30 @@ test("the page's CSP runs its own scripts in the null-origin frame and blocks th
   await browser.close();
 });
 
-test("a plugin's slots and field types run in the desk only once a System Manager trusts it", async ({ page }) => {
+test("a page that leaves the plugin's files is closed, and its plugin disabled and audited", async ({ page }) => {
+  await login(page);
+  await page.goto("/app/p/navprobe/probe");
+  await expect(page.frameLocator('iframe[title="Probe"]').getByText("ready")).toBeVisible();
+
+  // The page navigates its own frame elsewhere (it could carry data in the URL).
+  const frame = pluginFrame(page, "navprobe");
+  await frame.evaluate(() => (location.href = "data:text/html,<p>elsewhere</p>")).catch(() => undefined);
+
+  await expect(page.getByRole("alert").filter({ hasText: "Probe left Loom" })).toBeVisible();
+  await expect(page.locator('iframe[title="Probe"]')).toHaveCount(0);
+  const plugin = await (await page.request.get("/api/plugins/nav-probe")).json();
+  expect(plugin.state).toBe("disabled");
+  expect(plugin.audit.map((a: { action: string }) => a.action)).toContain("ui_navigated");
+});
+
+test("slots and field types run only while their plugin is trusted and enabled, and leave nothing mounted", async ({ page }) => {
   await login(page);
   // Not trusted: its pages work, its desk code doesn't load.
   await page.goto("/app/SHOPUI%20Item/new");
   await expect(page.getByLabel("Title")).toBeVisible();
   await expect(page.getByTestId("shop-badge")).toHaveCount(0);
   await expect(page.getByRole("group", { name: "Rating" })).toHaveCount(0);
+  await expect(page.getByLabel("Rating")).toBeVisible();
 
   await page.goto("/app/plugins/shop-ui");
   await expect(page.getByText("Wants to run code in the desk")).toBeVisible();
@@ -187,7 +178,34 @@ test("a plugin's slots and field types run in the desk only once a System Manage
   await page.reload();
   await expect(page.getByRole("button", { name: "4 stars" })).toHaveAttribute("aria-pressed", "true");
   await expect(page.getByRole("button", { name: "5 stars" })).toHaveAttribute("aria-pressed", "false");
-  const name = decodeURIComponent(page.url().split("/").pop() ?? "");
+  const docUrl = page.url();
+  const name = decodeURIComponent(docUrl.split("/").pop() ?? "");
   const doc = await page.request.get(`/api/resource/SHOPUI%20Item/${encodeURIComponent(name)}`);
   expect((await doc.json()).data.rating).toBe(4);
+
+  // Leaks: on this form, the badge, the action and the field are mounted.
+  await expect.poll(() => live(page)).toBe(3);
+  // Leaving the form (in the app, no reload) unmounts the form's two.
+  await page.getByRole("link", { name: "SHOPUI Item" }).first().click();
+  await expect(page).toHaveURL(/\/app\/SHOPUI%20Item$/);
+  await expect.poll(() => live(page)).toBe(1);
+
+  // No longer trusted: everything unmounts, and the field is an Int again.
+  await page.goto(docUrl);
+  await expect.poll(() => live(page)).toBe(3);
+  await page.request.post("/api/plugins/shop-ui/trust", { data: { trusted: false } });
+  await expect.poll(() => live(page)).toBe(0);
+  await expect(page.getByTestId("shop-badge")).toHaveCount(0);
+  await expect(page.getByRole("group", { name: "Rating" })).toHaveCount(0);
+  await expect(page.getByLabel("Rating")).toHaveValue("4");
+
+  // Trusted again, then disabled: the same.
+  await page.request.post("/api/plugins/shop-ui/trust", { data: { trusted: true } });
+  await expect.poll(() => live(page)).toBe(3);
+  await expect(page.getByRole("group", { name: "Rating" })).toBeVisible();
+  const off = await page.request.post("/api/plugins/shop-ui/disable", { data: { reason: "leak test" } });
+  expect(off.ok(), await off.text()).toBeTruthy();
+  await expect.poll(() => live(page)).toBe(0);
+  await expect(page.getByTestId("shop-badge")).toHaveCount(0);
+  await expect(page.getByLabel("Rating")).toHaveValue("4");
 });

@@ -269,9 +269,13 @@ export interface UiPage {
 
 export type UiSlotName = "form.sidebar" | "form.header.actions" | "list.row.actions" | "navbar.right";
 
-/** What a slot or field type module exports. */
+/**
+ * What a slot or field type module exports. `mount` must return how to
+ * unmount it: the desk calls that when the page changes and when the
+ * plugin is disabled or no longer trusted, and must find nothing left.
+ */
 export interface UiModule<P = Record<string, unknown>> {
-  mount(element: HTMLElement, props: P): void | (() => void) | { update?(props: P): void; destroy?(): void };
+  mount(element: HTMLElement, props: P): (() => void) | { update?(props: P): void; unmount(): void };
 }
 
 export interface UiWidget {

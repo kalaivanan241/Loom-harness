@@ -7,14 +7,17 @@
   "namespace": "shopui",
   "requires": [
     "ui@1",
-    "docs@1"
+    "docs@1",
+    "api@1"
   ],
   "permissions": [
     "ui:page",
     "ui:widget",
+    "ui:read:SHOPUI Item",
     "ui:slot:navbar.right",
     "ui:slot:form.header.actions",
     "ui:fieldtype",
+    "api:auth:/items",
     "doc:read:SHOPUI Item",
     "doc:write:SHOPUI Item"
   ]

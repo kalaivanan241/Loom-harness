@@ -1,9 +1,11 @@
 import type { UiModule } from "@loom/plugin-sdk";
+import { mounted } from "./lib/live";
 
 type Props = { value: unknown; readOnly: boolean; onChange(value: number): void };
 
 /** A 1-5 rating, stored in the field (an Int). */
 export const mount: UiModule<Props>["mount"] = (el, first) => {
+  const gone = mounted();
   let props = first;
   const group = document.createElement("div");
   group.setAttribute("role", "group");
@@ -34,6 +36,9 @@ export const mount: UiModule<Props>["mount"] = (el, first) => {
       props = next;
       paint();
     },
-    destroy: () => group.remove(),
+    unmount() {
+      group.remove();
+      gone();
+    },
   };
 };

@@ -1,0 +1,14 @@
+{
+  "name": "nav-probe",
+  "version": "1.0.0",
+  "title": "Nav probe",
+  "description": "End-to-end fixture: a page that tries to leave Loom.",
+  "loom_api": "^1.0",
+  "namespace": "navprobe",
+  "requires": [
+    "ui@1"
+  ],
+  "permissions": [
+    "ui:page"
+  ]
+}

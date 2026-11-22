@@ -271,6 +271,7 @@ pub async fn run(args: ServeArgs) -> anyhow::Result<()> {
     loom_api::server::spawn_meta_listener(state.clone());
     loom_api::server::spawn_notification_listener(state.clone());
     loom_api::server::spawn_realtime_listener(state.clone());
+    loom_api::server::spawn_plugin_change_forwarder(state.clone());
 
     // Resolve frontend directory: explicit flag > frontend/dist default
     let frontend_dir = args.frontend_dir.or_else(|| {

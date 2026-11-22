@@ -126,6 +126,26 @@ pub fn spawn_realtime_listener(state: AppState) {
     });
 }
 
+/// Tell desk sessions when this process's plugins change (enabled,
+/// disabled, trusted code withdrawn), so they reload their pages, slots and
+/// field types.
+pub fn spawn_plugin_change_forwarder(state: AppState) {
+    let Some(plugins) = state.plugins.clone() else {
+        return;
+    };
+    let mut changes = plugins.subscribe();
+    tokio::spawn(async move {
+        // A lagged receiver still means something changed.
+        while let Ok(()) | Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) =
+            changes.recv().await
+        {
+            state
+                .realtime
+                .publish("plugins_changed", serde_json::json!({}));
+        }
+    });
+}
+
 /// Build the Axum router with all API routes.
 pub fn build_router(state: AppState, frontend_dir: Option<String>) -> Router {
     // Build auth middleware that captures state
@@ -256,6 +276,10 @@ pub fn build_router(state: AppState, frontend_dir: Option<String>) -> Router {
         .route("/api/plugins", get(routes::plugins_admin::list))
         .route("/api/plugins/ui", get(routes::plugin_ui::list))
         .route("/api/plugins/:name/bridge", post(routes::plugin_ui::bridge))
+        .route(
+            "/api/plugins/:name/navigated",
+            post(routes::plugin_ui::navigated),
+        )
         .route(
             "/api/plugins/packages",
             post(routes::plugins_admin::upload).layer(axum::extract::DefaultBodyLimit::max(

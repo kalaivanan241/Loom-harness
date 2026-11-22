@@ -3,7 +3,7 @@
 // data comes through the desk, as the person using it, within the plugin's
 // permissions.
 
-import type { DocTypeName, Doc, Filters, ListOptions, NewDoc } from "@loom/plugin-sdk";
+import type { DocTypeName, Doc, Filters, ListOptions } from "@loom/plugin-sdk";
 
 export interface PageContext {
   /** The person using the desk. */
@@ -33,13 +33,15 @@ export interface BridgeError extends Error {
 export interface Loom {
   readonly context: PageContext;
   readonly theme: Theme;
-  /** Documents, as the person using the desk within the plugin's permissions. */
+  /**
+   * Read documents of the DocTypes in the plugin's `ui:read:<DocType>`
+   * permissions, as the person using the desk within the plugin's grant.
+   * To change data, call one of the plugin's routes with `api`.
+   */
   docs: {
     get<T extends DocTypeName>(doctype: T, name: string): Promise<Doc<T> | null>;
     list<T extends DocTypeName>(doctype: T, options?: ListOptions<T>): Promise<Doc<T>[]>;
     count<T extends DocTypeName>(doctype: T, filters?: Filters<T>): Promise<number>;
-    insert<T extends DocTypeName>(doc: NewDoc<T> & { doctype: T }): Promise<Doc<T>>;
-    update<T extends DocTypeName>(doctype: T, name: string, changes: Partial<Doc<T>>): Promise<Doc<T>>;
   };
   /** The plugin's own routes (ctx.api), as the person using the desk. */
   api: {
@@ -51,7 +53,11 @@ export interface Loom {
   };
   /** Messages on the plugin's topics (ctx.realtime.publish). Returns a stop function. */
   listen(topic: string, handler: (payload: unknown) => void): () => void;
-  /** Open a desk page ("/app/..."). */
+  /**
+   * Open a desk page ("/app/..."). A page must never load another document
+   * in its own frame (navigate, reload, submit a form): the desk takes that
+   * as the page leaving the plugin's files and disables the plugin.
+   */
   navigate(href: string): void;
   toast(message: string, options?: { kind?: "info" | "success" | "error" }): void;
   /** The desk changed theme; the CSS variables are already applied. */

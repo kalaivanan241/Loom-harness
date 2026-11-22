@@ -96,8 +96,6 @@ function bridge({ port, context, theme }, apply) {
       get: (doctype, name) => call("get", [doctype, name]),
       list: (doctype, options) => call("list", [doctype, options ?? {}]),
       count: (doctype, filters) => call("count", filters === undefined ? [doctype] : [doctype, filters]),
-      insert: (doc) => call("insert", [doc]),
-      update: (doctype, name, changes) => call("update", [doctype, name, changes]),
     },
     api: { get: api("GET"), post: api("POST"), put: api("PUT"), patch: api("PATCH"), delete: api("DELETE") },
     listen(topic, handler) {
