@@ -402,6 +402,30 @@ Tests run **in Loom's QuickJS runtime**, not in Node, so they exercise the real 
 
 **Review stop.** After commit 3, and before commit 4 builds on it, a throwaway `rquickjs` spike checks limits, interrupts, async host calls and dropping a runtime mid-promise. Its results are reported for review.
 
+**Spike results** (`rquickjs` 0.14.0 with `futures`, `parallel`, `macro`, `loader`; release build on this 2-vCPU server; throwaway code, not committed):
+
+| Check | Result |
+|---|---|
+| Cold start, 228 KB bundle | runtime + context 0.3 ms; module from source 24 ms; from host-compiled bytecode 3.3 ms (bytecode is 494 KB). Heap after load 2.5 MB. |
+| Warm invocation, no host calls | 3.7 µs |
+| Async host call through a broker loop (`select!` between the invocation and its calls, as in `serve_calls`) | 1.9 µs per `await host(...)`. A host error rejects the JS promise and `try/catch` sees it. |
+| `while (true) {}`, 200 ms CPU budget | stopped at 200 ms with `interrupted` |
+| CPU budget paused while host calls are pending | 10 × 100 ms host waits under a 200 ms budget: passes (wall 1.0 s, CPU 0.3 ms); 400 ms of busy JS: stopped |
+| Allocation bomb, 32 MB limit | `out of memory` after 52 ms; a 1 GB `repeat` fails with `invalid string length`; other runtimes unaffected |
+| Deep recursion, 256 KB stack | `Maximum call stack size exceeded`; deeply nested `JSON.parse` too; no process crash |
+| Catastrophic regex `/(a+)+$/` | interrupted at the 200 ms budget (the regex engine checks the interrupt) |
+| Drop an invocation mid-promise, then the runtime, ×200 | no panic, RSS unchanged |
+| `parallel`: 4 runtimes spinning 300 ms on 2 threads | 600 ms wall (truly parallel); a runtime moved between Tokio tasks keeps working |
+| `import 'fs'`, `import './other.js'` | refused ("Error resolving module"); only the virtual `@loom/plugin-sdk` resolves |
+| Globals | no `require`, `process`, `fetch`, `setTimeout`, `std`, `os`, `WebAssembly`; `eval` exists (harmless inside the sandbox) |
+
+Consequences for commit 4:
+- The design holds as planned; no fallback to one OS thread per runtime is needed.
+- Bytecode caching is worth it (7× faster replicas). Bytecode is loaded with an `unsafe` call that trusts its input, so the host only ever loads bytecode **it compiled itself** from the package's `dist/server.js`; bytecode inside a package is never read.
+- A runtime survives an interrupt or OOM, but its JS state may be half-updated, so the plan's "discard it" rule stays.
+- Host errors need a real JS `Error` with `name` and `permission` (the default conversion wraps the message in rquickjs's own text).
+- `async_with` needs async closures, so the workspace `rust-version` goes to 1.87 (rquickjs's minimum) in commit 4.
+
 4. The `loom_plugin` crate: runtime, limits and pool, with sandbox tests (acceptance test 3).
 5. Manifest, permissions parsing and plain-language text, the service registry, lifecycle, and registration tracking with the leak check (acceptance tests 1 and 2).
 6. Core services, then `CompositeHookRunner` and the route mounts (acceptance tests 4, 5 and 7).
