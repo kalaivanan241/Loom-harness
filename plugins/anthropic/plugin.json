@@ -1,0 +1,12 @@
+{
+  "name": "anthropic",
+  "version": "1.0.0",
+  "title": "Anthropic",
+  "description": "Claude as the site's language model, for plugins that use ctx.llm.",
+  "loom_api": "^1.0",
+  "namespace": "anthropic",
+  "requires": ["http@1", "secrets@1"],
+  "provides": [{ "key": "llm.provider.anthropic", "version": "1.0.0" }],
+  "permissions": ["http:api.anthropic.com", "secret:api_key"],
+  "settings": "doctypes/anthropic_settings.json"
+}

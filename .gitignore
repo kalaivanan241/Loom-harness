@@ -11,6 +11,7 @@
 # Plugin tooling
 /packages/*/node_modules
 *.loomplugin
+/plugins/*/dist
 
 # Sites (per-site data, not framework)
 sites/*/site_config.json

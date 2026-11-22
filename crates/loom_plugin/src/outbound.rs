@@ -27,6 +27,8 @@ use crate::error::HostError;
 use crate::permission::{Permission, PermissionSet};
 
 pub const TIMEOUT: Duration = Duration::from_secs(10);
+/// The longest `timeout` a request may ask for (model calls are slow).
+pub const MAX_TIMEOUT: Duration = Duration::from_secs(120);
 pub const MAX_RESPONSE_BYTES: usize = 5 * 1024 * 1024;
 const MAX_REDIRECTS: usize = 5;
 
@@ -145,6 +147,8 @@ pub struct Request {
     pub url: Url,
     pub headers: Vec<(String, String)>,
     pub body: Vec<u8>,
+    /// Longer than the default, when the plugin asked for it.
+    pub timeout: Option<Duration>,
 }
 
 #[derive(Debug, Clone, Default)]
@@ -185,6 +189,9 @@ impl Transport for Network {
     async fn send(&self, r: Request) -> Result<Response, String> {
         let method = reqwest::Method::from_bytes(r.method.as_bytes()).map_err(|e| e.to_string())?;
         let mut req = self.client.request(method, r.url);
+        if let Some(t) = r.timeout {
+            req = req.timeout(t);
+        }
         for (k, v) in &r.headers {
             req = req.header(k, v);
         }
@@ -317,6 +324,19 @@ where
                 .collect()
         })
         .unwrap_or_default();
+    let timeout = match options["timeout"].as_f64() {
+        None => None,
+        Some(s) if s > 0.0 && s <= MAX_TIMEOUT.as_secs_f64() => Some(Duration::from_secs_f64(s)),
+        Some(_) => {
+            return Err(HostError::new(
+                "TypeError",
+                format!(
+                    "http.fetch: timeout is in seconds, at most {}",
+                    MAX_TIMEOUT.as_secs()
+                ),
+            ))
+        }
+    };
     let mut body = match &options["body"] {
         Value::Null => Vec::new(),
         Value::String(s) => s.clone().into_bytes(),
@@ -359,6 +379,7 @@ where
             url: url.clone(),
             headers: headers.clone(),
             body: body.clone(),
+            timeout,
         };
         let res = transport
             .send(request)

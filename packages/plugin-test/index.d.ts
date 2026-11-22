@@ -55,6 +55,8 @@ export interface TestContext {
   request(method: string, path: string, options?: { body?: unknown; headers?: Record<string, string> }): Promise<Response>;
   /** Call one of the plugin's ai.tools as the assistant would, as this user. */
   callTool(name: string, input?: Record<string, unknown>): Promise<unknown>;
+  /** Call a method of a service this plugin provides, as another plugin would, as this user. */
+  callService(key: string, method: string, ...args: unknown[]): Promise<unknown>;
   /** Run one of the plugin's job handlers now. */
   runJob(name: string, payload?: unknown): Promise<void>;
   /** Move the clock on ("30m", "2h", "1d"): schedules that fall due run, then every queued job of the plugin that is due. Returns how many jobs ran. */

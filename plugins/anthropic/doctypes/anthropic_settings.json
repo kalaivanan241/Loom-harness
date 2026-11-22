@@ -1,0 +1,23 @@
+{
+  "name": "Anthropic Settings",
+  "module": "Anthropic",
+  "is_single": true,
+  "fields": [
+    {
+      "fieldname": "model",
+      "fieldtype": "Data",
+      "label": "Model",
+      "default": "claude-opus-5-5",
+      "description": "Used when a plugin doesn't ask for one."
+    },
+    {
+      "fieldname": "effort",
+      "fieldtype": "Select",
+      "label": "Effort",
+      "options": "low\nmedium\nhigh\nxhigh\nmax",
+      "default": "medium",
+      "description": "How hard the model thinks: higher is slower and costs more."
+    }
+  ],
+  "permissions": [{ "role": "System Manager", "read": true, "write": true }]
+}

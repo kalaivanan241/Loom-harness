@@ -12,6 +12,7 @@ function testContext(host, as) {
     request: (method, path, options) => host.request(as, method, path, options ?? {}),
     runJob: (name, payload) => host.runJob(name, payload ?? null),
     callTool: (name, input) => host.callTool(as, name, input ?? {}),
+    callService: (key, method, ...args) => host.callService(as, key, method, args),
     advance: (duration) => host.advance(duration),
     secrets: (values) => host.secrets(values),
     registrations: () => host.registrations(),

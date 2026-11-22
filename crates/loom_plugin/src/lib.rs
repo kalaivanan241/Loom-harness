@@ -22,6 +22,7 @@ pub mod hook_runner;
 pub mod http;
 pub mod jobs;
 mod limits;
+pub mod llm;
 pub mod manager;
 pub mod manifest;
 pub mod migrate;

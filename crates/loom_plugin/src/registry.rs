@@ -40,6 +40,7 @@ pub enum Kind {
     Event,
     Cleanup,
     Tool,
+    LlmTool,
 }
 
 impl Kind {
@@ -53,6 +54,7 @@ impl Kind {
             Kind::Event => "event",
             Kind::Cleanup => "cleanup",
             Kind::Tool => "tool",
+            Kind::LlmTool => "llm_tool",
         }
     }
 
@@ -66,6 +68,7 @@ impl Kind {
             "event" => Kind::Event,
             "cleanup" => Kind::Cleanup,
             "tool" => Kind::Tool,
+            "llm_tool" => Kind::LlmTool,
             _ => return None,
         })
     }
@@ -231,6 +234,8 @@ struct Tables {
     cleanups: BTreeMap<String, Handler>,
     /// `<namespace>__<tool>` → the tool.
     tools: BTreeMap<String, Tool>,
+    /// (plugin, name) → a tool its `ctx.llm.run` may give the model.
+    llm_tools: BTreeMap<(String, String), Tool>,
 }
 
 pub struct Registry {
@@ -363,6 +368,18 @@ impl Registry {
                     return Err(format!("tool {} is already registered", reg.key));
                 }
             }
+            Kind::LlmTool => {
+                let tool = Tool {
+                    handler: handler(),
+                    name: reg.key.clone(),
+                    description: s("description"),
+                    input: d["input"].clone(),
+                    read_only: false,
+                };
+                if t.llm_tools.insert((name, reg.key.clone()), tool).is_some() {
+                    return Err(format!("llm tool {} is already registered", reg.key));
+                }
+            }
         }
         Ok(())
     }
@@ -416,6 +433,10 @@ impl Registry {
                 .is_some(),
             Kind::Cleanup => t.cleanups.remove(name).is_some(),
             Kind::Tool => t.tools.remove(&s("name")).is_some(),
+            Kind::LlmTool => t
+                .llm_tools
+                .remove(&(name.to_string(), reg.key.clone()))
+                .is_some(),
         }
     }
 
@@ -461,6 +482,11 @@ impl Registry {
                 out.push((Kind::Tool, tool.name.clone()));
             }
         }
+        for (p, name) in t.llm_tools.keys() {
+            if p == plugin {
+                out.push((Kind::LlmTool, name.clone()));
+            }
+        }
         out
     }
 
@@ -482,6 +508,7 @@ impl Registry {
         t.cleanups.remove(plugin);
         t.tools
             .retain(|_, tool| tool.handler.plugin.name() != plugin);
+        t.llm_tools.retain(|(p, _), _| p != plugin);
     }
 
     /// Whether a provider of `key` is available (any version).
@@ -563,6 +590,21 @@ impl Registry {
     /// Every plugin tool, by name.
     pub fn tools(&self) -> Vec<Tool> {
         self.read().tools.values().cloned().collect()
+    }
+
+    pub fn llm_tool(&self, plugin: &str, name: &str) -> Option<Tool> {
+        let key = (plugin.to_string(), name.to_string());
+        self.read().llm_tools.get(&key).cloned()
+    }
+
+    /// Active service keys starting with `prefix` (`llm.provider.`).
+    pub fn services_with_prefix(&self, prefix: &str) -> Vec<String> {
+        self.read()
+            .services
+            .keys()
+            .filter(|k| k.starts_with(prefix))
+            .cloned()
+            .collect()
     }
 
     pub fn tool(&self, name: &str) -> Option<Tool> {

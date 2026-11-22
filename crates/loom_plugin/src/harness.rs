@@ -600,6 +600,34 @@ impl Harness<'_> {
                     )),
                 }
             }
+            "callService" => {
+                // As another plugin would: the provider's own grant, as this person.
+                let ctx = self.person(&arg(0)).await;
+                let key = text(1);
+                if self.manager.registry().provider_of(&key).as_deref() != Some(plugin) {
+                    return Err(HostError::new(
+                        "NotFound",
+                        format!("this plugin doesn't provide {key}"),
+                    ));
+                }
+                let env = CallEnv::new(
+                    ctx,
+                    self.hooks.as_ref(),
+                    Phase::Free,
+                    self.plugin.clone(),
+                    self.manager.registry(),
+                );
+                let args = arg(3).as_array().cloned().unwrap_or_default();
+                serve::run_service(
+                    &mut Conn::Pool(&self.pool),
+                    &env,
+                    &key,
+                    &text(2),
+                    &args,
+                    None,
+                )
+                .await
+            }
             "mockHttp" => {
                 let list = match arg(1) {
                     Value::Array(items) => items,

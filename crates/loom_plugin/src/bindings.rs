@@ -31,6 +31,7 @@ pub const REGISTRATIONS: &[&str] = &[
     "ctx.provide",
     "ctx.on",
     "ai.tool",
+    "llm.tool",
 ];
 
 pub struct PluginBindings {
@@ -209,6 +210,46 @@ impl PluginBindings {
                 reg(Kind::Event, event, handler(1)?, json!({}))
             }
             ("ctx", "cleanup") => reg(Kind::Cleanup, "cleanup".into(), handler(0)?, json!({})),
+            ("llm", "tool") => {
+                needs("llm")?;
+                let name = text(0, "the tool name")?;
+                let ok = name.len() <= 64
+                    && name.chars().next().is_some_and(|c| c.is_ascii_alphabetic())
+                    && name
+                        .chars()
+                        .all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-');
+                if !ok {
+                    return Err(type_error(&format!(
+                        "llm.tool: '{name}' must be letters, digits, _ and -"
+                    )));
+                }
+                let def = arg(1);
+                let description = def["description"]
+                    .as_str()
+                    .unwrap_or_default()
+                    .trim()
+                    .to_string();
+                if description.is_empty() {
+                    return Err(type_error(
+                        "llm.tool: the definition needs a description (the model reads it)",
+                    ));
+                }
+                let input = match &def["input"] {
+                    Value::Null => json!({ "type": "object", "properties": {} }),
+                    schema => schema.clone(),
+                };
+                if input["type"] != "object" || jsonschema::validator_for(&input).is_err() {
+                    return Err(type_error(
+                        "llm.tool: input must be a valid JSON Schema with \"type\": \"object\"",
+                    ));
+                }
+                reg(
+                    Kind::LlmTool,
+                    name,
+                    handler(2)?,
+                    json!({ "description": description, "input": input }),
+                )
+            }
             ("ai", "tool") => {
                 needs("ai")?;
                 let name = text(0, "the tool name")?;

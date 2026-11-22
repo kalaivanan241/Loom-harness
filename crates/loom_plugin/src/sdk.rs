@@ -142,6 +142,8 @@ export interface FetchOptions {
   headers?: Record<string, string>;
   /** A string is sent as is; anything else as JSON. */
   body?: unknown;
+  /** Seconds; 10 by default, 120 at most. */
+  timeout?: number;
 }
 
 export interface FetchResponse {
@@ -166,6 +168,69 @@ export interface ToolDefinition {
   input?: { type: "object"; properties?: Record<string, unknown>; required?: string[]; [k: string]: unknown };
   /** It only reads. */
   readOnly?: boolean;
+}
+
+/** A message, in the same form whatever the provider. */
+export interface LlmMessage {
+  role: "user" | "assistant";
+  content: string | LlmBlock[];
+}
+
+/**
+ * A provider may return blocks of its own (a model's reasoning, say); keep
+ * them in `messages` as they came, and the provider gets them back.
+ */
+export type LlmBlock =
+  | { type: "text"; text: string }
+  | { type: "tool_use"; id: string; name: string; input: unknown }
+  | { type: "tool_result"; tool_use_id: string; content: string; is_error?: boolean };
+
+export interface LlmRunOptions<S = unknown> {
+  /** The system prompt. */
+  instructions?: string;
+  /** The conversation so far; or `prompt` for a single user message. */
+  messages?: LlmMessage[];
+  prompt?: string;
+  /** Names of this plugin's ctx.llm.tools the model may call. */
+  tools?: string[];
+  /** Given to every tool call; the model never sees or changes it. */
+  scope?: S;
+  /** Per model call; 16,000 by default. */
+  maxTokens?: number;
+  /** Model calls before giving up; 8 by default, 20 at most. */
+  maxTurns?: number;
+  /** Passed to the provider; its own default otherwise. */
+  model?: string;
+}
+
+export interface LlmResult {
+  /** The model's last answer, as text. */
+  text: string;
+  messages: LlmMessage[];
+  toolCalls: { name: string; input: unknown; result: unknown; isError: boolean }[];
+  usage: { inputTokens: number; outputTokens: number };
+  /** "end_turn", "max_tokens", "max_turns"… */
+  stopReason: string;
+}
+
+/** What a provider of `llm.provider.<name>` implements. */
+export interface LlmProvider {
+  complete(request: LlmRequest): Promise<LlmResponse>;
+}
+
+export interface LlmRequest {
+  model: string | null;
+  system: string | null;
+  messages: LlmMessage[];
+  tools: { name: string; description: string; input_schema: unknown }[];
+  maxTokens: number;
+}
+
+export interface LlmResponse {
+  content: LlmBlock[];
+  /** "tool_use" when the model wants its tool calls run. */
+  stopReason: string;
+  usage: { inputTokens: number; outputTokens: number };
 }
 
 export interface KvEntry<V = unknown> {

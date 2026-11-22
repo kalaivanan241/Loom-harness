@@ -171,6 +171,13 @@ async fn the_templates_tests_pass() {
         return;
     }
     let db = TestDb::migrated().await;
+    // First-party plugins, as they are.
+    for entry in std::fs::read_dir(packages.join("../plugins"))
+        .unwrap()
+        .flatten()
+    {
+        build_and_test(&db, &packages, &entry.path()).await;
+    }
     for (template, namespace) in [("hook", "tpl"), ("integration", "hk")] {
         let dir =
             std::env::temp_dir().join(format!("loom-template-{template}-{}", std::process::id()));
@@ -196,35 +203,45 @@ async fn the_templates_tests_pass() {
                 std::fs::write(&out, fill(&std::fs::read_to_string(&path).unwrap())).unwrap();
             }
         }
-        let built = std::process::Command::new("node")
-            .arg(packages.join("plugin-builder/build.mjs"))
-            .arg(&dir)
-            .status()
-            .unwrap();
-        assert!(built.success(), "{template} didn't build");
-        let read = |p: &str| std::fs::read_to_string(dir.join(p)).unwrap();
-        let doctypes = std::fs::read_dir(dir.join("doctypes"))
-            .unwrap()
-            .flatten()
-            .map(|e| serde_json::from_str(&std::fs::read_to_string(e.path()).unwrap()).unwrap())
-            .collect();
-        let report = harness::run(
-            &db.pool,
-            Suite {
-                manifest: manifest::parse(&read("plugin.json")).unwrap(),
-                server_js: read("dist/server.js"),
-                tests_js: read("dist/tests.js"),
-                doctypes,
-                site_doctypes: vec![],
-                providers: vec![],
-            },
-        )
-        .await
-        .unwrap();
-        assert!(report.passed(), "{template}: {report:#?}");
-        assert!(report.not_covered.is_empty(), "{template}: {report:#?}");
+        build_and_test(&db, &packages, &dir).await;
         let _ = std::fs::remove_dir_all(&dir);
     }
+}
+
+/// Build the plugin in `dir`; its tests pass and cover every registration.
+async fn build_and_test(db: &TestDb, packages: &Path, dir: &Path) {
+    let built = std::process::Command::new("node")
+        .arg(packages.join("plugin-builder/build.mjs"))
+        .arg(dir)
+        .status()
+        .unwrap();
+    assert!(built.success(), "{} didn't build", dir.display());
+    let read = |p: &str| std::fs::read_to_string(dir.join(p)).unwrap();
+    let doctypes = std::fs::read_dir(dir.join("doctypes"))
+        .map(|d| d.flatten().collect::<Vec<_>>())
+        .unwrap_or_default()
+        .into_iter()
+        .map(|e| serde_json::from_str(&std::fs::read_to_string(e.path()).unwrap()).unwrap())
+        .collect();
+    let report = harness::run(
+        &db.pool,
+        Suite {
+            manifest: manifest::parse(&read("plugin.json")).unwrap(),
+            server_js: read("dist/server.js"),
+            tests_js: read("dist/tests.js"),
+            doctypes,
+            site_doctypes: vec![],
+            providers: vec![],
+        },
+    )
+    .await
+    .unwrap();
+    assert!(report.passed(), "{}: {report:#?}", dir.display());
+    assert!(
+        report.not_covered.is_empty(),
+        "{}: {report:#?}",
+        dir.display()
+    );
 }
 
 #[tokio::test]

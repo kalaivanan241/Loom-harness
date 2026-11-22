@@ -143,8 +143,13 @@ pub const API: &[Method] = &[
     // ai@1
     m("ai", "tool", Registration, "<I = Record<string, unknown>>(name: string, definition: ToolDefinition, handler: (input: I) => unknown): Disposable", "", false,
       "Offer a tool to the in-app assistant and the MCP server, as <namespace>__<name>. It runs as the person using the assistant, within this plugin's permissions; the input is checked against its schema first."),
+    // llm@1
+    m("llm", "tool", Registration, "<I = Record<string, unknown>, S = unknown>(name: string, definition: ToolDefinition, handler: (input: I, scope: S) => unknown): Disposable", "", false,
+      "A tool ctx.llm.run may give the model. It runs as the same person as the run, and gets the run's scope, which the model can't change."),
+    m("llm", "run", Async, "<S = unknown>(options: LlmRunOptions<S>): Promise<LlmResult>", "llm:use", false,
+      "Talk to the site's language model (a plugin providing llm.provider.<name>), letting it call the tools named in options.tools until it answers. Counts towards the plugin's daily token quota."),
     // ctx itself
-    m("ctx", "provide", Registration, "<K extends keyof Services>(key: K, implementation: Services[K]): Disposable", "the key in provides", false,
+    m("ctx", "provide", Registration, "<K extends string>(key: K, implementation: K extends keyof Services ? Services[K] : K extends `llm.provider.${string}` ? LlmProvider : Record<string, (...args: any[]) => unknown>): Disposable", "the key in provides", false,
       "Provide a service other plugins `use`. Every method takes and returns JSON; it runs in this plugin's runtime with its own permissions (see `ctx.caller`)."),
     m("ctx", "on", Registration, "(event: ServiceEventName, handler: (event: ServiceEvent) => unknown): Disposable", "the key in optional", false,
       "Hear when a service this plugin uses optionally comes or goes."),

@@ -131,6 +131,8 @@ export interface FetchOptions {
   headers?: Record<string, string>;
   /** A string is sent as is; anything else as JSON. */
   body?: unknown;
+  /** Seconds; 10 by default, 120 at most. */
+  timeout?: number;
 }
 
 export interface FetchResponse {
@@ -155,6 +157,69 @@ export interface ToolDefinition {
   input?: { type: "object"; properties?: Record<string, unknown>; required?: string[]; [k: string]: unknown };
   /** It only reads. */
   readOnly?: boolean;
+}
+
+/** A message, in the same form whatever the provider. */
+export interface LlmMessage {
+  role: "user" | "assistant";
+  content: string | LlmBlock[];
+}
+
+/**
+ * A provider may return blocks of its own (a model's reasoning, say); keep
+ * them in `messages` as they came, and the provider gets them back.
+ */
+export type LlmBlock =
+  | { type: "text"; text: string }
+  | { type: "tool_use"; id: string; name: string; input: unknown }
+  | { type: "tool_result"; tool_use_id: string; content: string; is_error?: boolean };
+
+export interface LlmRunOptions<S = unknown> {
+  /** The system prompt. */
+  instructions?: string;
+  /** The conversation so far; or `prompt` for a single user message. */
+  messages?: LlmMessage[];
+  prompt?: string;
+  /** Names of this plugin's ctx.llm.tools the model may call. */
+  tools?: string[];
+  /** Given to every tool call; the model never sees or changes it. */
+  scope?: S;
+  /** Per model call; 16,000 by default. */
+  maxTokens?: number;
+  /** Model calls before giving up; 8 by default, 20 at most. */
+  maxTurns?: number;
+  /** Passed to the provider; its own default otherwise. */
+  model?: string;
+}
+
+export interface LlmResult {
+  /** The model's last answer, as text. */
+  text: string;
+  messages: LlmMessage[];
+  toolCalls: { name: string; input: unknown; result: unknown; isError: boolean }[];
+  usage: { inputTokens: number; outputTokens: number };
+  /** "end_turn", "max_tokens", "max_turns"… */
+  stopReason: string;
+}
+
+/** What a provider of `llm.provider.<name>` implements. */
+export interface LlmProvider {
+  complete(request: LlmRequest): Promise<LlmResponse>;
+}
+
+export interface LlmRequest {
+  model: string | null;
+  system: string | null;
+  messages: LlmMessage[];
+  tools: { name: string; description: string; input_schema: unknown }[];
+  maxTokens: number;
+}
+
+export interface LlmResponse {
+  content: LlmBlock[];
+  /** "tool_use" when the model wants its tool calls run. */
+  stopReason: string;
+  usage: { inputTokens: number; outputTokens: number };
 }
 
 export interface KvEntry<V = unknown> {
@@ -339,6 +404,15 @@ export interface AiService {
   tool<I = Record<string, unknown>>(name: string, definition: ToolDefinition, handler: (input: I) => unknown): Disposable;
 }
 
+export interface LlmService {
+  /** A tool ctx.llm.run may give the model. It runs as the same person as the run, and gets the run's scope, which the model can't change. */
+  /** Registers: only during setup. */
+  tool<I = Record<string, unknown>, S = unknown>(name: string, definition: ToolDefinition, handler: (input: I, scope: S) => unknown): Disposable;
+  /** Talk to the site's language model (a plugin providing llm.provider.<name>), letting it call the tools named in options.tools until it answers. Counts towards the plugin's daily token quota. Needs llm:use. */
+  /** Not inside a document's transaction. */
+  run<S = unknown>(options: LlmRunOptions<S>): Promise<LlmResult>;
+}
+
 export interface Context {
   readonly plugin: PluginInfo;
   /** Read-only. New settings run setup again. */
@@ -358,8 +432,9 @@ export interface Context {
   readonly decimal: DecimalService;
   readonly date: DateService;
   readonly ai: AiService;
+  readonly llm: LlmService;
   /** Provide a service other plugins `use`. Every method takes and returns JSON; it runs in this plugin's runtime with its own permissions (see `ctx.caller`). Needs the key in provides. */
-  provide<K extends keyof Services>(key: K, implementation: Services[K]): Disposable;
+  provide<K extends string>(key: K, implementation: K extends keyof Services ? Services[K] : K extends `llm.provider.${string}` ? LlmProvider : Record<string, (...args: any[]) => unknown>): Disposable;
   /** Hear when a service this plugin uses optionally comes or goes. Needs the key in optional. */
   on(event: ServiceEventName, handler: (event: ServiceEvent) => unknown): Disposable;
   /** Whether a provider of `key` is active now. Needs the key in requires or optional. */

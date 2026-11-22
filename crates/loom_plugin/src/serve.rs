@@ -300,6 +300,7 @@ pub async fn serve(
         "kv" => on_conn!(conn, |c| kv(c, env, method, args)),
         "queue" => queue(conn, env, method, args).await,
         "secrets" => secret(conn, env, method, args).await,
+        "llm" if method == "run" => crate::llm::run(conn, env, args).await,
         "http" => {
             let a = Args {
                 call: "http.fetch".into(),
@@ -721,6 +722,20 @@ async fn call_service(
             format!("calling {key} needs \"{perm}\" in permissions in plugin.json"),
         ));
     }
+    run_service(conn, env, key, method, args, None).await
+}
+
+/// Run `key`'s `method` in its provider's runtime, with the provider's
+/// grant, for the same person (or as its service user), in the same phase.
+/// The caller's own checks (declared, permitted) are done before this.
+pub(crate) async fn run_service(
+    conn: &mut Conn<'_>,
+    env: &CallEnv<'_>,
+    key: &str,
+    method: &str,
+    args: &[Value],
+    limits: Option<InvocationLimits>,
+) -> Result<Value, HostError> {
     let Some(entry) = env.registry.service(key) else {
         return Err(HostError::new(
             "ServiceUnavailable",
@@ -755,7 +770,11 @@ async fn call_service(
     });
     let inv = Invocation {
         caller,
-        ..Invocation::new(handler, args.to_vec(), env.phase.limits(Lane::Interactive))
+        ..Invocation::new(
+            handler,
+            args.to_vec(),
+            limits.unwrap_or(env.phase.limits(Lane::Interactive)),
+        )
     };
     let provider_env = CallEnv::new(ctx, env.hooks, env.phase, provider, env.registry);
     Box::pin(invoke(conn, &provider_env, Lane::Interactive, inv))
