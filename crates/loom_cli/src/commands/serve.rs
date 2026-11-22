@@ -249,20 +249,24 @@ pub async fn run(args: ServeArgs) -> anyhow::Result<()> {
 
     let studio_config = {
         let site = crate::site_config::load_site_config(args.site.as_deref());
-        let limits = site
+        let s = site
             .as_ref()
             .and_then(|c| c.plugin_studio.as_ref())
-            .map(|s| (s.max_sessions, s.sample_rows, s.dry_run_seconds))
+            .map(|s| (*s).clone())
             .unwrap_or_default();
         let d = loom_plugin::studio::StudioConfig::default();
         loom_plugin::studio::StudioConfig {
             build: site.and_then(|c| c.plugin_build).unwrap_or_default(),
-            max_sessions: limits.0.unwrap_or(d.max_sessions),
-            sample_rows: limits.1.unwrap_or(d.sample_rows),
-            dry_run_budget: limits
-                .2
+            max_sessions: s.max_sessions.unwrap_or(d.max_sessions),
+            sample_rows: s.sample_rows.unwrap_or(d.sample_rows),
+            dry_run_budget: s
+                .dry_run_seconds
                 .map(std::time::Duration::from_secs)
                 .unwrap_or(d.dry_run_budget),
+            agent_max_builds: s.agent_max_builds.unwrap_or(d.agent_max_builds),
+            agent_max_tool_calls: s.agent_max_tool_calls.unwrap_or(d.agent_max_tool_calls),
+            agent_max_tokens: s.agent_max_tokens.unwrap_or(d.agent_max_tokens),
+            agent_max_cost_usd: s.agent_max_cost_usd.unwrap_or(d.agent_max_cost_usd),
             ..d
         }
     };

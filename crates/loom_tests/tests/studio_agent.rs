@@ -315,3 +315,176 @@ async fn builds_and_tests_per_message_are_capped() {
     assert_eq!(builds, 8);
     studio.close(&id, "Administrator").await.unwrap();
 }
+
+async fn agent_message(
+    studio: &Arc<Studio>,
+    db: &TestDb,
+    registry: Arc<loom_core::doctype::DocTypeRegistry>,
+    id: &str,
+    script: Vec<LlmResponse>,
+) -> (Result<(), String>, Vec<(bool, Value)>) {
+    let assistant = Assistant::with_provider(
+        Arc::new(ReplayProvider::new(script)),
+        SessionLimits::default(),
+    );
+    let ctx = RequestContext::new(
+        "Administrator".into(),
+        vec!["Administrator".into(), "System Manager".into()],
+        "test".into(),
+        db.pool.clone(),
+        registry,
+    );
+    let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+    let out = loom_api::assistant::studio::message(
+        &assistant,
+        studio.clone(),
+        &ctx,
+        id,
+        "Go on.".into(),
+        &tx,
+    )
+    .await;
+    drop(tx);
+    let mut results = Vec::new();
+    while let Some(e) = rx.recv().await {
+        if let AgentEvent::ToolResult { ok, result, .. } = e {
+            results.push((ok, result));
+        }
+    }
+    (out, results)
+}
+
+fn done() -> LlmResponse {
+    LlmResponse {
+        content: vec![Block::Text {
+            text: "Done.".into(),
+        }],
+        stop_reason: "end_turn".into(),
+        usage: Usage::default(),
+    }
+}
+
+/// Across messages, a session has a total of builds and test runs.
+#[tokio::test]
+async fn builds_and_tests_per_session_are_capped_too() {
+    skip_without_db!();
+    let (db, registry) = TestDb::with_doctypes(metas()).await;
+    let config = StudioConfig {
+        agent_max_builds: 3,
+        ..StudioConfig::default()
+    };
+    let studio = Arc::new(Studio::new(db.pool.clone(), registry.clone(), config));
+    let id = studio
+        .open("Administrator", OpenOptions::default())
+        .await
+        .unwrap();
+    let two = || {
+        vec![
+            tool(0, "build", json!({})),
+            tool(1, "run_tests", json!({})),
+            done(),
+        ]
+    };
+    let (out, first) = agent_message(&studio, &db, registry.clone(), &id, two()).await;
+    out.unwrap();
+    assert!(
+        first
+            .iter()
+            .all(|(_, r)| r["error"]["code"] != "session_attempts"),
+        "{first:?}"
+    );
+    let (out, second) = agent_message(&studio, &db, registry, &id, two()).await;
+    out.unwrap();
+    // The third counts; the fourth is over the session's three.
+    assert_ne!(
+        second[0].1["error"]["code"], "session_attempts",
+        "{second:?}"
+    );
+    assert!(!second[1].0);
+    assert_eq!(second[1].1["error"]["code"], "session_attempts");
+    assert!(second[1].1["error"]["message"]
+        .as_str()
+        .unwrap()
+        .contains("all 3 of its builds"));
+    studio.close(&id, "Administrator").await.unwrap();
+}
+
+/// The agent's token and cost budget is the session's, from Studio's
+/// configuration, not the site assistant's.
+#[tokio::test]
+async fn the_agent_stops_at_the_sessions_token_and_cost_budget() {
+    skip_without_db!();
+    let (db, registry) = TestDb::with_doctypes(metas()).await;
+    // Each response below costs 120 tokens; the budget is 300.
+    let config = StudioConfig {
+        agent_max_tokens: 300,
+        ..StudioConfig::default()
+    };
+    let studio = Arc::new(Studio::new(db.pool.clone(), registry.clone(), config));
+    let id = studio
+        .open("Administrator", OpenOptions::default())
+        .await
+        .unwrap();
+    let script: Vec<LlmResponse> = (0..6).map(|i| tool(i, "list_files", json!({}))).collect();
+    let (out, results) = agent_message(&studio, &db, registry.clone(), &id, script).await;
+    let err = out.unwrap_err();
+    assert!(err.contains("token limit (300)"), "{err}");
+    assert_eq!(
+        results.len(),
+        3,
+        "it stopped after the third response: {results:?}"
+    );
+    // The next message is refused at once: the budget is the session's.
+    let (out, results) = agent_message(
+        &studio,
+        &db,
+        registry.clone(),
+        &id,
+        vec![tool(0, "list_files", json!({}))],
+    )
+    .await;
+    assert!(out.unwrap_err().contains("token limit"));
+    assert!(results.is_empty());
+
+    // Cost: $0.000001 a token here makes each response $0.00012.
+    let config = StudioConfig {
+        agent_max_cost_usd: 0.0002,
+        ..StudioConfig::default()
+    };
+    let studio = Arc::new(Studio::new(db.pool.clone(), registry.clone(), config));
+    let other = studio
+        .open("Administrator", OpenOptions::default())
+        .await
+        .unwrap();
+    let assistant = Assistant::with_provider(
+        Arc::new(ReplayProvider::new(
+            (0..6).map(|i| tool(i, "list_files", json!({}))).collect(),
+        )),
+        SessionLimits {
+            input_cost_per_mtok: 1.0,
+            output_cost_per_mtok: 1.0,
+            ..SessionLimits::default()
+        },
+    );
+    let ctx = RequestContext::new(
+        "Administrator".into(),
+        vec!["System Manager".into()],
+        "test".into(),
+        db.pool.clone(),
+        registry,
+    );
+    let (tx, _rx) = tokio::sync::mpsc::unbounded_channel();
+    let err = loom_api::assistant::studio::message(
+        &assistant,
+        studio.clone(),
+        &ctx,
+        &other,
+        "Go.".into(),
+        &tx,
+    )
+    .await
+    .unwrap_err();
+    assert!(err.contains("cost limit"), "{err}");
+    studio.close(&id, "Administrator").await.unwrap();
+    studio.close(&other, "Administrator").await.unwrap();
+}

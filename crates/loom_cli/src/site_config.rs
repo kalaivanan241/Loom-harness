@@ -1,10 +1,15 @@
 use serde::Deserialize;
 
-#[derive(Debug, Default, Deserialize)]
+#[derive(Debug, Clone, Default, Deserialize)]
 pub struct StudioSiteConfig {
     pub max_sessions: Option<usize>,
     pub sample_rows: Option<usize>,
     pub dry_run_seconds: Option<u64>,
+    /// The Studio agent's budget per session.
+    pub agent_max_builds: Option<u32>,
+    pub agent_max_tool_calls: Option<u32>,
+    pub agent_max_tokens: Option<u64>,
+    pub agent_max_cost_usd: Option<f64>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -49,8 +54,9 @@ pub struct SiteConfig {
     /// or `{ "sandbox": "none" }` (a developer's own machine only).
     pub plugin_build: Option<loom_plugin::studio::build::BuildSandbox>,
 
-    /// Plugin Studio's limits:
-    /// `{ "max_sessions": 3, "sample_rows": 10, "dry_run_seconds": 60 }`.
+    /// Plugin Studio's limits: `{ "max_sessions": 3, "sample_rows": 10,
+    /// "dry_run_seconds": 60, "agent_max_builds": 40, "agent_max_tool_calls":
+    /// 300, "agent_max_tokens": 3000000, "agent_max_cost_usd": 10 }`.
     pub plugin_studio: Option<StudioSiteConfig>,
 
     /// Publishers whose signed plugin packages the site trusts:

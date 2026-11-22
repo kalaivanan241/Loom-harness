@@ -423,6 +423,17 @@ impl StudioTools {
                     format!("you've built, tested or proposed {MAX_ATTEMPTS} times for this message; stop and tell the user what's still failing and what you'd try next"),
                 ))
             }
+            "build" | "run_tests" | "propose_changeset"
+                if studio.agent_builds(id).await >= studio.config().agent_max_builds =>
+            {
+                Err(ToolError::new(
+                    "session_attempts",
+                    format!(
+                        "this session has used all {} of its builds, test runs and proposals; tell the user what's still failing: they can open a new session to go on",
+                        studio.config().agent_max_builds
+                    ),
+                ))
+            }
             "build" => studio.build(id, user).await.map_err(tool_error),
             "load" => studio.load(id, user).await.map_err(tool_error),
             "run_tests" => studio
@@ -575,8 +586,22 @@ pub async fn message(
     )
     .await;
     let tools = Arc::new(StudioTools::new(studio.clone(), id, &ctx.user));
+    // The agent's own budget for the session, not the assistant's.
+    let c = studio.config();
+    let assistant = Assistant {
+        provider: assistant.provider.clone(),
+        limits: super::SessionLimits {
+            max_tool_calls: c.agent_max_tool_calls,
+            max_tokens: c.agent_max_tokens,
+            max_cost_usd: c.agent_max_cost_usd,
+            ..assistant.limits
+        },
+        auto_apply_in_developer_mode: false,
+        developer_mode: assistant.developer_mode,
+        disabled_reason: assistant.disabled_reason.clone(),
+    };
     let out = agent::run_with(
-        assistant,
+        &assistant,
         ctx,
         &ai,
         text,

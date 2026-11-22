@@ -38,6 +38,12 @@ pub struct StudioConfig {
     pub build: build::BuildSandbox,
     /// The most a proposal's dry run may take; it reports how far it got.
     pub dry_run_budget: Duration,
+    /// The Studio agent's budget for a whole session (its conversation):
+    /// builds, test runs and proposals; tool calls; tokens; estimated cost.
+    pub agent_max_builds: u32,
+    pub agent_max_tool_calls: u32,
+    pub agent_max_tokens: u64,
+    pub agent_max_cost_usd: f64,
 }
 
 impl Default for StudioConfig {
@@ -48,6 +54,10 @@ impl Default for StudioConfig {
             sample_rows: 10,
             build: build::BuildSandbox::default(),
             dry_run_budget: Duration::from_secs(60),
+            agent_max_builds: 40,
+            agent_max_tool_calls: 300,
+            agent_max_tokens: 3_000_000,
+            agent_max_cost_usd: 10.0,
         }
     }
 }
@@ -323,6 +333,22 @@ impl Studio {
             config,
             live: Default::default(),
         }
+    }
+
+    pub fn config(&self) -> &StudioConfig {
+        &self.config
+    }
+
+    /// Builds, test runs and proposals the agent has made in session `id`.
+    pub async fn agent_builds(&self, id: &str) -> u32 {
+        sqlx::query_scalar::<_, i64>(
+            "SELECT COUNT(*) FROM \"__studio_event\" WHERE session_id = $1 AND kind = 'agent_tool' \
+             AND detail->>'tool' IN ('build', 'run_tests', 'propose_changeset')",
+        )
+        .bind(id)
+        .fetch_one(&self.site)
+        .await
+        .unwrap_or(0) as u32
     }
 
     pub fn site(&self) -> &PgPool {
