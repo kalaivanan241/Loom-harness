@@ -82,6 +82,152 @@ pub async fn upload(
         .into_response()
 }
 
+/// GET /api/plugins/:name: one plugin, for its page: what it is and may
+/// do, its quotas, what runs in this process, its versions and audit trail.
+pub async fn detail(
+    State(state): State<AppState>,
+    Extension(ctx): Extension<RequestContext>,
+    Path(name): Path<String>,
+) -> Response {
+    if let Some(r) = not_a_manager(&ctx) {
+        return r;
+    }
+    let db = |e: sqlx::Error| {
+        refuse(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            e.to_string(),
+            "DatabaseError",
+        )
+    };
+    // version, state, disabled_reason, last_errors, modified, manifest, settings
+    type Row = (
+        String,
+        String,
+        Option<String>,
+        Value,
+        chrono::DateTime<chrono::Utc>,
+        Value,
+        Option<Value>,
+    );
+    let row: Option<Row> = match sqlx::query_as(
+        "SELECT p.version, p.state, p.disabled_reason, p.last_errors, p.modified, v.manifest, s.value \
+         FROM \"__plugin\" p JOIN \"__plugin_version\" v ON v.plugin = p.name AND v.version = p.version \
+         LEFT JOIN \"__plugin_settings\" s ON s.plugin = p.name WHERE p.name = $1",
+    )
+    .bind(&name)
+    .fetch_optional(&state.pool)
+    .await
+    {
+        Ok(r) => r,
+        Err(e) => return db(e),
+    };
+    let Some((version, plugin_state, reason, last_errors, modified, manifest, settings)) = row
+    else {
+        return refuse(
+            StatusCode::NOT_FOUND,
+            format!("{name} is not installed"),
+            "NotFound",
+        );
+    };
+    let permissions: Vec<Value> = manifest["permissions"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|p| p.as_str())
+        .map(|p| match loom_plugin::permission::Permission::parse(p) {
+            Ok(parsed) => json!({ "permission": p, "description": parsed.describe() }),
+            Err(_) => json!({ "permission": p, "description": p }),
+        })
+        .collect();
+    let limits: loom_plugin::manifest::Limits =
+        serde_json::from_value(manifest["limits"].clone()).unwrap_or_default();
+    let quotas = match loom_plugin::usage::quotas(&state.pool, &name, &limits).await {
+        Ok(q) => q,
+        Err(e) => return db(e),
+    };
+    let versions: Vec<(String, String, String, chrono::DateTime<chrono::Utc>)> =
+        match sqlx::query_as(
+            "SELECT version, package_sha256, installed_by, created FROM \"__plugin_version\" \
+         WHERE plugin = $1 ORDER BY created DESC",
+        )
+        .bind(&name)
+        .fetch_all(&state.pool)
+        .await
+        {
+            Ok(v) => v,
+            Err(e) => return db(e),
+        };
+    let audit: Vec<(String, String, Value, chrono::DateTime<chrono::Utc>)> = match sqlx::query_as(
+        "SELECT action, user_email, detail, created FROM \"__plugin_audit\" \
+         WHERE plugin = $1 ORDER BY id DESC LIMIT 50",
+    )
+    .bind(&name)
+    .fetch_all(&state.pool)
+    .await
+    {
+        Ok(a) => a,
+        Err(e) => return db(e),
+    };
+    let here = match &state.plugins {
+        None => Value::Null,
+        Some(plugins) => {
+            let status = plugins.status().await.into_iter().find(|s| s.name == name);
+            let active = plugins.active(&name).await;
+            json!({
+                "active": active.is_some(),
+                "waiting_for": status.as_ref().map(|s| s.waiting_for.clone()).unwrap_or_default(),
+                "error": status.and_then(|s| s.error),
+                "registrations": active.as_ref().map(|a| a.registrations.iter()
+                    .map(|r| json!({ "kind": r.kind.as_str(), "key": r.key }))
+                    .collect::<Vec<_>>()).unwrap_or_default(),
+                "pool": active.map(|a| {
+                    let s = a.pool.stats();
+                    json!({ "idle": s.idle, "created": s.created, "discarded": s.discarded,
+                            "peak_running": s.peak_running, "cpu_ms": s.cpu_us / 1000,
+                            "peak_memory": s.peak_memory, "bytecode_bytes": s.bytecode_bytes })
+                }),
+            })
+        }
+    };
+    Json(json!({
+        "name": name,
+        "version": version,
+        "state": plugin_state,
+        "disabled_reason": reason,
+        "last_errors": last_errors,
+        "modified": modified,
+        "manifest": manifest,
+        "permissions": permissions,
+        "settings": settings.unwrap_or_else(|| json!({})),
+        "quotas": quotas,
+        "here": here,
+        "versions": versions.into_iter().map(|(v, sha, by, at)| json!({ "version": v, "package": sha, "installed_by": by, "created": at })).collect::<Vec<_>>(),
+        "audit": audit.into_iter().map(|(action, user, detail, at)| json!({ "action": action, "user": user, "detail": detail, "created": at })).collect::<Vec<_>>(),
+    }))
+    .into_response()
+}
+
+/// GET /api/plugins/:name/usage?hours=24
+pub async fn usage(
+    State(state): State<AppState>,
+    Extension(ctx): Extension<RequestContext>,
+    Path(name): Path<String>,
+    axum::extract::Query(q): axum::extract::Query<std::collections::BTreeMap<String, String>>,
+) -> Response {
+    if let Some(r) = not_a_manager(&ctx) {
+        return r;
+    }
+    let hours = q.get("hours").and_then(|v| v.parse().ok()).unwrap_or(24);
+    match loom_plugin::usage::history(&state.pool, &name, hours).await {
+        Ok(v) => Json(v).into_response(),
+        Err(e) => refuse(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            e.to_string(),
+            "DatabaseError",
+        ),
+    }
+}
+
 /// GET /api/plugins: what's installed, and what runs in this process.
 pub async fn list(
     State(state): State<AppState>,
@@ -109,11 +255,19 @@ pub async fn list(
         Some(p) => p.status().await,
         None => Vec::new(),
     };
+    let day = loom_plugin::usage::last_day(&state.pool)
+        .await
+        .unwrap_or_default();
     let data: Vec<Value> = rows
         .into_iter()
         .map(|(name, version, state, reason, errors)| {
             let here = running.iter().find(|s| s.name == name);
+            let (invocations, failures) = day
+                .iter()
+                .find(|(p, _, _)| *p == name)
+                .map_or((0, 0), |(_, i, e)| (*i, *e));
             json!({
+                "last_day": { "invocations": invocations, "errors": failures },
                 "name": name,
                 "version": version,
                 "state": state,

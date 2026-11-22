@@ -6,7 +6,7 @@
 
 use std::sync::atomic::{AtomicU64, Ordering};
 
-use serde_json::json;
+use serde_json::{json, Value};
 use sqlx::PgPool;
 
 use crate::error::HostError;
@@ -146,9 +146,12 @@ fn quota(name: &str, limit: u64) -> HostError {
     }
 }
 
-/// A JSON summary for the observability page.
-pub async fn recent(pool: &PgPool, plugin: &str, hours: i64) -> sqlx::Result<serde_json::Value> {
-    // minute, invocations, errors, cpu_ms, host_calls, http_calls, llm_tokens, peak_memory
+/// Usage over the last `hours` (1 to 168), for the observability page: per
+/// minute up to 6 hours, per hour beyond, with totals.
+pub async fn history(pool: &PgPool, plugin: &str, hours: i64) -> sqlx::Result<Value> {
+    let hours = hours.clamp(1, 168);
+    let bucket = if hours <= 6 { "minute" } else { "hour" };
+    // bucket, invocations, errors, cpu_ms, host_calls, http_calls, llm_tokens, peak_memory
     type Row = (
         chrono::DateTime<chrono::Utc>,
         i64,
@@ -159,19 +162,76 @@ pub async fn recent(pool: &PgPool, plugin: &str, hours: i64) -> sqlx::Result<ser
         i64,
         i64,
     );
-    let rows: Vec<Row> = sqlx::query_as(
-        "SELECT minute, invocations, errors, cpu_ms, host_calls, http_calls, llm_tokens, peak_memory \
-         FROM \"__plugin_usage\" WHERE plugin = $1 AND minute > NOW() - make_interval(hours => $2::int) ORDER BY minute",
-    )
+    let rows: Vec<Row> = sqlx::query_as(&format!(
+        "SELECT date_trunc('{bucket}', minute) AS t, SUM(invocations)::bigint, SUM(errors)::bigint, \
+         SUM(cpu_ms)::bigint, SUM(host_calls)::bigint, SUM(http_calls)::bigint, SUM(llm_tokens)::bigint, \
+         MAX(peak_memory)::bigint FROM \"__plugin_usage\" \
+         WHERE plugin = $1 AND minute > NOW() - make_interval(hours => $2::int) GROUP BY t ORDER BY t"
+    ))
     .bind(plugin)
     .bind(hours)
     .fetch_all(pool)
     .await?;
-    Ok(rows
+    let mut totals = [0i64; 6];
+    let data: Vec<Value> = rows
         .into_iter()
-        .map(|(minute, invocations, errors, cpu_ms, host_calls, http_calls, llm_tokens, peak_memory)| {
-            json!({ "minute": minute, "invocations": invocations, "errors": errors, "cpu_ms": cpu_ms,
-                    "host_calls": host_calls, "http_calls": http_calls, "llm_tokens": llm_tokens, "peak_memory": peak_memory })
+        .map(|(t, invocations, errors, cpu_ms, host_calls, http_calls, llm_tokens, peak_memory)| {
+            for (sum, v) in totals.iter_mut().zip([invocations, errors, cpu_ms, host_calls, http_calls, llm_tokens]) {
+                *sum += v;
+            }
+            json!({ "t": t, "invocations": invocations, "errors": errors, "cpu_ms": cpu_ms, "host_calls": host_calls,
+                    "http_calls": http_calls, "llm_tokens": llm_tokens, "peak_memory": peak_memory })
         })
-        .collect())
+        .collect();
+    let [invocations, errors, cpu_ms, host_calls, http_calls, llm_tokens] = totals;
+    Ok(json!({
+        "hours": hours,
+        "bucket": bucket,
+        "data": data,
+        "totals": { "invocations": invocations, "errors": errors, "cpu_ms": cpu_ms, "host_calls": host_calls,
+                    "http_calls": http_calls, "llm_tokens": llm_tokens },
+    }))
+}
+
+/// Each quota: its limit, and what is used of it now.
+pub async fn quotas(
+    pool: &PgPool,
+    plugin: &str,
+    limits: &crate::manifest::Limits,
+) -> sqlx::Result<Value> {
+    let http: i64 = sqlx::query_scalar(
+        "SELECT COALESCE(SUM(http_calls), 0)::bigint FROM \"__plugin_usage\" \
+         WHERE plugin = $1 AND minute = date_trunc('minute', NOW())",
+    )
+    .bind(plugin)
+    .fetch_one(pool)
+    .await?;
+    let tokens: i64 = sqlx::query_scalar(
+        "SELECT COALESCE(SUM(llm_tokens), 0)::bigint FROM \"__plugin_usage\" \
+         WHERE plugin = $1 AND minute >= date_trunc('day', NOW())",
+    )
+    .bind(plugin)
+    .fetch_one(pool)
+    .await?;
+    let emails: i64 = sqlx::query_scalar(
+        "SELECT COUNT(*) FROM \"__email_queue\" WHERE plugin = $1 AND created >= date_trunc('day', NOW())",
+    )
+    .bind(plugin)
+    .fetch_one(pool)
+    .await?;
+    Ok(json!([
+        { "name": "http_calls_per_minute", "limit": limits.http_calls_per_minute.unwrap_or(DEFAULT_HTTP_CALLS_PER_MINUTE), "used": http },
+        { "name": "llm_tokens_per_day", "limit": limits.llm_tokens_per_day.unwrap_or(DEFAULT_LLM_TOKENS_PER_DAY), "used": tokens },
+        { "name": "emails_per_day", "limit": limits.emails_per_day.unwrap_or(DEFAULT_EMAILS_PER_DAY), "used": emails },
+    ]))
+}
+
+/// Invocations and errors in the last 24 hours, by plugin.
+pub async fn last_day(pool: &PgPool) -> sqlx::Result<Vec<(String, i64, i64)>> {
+    sqlx::query_as(
+        "SELECT plugin, SUM(invocations)::bigint, SUM(errors)::bigint FROM \"__plugin_usage\" \
+         WHERE minute > NOW() - INTERVAL '24 hours' GROUP BY plugin",
+    )
+    .fetch_all(pool)
+    .await
 }

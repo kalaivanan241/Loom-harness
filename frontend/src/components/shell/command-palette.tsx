@@ -1,7 +1,7 @@
 import { useEffect } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { useNavigate } from "@tanstack/react-router";
-import { FilePlus2, LayoutGrid, List, Lock, Table2, Wrench } from "lucide-react";
+import { FilePlus2, LayoutGrid, List, Lock, Table2, Wrench, Puzzle } from "lucide-react";
 import {
   CommandDialog,
   CommandEmpty,
@@ -77,6 +77,9 @@ export function CommandPalette() {
               </CommandItem>
               <CommandItem value="role permission manager" onSelect={() => go(() => navigate({ to: "/app/role-permission-manager" }))}>
                 <Lock /> Role Permission Manager
+              </CommandItem>
+              <CommandItem value="plugins" onSelect={() => go(() => navigate({ to: "/app/plugins" }))}>
+                <Puzzle /> Plugins
               </CommandItem>
             </>
           )}

@@ -407,3 +407,54 @@ async fn developer_mode_loads_builds_in_memory_and_shows_the_log() {
     assert_eq!(status, StatusCode::BAD_REQUEST);
     assert!(out["error"].as_str().unwrap().contains("typo"), "{out}");
 }
+
+#[tokio::test]
+async fn the_plugin_page_shows_what_it_does_and_uses() {
+    skip_without_db!();
+    let s = site().await;
+    s.install_flaky().await;
+    for _ in 0..2 {
+        s.get("/api/public/flaky/greeting").await;
+    }
+    s.get("/api/public/flaky/work").await;
+    s.plugins.flush_usage().await;
+
+    let (status, list) = s.get("/api/plugins").await;
+    assert_eq!(status, StatusCode::OK, "{list}");
+    assert_eq!(
+        list["data"][0]["last_day"],
+        json!({ "invocations": 3, "errors": 1 })
+    );
+
+    let (status, page) = s.get("/api/plugins/flaky").await;
+    assert_eq!(status, StatusCode::OK, "{page}");
+    assert_eq!(page["state"], "enabled");
+    assert_eq!(page["manifest"]["title"], "Flaky");
+    assert_eq!(page["permissions"][0]["permission"], "api:public:/work");
+    assert_eq!(page["here"]["active"], true);
+    let keys: Vec<&str> = page["here"]["registrations"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|r| r["key"].as_str().unwrap())
+        .collect();
+    assert_eq!(keys, ["GET /work", "GET /greeting"]);
+    assert!(page["here"]["pool"]["created"].as_u64().unwrap() >= 1);
+    assert_eq!(
+        page["quotas"][0],
+        json!({ "name": "http_calls_per_minute", "limit": 300, "used": 0 })
+    );
+    assert_eq!(page["versions"][0]["version"], "1.0.0");
+    assert!(page["audit"].as_array().is_some());
+
+    let (_, usage) = s.get("/api/plugins/flaky/usage?hours=2").await;
+    assert_eq!(usage["bucket"], "minute");
+    assert_eq!(usage["totals"]["invocations"], 3);
+    assert_eq!(usage["totals"]["errors"], 1);
+    assert!(!usage["data"].as_array().unwrap().is_empty());
+    assert_eq!(
+        s.get("/api/plugins/flaky/usage?hours=48").await.1["bucket"],
+        "hour"
+    );
+    assert_eq!(s.get("/api/plugins/nope").await.0, StatusCode::NOT_FOUND);
+}

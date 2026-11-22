@@ -20,6 +20,8 @@ import { Route as AppChangesetNameRouteImport } from './routes/app/Changeset/$na
 import { Route as AppDocTypeDoctypeRouteImport } from './routes/app/DocType/$doctype'
 import { Route as AppDocTypeNewRouteImport } from './routes/app/DocType/new'
 import { Route as AppCustomizeFormDoctypeRouteImport } from './routes/app/customize-form/$doctype'
+import { Route as AppPluginsIndexRouteImport } from './routes/app/plugins/index'
+import { Route as AppPluginsNameRouteImport } from './routes/app/plugins/$name'
 import { Route as AppRolePermissionManagerIndexRouteImport } from './routes/app/role-permission-manager/index'
 import { Route as AppRolePermissionManagerDoctypeRouteImport } from './routes/app/role-permission-manager/$doctype'
 
@@ -78,6 +80,16 @@ const AppCustomizeFormDoctypeRoute = AppCustomizeFormDoctypeRouteImport.update({
   path: '/customize-form/$doctype',
   getParentRoute: () => AppRoute,
 } as any)
+const AppPluginsIndexRoute = AppPluginsIndexRouteImport.update({
+  id: '/plugins/',
+  path: '/plugins/',
+  getParentRoute: () => AppRoute,
+} as any)
+const AppPluginsNameRoute = AppPluginsNameRouteImport.update({
+  id: '/plugins/$name',
+  path: '/plugins/$name',
+  getParentRoute: () => AppRoute,
+} as any)
 const AppRolePermissionManagerIndexRoute =
   AppRolePermissionManagerIndexRouteImport.update({
     id: '/role-permission-manager/',
@@ -102,8 +114,10 @@ export interface FileRoutesByFullPath {
   '/app/DocType/$doctype': typeof AppDocTypeDoctypeRoute
   '/app/DocType/new': typeof AppDocTypeNewRoute
   '/app/customize-form/$doctype': typeof AppCustomizeFormDoctypeRoute
+  '/app/plugins/$name': typeof AppPluginsNameRoute
   '/app/role-permission-manager/$doctype': typeof AppRolePermissionManagerDoctypeRoute
   '/app/$doctype/': typeof AppDoctypeIndexRoute
+  '/app/plugins/': typeof AppPluginsIndexRoute
   '/app/role-permission-manager/': typeof AppRolePermissionManagerIndexRoute
 }
 export interface FileRoutesByTo {
@@ -116,8 +130,10 @@ export interface FileRoutesByTo {
   '/app/DocType/$doctype': typeof AppDocTypeDoctypeRoute
   '/app/DocType/new': typeof AppDocTypeNewRoute
   '/app/customize-form/$doctype': typeof AppCustomizeFormDoctypeRoute
+  '/app/plugins/$name': typeof AppPluginsNameRoute
   '/app/role-permission-manager/$doctype': typeof AppRolePermissionManagerDoctypeRoute
   '/app/$doctype': typeof AppDoctypeIndexRoute
+  '/app/plugins': typeof AppPluginsIndexRoute
   '/app/role-permission-manager': typeof AppRolePermissionManagerIndexRoute
 }
 export interface FileRoutesById {
@@ -132,8 +148,10 @@ export interface FileRoutesById {
   '/app/DocType/$doctype': typeof AppDocTypeDoctypeRoute
   '/app/DocType/new': typeof AppDocTypeNewRoute
   '/app/customize-form/$doctype': typeof AppCustomizeFormDoctypeRoute
+  '/app/plugins/$name': typeof AppPluginsNameRoute
   '/app/role-permission-manager/$doctype': typeof AppRolePermissionManagerDoctypeRoute
   '/app/$doctype/': typeof AppDoctypeIndexRoute
+  '/app/plugins/': typeof AppPluginsIndexRoute
   '/app/role-permission-manager/': typeof AppRolePermissionManagerIndexRoute
 }
 export interface FileRouteTypes {
@@ -149,8 +167,10 @@ export interface FileRouteTypes {
     | '/app/DocType/$doctype'
     | '/app/DocType/new'
     | '/app/customize-form/$doctype'
+    | '/app/plugins/$name'
     | '/app/role-permission-manager/$doctype'
     | '/app/$doctype/'
+    | '/app/plugins/'
     | '/app/role-permission-manager/'
   fileRoutesByTo: FileRoutesByTo
   to:
@@ -163,8 +183,10 @@ export interface FileRouteTypes {
     | '/app/DocType/$doctype'
     | '/app/DocType/new'
     | '/app/customize-form/$doctype'
+    | '/app/plugins/$name'
     | '/app/role-permission-manager/$doctype'
     | '/app/$doctype'
+    | '/app/plugins'
     | '/app/role-permission-manager'
   id:
     | '__root__'
@@ -178,8 +200,10 @@ export interface FileRouteTypes {
     | '/app/DocType/$doctype'
     | '/app/DocType/new'
     | '/app/customize-form/$doctype'
+    | '/app/plugins/$name'
     | '/app/role-permission-manager/$doctype'
     | '/app/$doctype/'
+    | '/app/plugins/'
     | '/app/role-permission-manager/'
   fileRoutesById: FileRoutesById
 }
@@ -268,6 +292,20 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AppCustomizeFormDoctypeRouteImport
       parentRoute: typeof AppRoute
     }
+    '/app/plugins/': {
+      id: '/app/plugins/'
+      path: '/plugins'
+      fullPath: '/app/plugins/'
+      preLoaderRoute: typeof AppPluginsIndexRouteImport
+      parentRoute: typeof AppRoute
+    }
+    '/app/plugins/$name': {
+      id: '/app/plugins/$name'
+      path: '/plugins/$name'
+      fullPath: '/app/plugins/$name'
+      preLoaderRoute: typeof AppPluginsNameRouteImport
+      parentRoute: typeof AppRoute
+    }
     '/app/role-permission-manager/': {
       id: '/app/role-permission-manager/'
       path: '/role-permission-manager'
@@ -293,8 +331,10 @@ interface AppRouteChildren {
   AppDocTypeDoctypeRoute: typeof AppDocTypeDoctypeRoute
   AppDocTypeNewRoute: typeof AppDocTypeNewRoute
   AppCustomizeFormDoctypeRoute: typeof AppCustomizeFormDoctypeRoute
+  AppPluginsNameRoute: typeof AppPluginsNameRoute
   AppRolePermissionManagerDoctypeRoute: typeof AppRolePermissionManagerDoctypeRoute
   AppDoctypeIndexRoute: typeof AppDoctypeIndexRoute
+  AppPluginsIndexRoute: typeof AppPluginsIndexRoute
   AppRolePermissionManagerIndexRoute: typeof AppRolePermissionManagerIndexRoute
 }
 
@@ -306,8 +346,10 @@ const AppRouteChildren: AppRouteChildren = {
   AppDocTypeDoctypeRoute: AppDocTypeDoctypeRoute,
   AppDocTypeNewRoute: AppDocTypeNewRoute,
   AppCustomizeFormDoctypeRoute: AppCustomizeFormDoctypeRoute,
+  AppPluginsNameRoute: AppPluginsNameRoute,
   AppRolePermissionManagerDoctypeRoute: AppRolePermissionManagerDoctypeRoute,
   AppDoctypeIndexRoute: AppDoctypeIndexRoute,
+  AppPluginsIndexRoute: AppPluginsIndexRoute,
   AppRolePermissionManagerIndexRoute: AppRolePermissionManagerIndexRoute,
 }
 

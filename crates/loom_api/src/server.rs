@@ -261,6 +261,11 @@ pub fn build_router(state: AppState, frontend_dir: Option<String>) -> Router {
         )
         .route("/api/plugins/:name/log", get(routes::plugins_admin::log))
         .route(
+            "/api/plugins/:name/usage",
+            get(routes::plugins_admin::usage),
+        )
+        .route("/api/plugins/:name", get(routes::plugins_admin::detail))
+        .route(
             "/api/plugins/dev/load",
             post(routes::plugins_admin::dev_load).layer(axum::extract::DefaultBodyLimit::max(
                 loom_plugin::package::MAX_PACKAGE_BYTES,
