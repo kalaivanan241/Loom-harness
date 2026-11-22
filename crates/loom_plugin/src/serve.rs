@@ -261,6 +261,13 @@ pub async fn serve(
     if let Some(key) = service.strip_prefix("svc:") {
         return Box::pin(call_service(conn, env, key, &req.method, &req.args)).await;
     }
+    // Only what the v1 API lists exists.
+    if crate::api::lookup(service, &req.method).is_none_or(|m| m.kind != crate::api::Kind::Async) {
+        return Err(HostError::new(
+            "NotFound",
+            format!("ctx.{service}.{} does not exist", req.method),
+        ));
+    }
     let core = CORE_SERVICES.iter().any(|(k, _)| *k == service);
     if core && !ALWAYS.contains(&service) && !env.plugin.manifest.declares(service) {
         return Err(HostError::new(

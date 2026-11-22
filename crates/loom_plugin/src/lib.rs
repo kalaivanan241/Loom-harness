@@ -11,6 +11,7 @@
 //! the functions it passes become handler ids that [`Invocation`]s name.
 
 pub mod admin;
+pub mod api;
 pub mod bindings;
 pub mod breaker;
 pub mod changeset_ops;
@@ -26,6 +27,7 @@ pub mod permission;
 mod pool;
 pub mod registry;
 mod runtime;
+pub mod sdk;
 pub mod secrets;
 pub mod serve;
 

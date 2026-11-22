@@ -1,0 +1,129 @@
+{
+  "$defs": {
+    "Limits": {
+      "additionalProperties": false,
+      "description": "Quotas, enforced from P2. P1 accepts and stores them.",
+      "properties": {
+        "http_calls_per_minute": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "llm_tokens_per_day": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        }
+      },
+      "type": "object"
+    },
+    "Provide": {
+      "additionalProperties": false,
+      "properties": {
+        "key": {
+          "description": "A well-known interface key (`llm.provider.<name>`, …) or\n`<namespace>.<name>`.",
+          "type": "string"
+        },
+        "types": {
+          "description": "The `.d.ts` describing the service, for consumers' types.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "version": {
+          "description": "Semver.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "key",
+        "version"
+      ],
+      "type": "object"
+    }
+  },
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "properties": {
+    "description": {
+      "default": "",
+      "type": "string"
+    },
+    "limits": {
+      "$ref": "#/$defs/Limits",
+      "default": {}
+    },
+    "loom_api": {
+      "description": "A semver range of the plugin API, e.g. `^1.0`.",
+      "type": "string"
+    },
+    "name": {
+      "description": "`[a-z][a-z0-9-]{1,40}`, unique per site.",
+      "type": "string"
+    },
+    "namespace": {
+      "description": "`[a-z][a-z0-9]{1,15}`, unique per site. Prefixes the plugin's\nDocTypes, routes and service keys.",
+      "type": "string"
+    },
+    "optional": {
+      "default": [],
+      "description": "Services the plugin uses when present (`ctx.has(key)`).",
+      "items": {
+        "type": "string"
+      },
+      "type": "array"
+    },
+    "permissions": {
+      "default": [],
+      "items": {
+        "type": "string"
+      },
+      "type": "array"
+    },
+    "provides": {
+      "default": [],
+      "items": {
+        "$ref": "#/$defs/Provide"
+      },
+      "type": "array"
+    },
+    "requires": {
+      "default": [],
+      "description": "Services that must be available: `key@major`, e.g. `docs@1`.",
+      "items": {
+        "type": "string"
+      },
+      "type": "array"
+    },
+    "settings": {
+      "description": "Path of the settings DocType JSON, e.g. `doctypes/wa_settings.json`.",
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "title": {
+      "type": "string"
+    },
+    "version": {
+      "description": "Semver.",
+      "type": "string"
+    }
+  },
+  "required": [
+    "name",
+    "version",
+    "title",
+    "loom_api",
+    "namespace"
+  ],
+  "title": "Manifest",
+  "type": "object"
+}

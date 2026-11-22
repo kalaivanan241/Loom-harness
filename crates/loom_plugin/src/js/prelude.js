@@ -139,6 +139,6 @@
   }
 
   Object.defineProperty(globalThis, "__loom", {
-    value: Object.freeze({ setup, dispatch }),
+    value: Object.freeze({ setup, dispatch, HostError }),
   });
 });

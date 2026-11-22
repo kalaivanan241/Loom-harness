@@ -18,7 +18,9 @@ use crate::error::{HostError, PluginError};
 use crate::limits::{Budget, InvocationLimits, RuntimeLimits, Stop};
 
 const PRELUDE: &str = include_str!("js/prelude.js");
-const SDK: &str = include_str!("js/sdk.js");
+/// The runtime half of `@loom/plugin-sdk`, provided as a virtual module so
+/// bundles needn't include it.
+const SDK: &str = include_str!("../../../packages/plugin-sdk/index.js");
 const SDK_NAME: &str = "@loom/plugin-sdk";
 
 /// Fire-and-forget calls still pending when an invocation ends get this long

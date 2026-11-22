@@ -1,0 +1,14 @@
+{
+  "name": "@loom/plugin-sdk",
+  "version": "1.0.0",
+  "description": "Types and runtime helpers for Loom plugins",
+  "license": "AGPL-3.0-only",
+  "type": "module",
+  "main": "index.js",
+  "types": "index.d.ts",
+  "files": ["index.js", "index.d.ts", "manifest.schema.json"],
+  "exports": {
+    ".": { "types": "./index.d.ts", "default": "./index.js" },
+    "./manifest.schema.json": "./manifest.schema.json"
+  }
+}
