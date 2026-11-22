@@ -18,6 +18,7 @@ pub mod jobs;
 mod limits;
 pub mod manager;
 pub mod manifest;
+pub mod package;
 pub mod permission;
 mod pool;
 pub mod registry;

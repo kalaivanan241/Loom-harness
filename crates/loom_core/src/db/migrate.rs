@@ -279,6 +279,62 @@ pub async fn migrate_system_tables(pool: &PgPool) -> LoomResult<()> {
             created TIMESTAMPTZ NOT NULL DEFAULT NOW()
         )",
         "CREATE INDEX IF NOT EXISTS idx_plugin_log_plugin ON \"__plugin_log\" (plugin, id)",
+        // Installed plugins: the admin's choice (state) and the running
+        // version. Every process activates what this says.
+        "CREATE TABLE IF NOT EXISTS \"__plugin\" (
+            name VARCHAR(64) PRIMARY KEY,
+            namespace VARCHAR(16) NOT NULL UNIQUE,
+            version VARCHAR(64) NOT NULL,
+            state VARCHAR(10) NOT NULL DEFAULT 'disabled',
+            disabled_reason TEXT,
+            last_errors JSONB NOT NULL DEFAULT '[]',
+            approved_permissions JSONB NOT NULL DEFAULT '[]',
+            limits JSONB NOT NULL DEFAULT '{}',
+            trusted BOOLEAN NOT NULL DEFAULT FALSE,
+            modified TIMESTAMPTZ NOT NULL DEFAULT NOW()
+        )",
+        // Every version ever installed, so a rollback can return to one.
+        "CREATE TABLE IF NOT EXISTS \"__plugin_version\" (
+            plugin VARCHAR(64) NOT NULL,
+            version VARCHAR(64) NOT NULL,
+            manifest JSONB NOT NULL,
+            package_sha256 CHAR(64) NOT NULL,
+            installed_by VARCHAR(140) NOT NULL DEFAULT '',
+            created TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+            PRIMARY KEY (plugin, version)
+        )",
+        // .loomplugin packages, stored once each (20 MB cap at upload).
+        "CREATE TABLE IF NOT EXISTS \"__plugin_package\" (
+            sha256 CHAR(64) PRIMARY KEY,
+            bytes BYTEA NOT NULL,
+            size BIGINT NOT NULL,
+            created TIMESTAMPTZ NOT NULL DEFAULT NOW()
+        )",
+        "CREATE TABLE IF NOT EXISTS \"__plugin_settings\" (
+            plugin VARCHAR(64) PRIMARY KEY,
+            value JSONB NOT NULL DEFAULT '{}',
+            modified TIMESTAMPTZ NOT NULL DEFAULT NOW()
+        )",
+        "CREATE TABLE IF NOT EXISTS \"__plugin_audit\" (
+            id BIGSERIAL PRIMARY KEY,
+            plugin VARCHAR(64) NOT NULL,
+            action VARCHAR(40) NOT NULL,
+            user_email VARCHAR(140) NOT NULL,
+            detail JSONB NOT NULL DEFAULT '{}',
+            created TIMESTAMPTZ NOT NULL DEFAULT NOW()
+        )",
+        // Notices for people in the desk (a plugin disabled by the circuit
+        // breaker, for one).
+        "CREATE TABLE IF NOT EXISTS \"__notification\" (
+            id BIGSERIAL PRIMARY KEY,
+            user_email VARCHAR(140) NOT NULL,
+            subject TEXT NOT NULL,
+            message TEXT NOT NULL DEFAULT '',
+            link TEXT,
+            seen BOOLEAN NOT NULL DEFAULT FALSE,
+            created TIMESTAMPTZ NOT NULL DEFAULT NOW()
+        )",
+        "CREATE INDEX IF NOT EXISTS idx_notification_user ON \"__notification\" (user_email, seen, id)",
         // ctx.secrets: AES-256-GCM under the site's encryption_key.
         "CREATE TABLE IF NOT EXISTS \"__plugin_secret\" (
             plugin VARCHAR(64) NOT NULL,
