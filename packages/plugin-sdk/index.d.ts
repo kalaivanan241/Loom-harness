@@ -125,6 +125,29 @@ export interface EnqueueOptions {
 
 export type ScheduleHandler = (info: { jobId: number }) => unknown;
 
+export interface FetchOptions {
+  /** GET by default. */
+  method?: string;
+  headers?: Record<string, string>;
+  /** A string is sent as is; anything else as JSON. */
+  body?: unknown;
+}
+
+export interface FetchResponse {
+  status: number;
+  /** 2xx. */
+  ok: boolean;
+  /** Where it ended, after redirects. */
+  url: string;
+  /** Lower-case names. */
+  headers: Record<string, string>;
+  /** The body, when it is UTF-8 text. */
+  body: string | null;
+  bodyBase64: string | null;
+  /** The parsed body, for a JSON content type. */
+  json: unknown;
+}
+
 export interface KvEntry<V = unknown> {
   key: string;
   value: V;
@@ -229,6 +252,12 @@ export interface SchedulerService {
   every(name: string, interval: string, handler: ScheduleHandler): Disposable;
 }
 
+export interface HttpService {
+  /** An HTTPS request to an approved domain (redirects are followed only to approved domains; private and internal addresses are refused). 10 s timeout, 5 MB response, a per-minute quota. Needs http:<domain>. */
+  /** Not inside a document's transaction. */
+  fetch(url: string, options?: FetchOptions): Promise<FetchResponse>;
+}
+
 export interface SecretsService {
   /** A secret an admin set for this plugin, or null. Its value is scrubbed from this invocation's logs and errors. Needs secret:<name>. */
   get(name: string): Promise<string | null>;
@@ -306,6 +335,7 @@ export interface Context {
   readonly api: ApiService;
   readonly queue: QueueService;
   readonly scheduler: SchedulerService;
+  readonly http: HttpService;
   readonly secrets: SecretsService;
   readonly kv: KvService;
   readonly log: LogService;

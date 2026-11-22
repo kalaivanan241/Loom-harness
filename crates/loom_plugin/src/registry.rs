@@ -93,6 +93,9 @@ pub struct ActivePlugin {
     pub breaker: Arc<crate::breaker::Breaker>,
     /// Set by the test harness: what this plugin did.
     pub recorder: Option<Arc<Recorder>>,
+    pub usage: crate::usage::Usage,
+    /// Where `ctx.http.fetch` goes.
+    pub http: Arc<dyn crate::outbound::Transport>,
 }
 
 /// The host calls a plugin made and the handlers that ran, in order (for

@@ -102,6 +102,9 @@ pub const API: &[Method] = &[
       "Run `handler` every day at `at` (\"HH:MM\", UTC)."),
     m("scheduler", "every", Registration, "(name: string, interval: string, handler: ScheduleHandler): Disposable", "", false,
       "Run `handler` every \"Nm\" (dividing an hour) or \"Nh\" (dividing a day)."),
+    // http@1
+    m("http", "fetch", Async, "(url: string, options?: FetchOptions): Promise<FetchResponse>", "http:<domain>", false,
+      "An HTTPS request to an approved domain (redirects are followed only to approved domains; private and internal addresses are refused). 10 s timeout, 5 MB response, a per-minute quota."),
     // secrets@1
     m("secrets", "get", Async, "(name: string): Promise<string | null>", "secret:<name>", true,
       "A secret an admin set for this plugin, or null. Its value is scrubbed from this invocation's logs and errors."),

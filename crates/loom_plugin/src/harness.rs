@@ -164,7 +164,9 @@ async fn run_in(pool: &PgPool, suite: Suite) -> Result<Report, String> {
 
     let host = Arc::new(PluginHost::new(Default::default()).map_err(|e| e.to_string())?);
     let key = Arc::new(SecretKey::generate().0);
+    let mocks = Arc::new(crate::outbound::Mocks::default());
     let config = ManagerConfig {
+        http: mocks.clone(),
         record: true,
         secret_key: Some(key.clone()),
         drain: Duration::from_secs(1),
@@ -270,6 +272,7 @@ async fn run_in(pool: &PgPool, suite: Suite) -> Result<Report, String> {
         worker,
         clock,
         key,
+        mocks,
         tables: metas.iter().map(|m| m.name.clone()).collect(),
     };
 
@@ -385,6 +388,7 @@ struct Harness<'a> {
     worker: Worker,
     clock: Arc<TestClock>,
     key: Arc<SecretKey>,
+    mocks: Arc<crate::outbound::Mocks>,
     /// DocType tables, emptied between tests.
     tables: Vec<String>,
 }
@@ -432,6 +436,7 @@ impl Harness<'_> {
         sqlx::query(&format!("TRUNCATE {}", tables.join(", ")))
             .execute(&self.pool)
             .await?;
+        self.mocks.clear();
         Ok(())
     }
 
@@ -571,6 +576,30 @@ impl Harness<'_> {
                 }
                 Ok(Value::Null)
             }
+            "mockHttp" => {
+                let list = match arg(1) {
+                    Value::Array(items) => items,
+                    one => vec![one],
+                };
+                let responses = list.into_iter().map(mock_response).collect();
+                self.mocks.set(&text(0), responses);
+                Ok(Value::Null)
+            }
+            "httpRequests" => Ok(self
+                .mocks
+                .seen()
+                .into_iter()
+                .map(|r| {
+                    let headers: Map<String, Value> =
+                        r.headers.into_iter().map(|(k, v)| (k, json!(v))).collect();
+                    json!({
+                        "method": r.method,
+                        "url": r.url.as_str(),
+                        "headers": headers,
+                        "body": String::from_utf8_lossy(&r.body),
+                    })
+                })
+                .collect()),
             "registrations" => Ok(self
                 .plugin
                 .registrations
@@ -733,6 +762,36 @@ impl Harness<'_> {
             }
         }
         Ok(ran)
+    }
+}
+
+/// `{ status, headers, body }` from a test, as a mock response.
+fn mock_response(r: Value) -> crate::outbound::Response {
+    let body = match &r["body"] {
+        Value::Null => Vec::new(),
+        Value::String(s) => s.clone().into_bytes(),
+        other => other.to_string().into_bytes(),
+    };
+    let mut headers: Vec<(String, String)> = r["headers"]
+        .as_object()
+        .map(|h| {
+            h.iter()
+                .map(|(k, v)| (k.clone(), v.as_str().unwrap_or_default().to_string()))
+                .collect()
+        })
+        .unwrap_or_default();
+    let json_body = !r["body"].is_string() && !r["body"].is_null();
+    if json_body
+        && !headers
+            .iter()
+            .any(|(k, _)| k.eq_ignore_ascii_case("content-type"))
+    {
+        headers.push(("content-type".into(), "application/json".into()));
+    }
+    crate::outbound::Response {
+        status: r["status"].as_u64().unwrap_or(200) as u16,
+        headers,
+        body,
     }
 }
 

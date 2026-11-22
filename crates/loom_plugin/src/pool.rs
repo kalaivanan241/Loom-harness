@@ -121,6 +121,8 @@ impl PluginHost {
                 discarded: AtomicU64::new(0),
                 inflight: Mutex::default(),
                 peak_running: AtomicUsize::new(0),
+                cpu_us: AtomicU64::new(0),
+                peak_memory: AtomicUsize::new(0),
                 next_id: AtomicU64::new(0),
                 drained: Notify::new(),
             }),
@@ -189,6 +191,10 @@ pub struct PoolStats {
     pub bytecode_bytes: usize,
     /// The most invocations that have run at once.
     pub peak_running: usize,
+    /// CPU used by every invocation so far, in microseconds.
+    pub cpu_us: u64,
+    /// The largest heap a runtime has had after an invocation, in bytes.
+    pub peak_memory: usize,
 }
 
 /// The runtimes for one plugin version.
@@ -210,6 +216,8 @@ struct Pool {
     /// Running invocations, so shutdown can wait for them or cancel them.
     inflight: Mutex<HashMap<u64, Inflight>>,
     peak_running: AtomicUsize,
+    cpu_us: AtomicU64,
+    peak_memory: AtomicUsize,
     next_id: AtomicU64,
     drained: Notify,
 }
@@ -414,6 +422,8 @@ impl PluginPool {
             discarded: pool.discarded.load(Ordering::Relaxed),
             bytecode_bytes: pool.bytecode.get().map_or(0, |b| b.len()),
             peak_running: pool.peak_running.load(Ordering::Relaxed),
+            cpu_us: pool.cpu_us.load(Ordering::Relaxed),
+            peak_memory: pool.peak_memory.load(Ordering::Relaxed),
         }
     }
 }
@@ -495,8 +505,13 @@ async fn run(
         }
     }
     let _ = done.send(out);
+    pool.cpu_us
+        .fetch_add(rt.cpu_used().as_micros() as u64, Ordering::Relaxed);
     // The permit is held until the runtime is idle again.
-    if rt.settle().await {
+    let healthy = rt.settle().await;
+    pool.peak_memory
+        .fetch_max(rt.memory_used, Ordering::Relaxed);
+    if healthy {
         pool.give_back(lane, rt);
     } else {
         pool.discarded.fetch_add(1, Ordering::Relaxed);

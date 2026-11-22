@@ -266,3 +266,40 @@ export { default } from "@loom/plugin-test/runner";"#;
     let report = harness::run(&db.pool, suite(vec![])).await.unwrap();
     assert!(report.error.unwrap().contains("waits for greet.hello@1"));
 }
+
+#[tokio::test]
+async fn tests_mock_http() {
+    skip_without_db!();
+    let db = TestDb::migrated().await;
+    let m = json!({
+        "name": "caller", "version": "1.0.0", "title": "Caller", "loom_api": "^1", "namespace": "call",
+        "requires": ["queue@1", "http@1"], "permissions": ["http:api.example.com"],
+    });
+    let server = r#"export default { setup(ctx) {
+        ctx.queue.handle("ping", async () => {
+            const res = await ctx.http.fetch("https://api.example.com/ping", { method: "POST", body: { n: 1 } });
+            if (res.json?.pong !== true) throw new Error("no pong");
+        });
+    } };"#;
+    let tests = r#"import { expect, it } from "@loom/plugin-test";
+it("pings", async (t) => {
+  await t.mockHttp("api.example.com", { body: { pong: true } });
+  await t.runJob("ping");
+  const sent = await t.httpRequests();
+  expect(sent[0]).toMatchObject({ method: "POST", url: "https://api.example.com/ping", body: '{"n":1}' });
+});
+it("starts without mocks", async (t) => {
+  await expect(t.runJob("ping")).rejects.toThrow("no pong");
+});
+export { default } from "@loom/plugin-test/runner";"#;
+    let suite = Suite {
+        manifest: manifest::parse(&m.to_string()).unwrap(),
+        server_js: server.into(),
+        tests_js: tests.into(),
+        doctypes: vec![],
+        site_doctypes: vec![],
+        providers: vec![],
+    };
+    let report = harness::run(&db.pool, suite).await.unwrap();
+    assert!(report.passed(), "{report:#?}");
+}

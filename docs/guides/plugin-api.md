@@ -50,6 +50,12 @@ A service must be in the manifest's `requires` (or `optional`) to be used, excep
 | `daily(name: string, at: string, handler: ScheduleHandler): Disposable` | registration | — |  | Run `handler` every day at `at` ("HH:MM", UTC). |
 | `every(name: string, interval: string, handler: ScheduleHandler): Disposable` | registration | — |  | Run `handler` every "Nm" (dividing an hour) or "Nh" (dividing a day). |
 
+## `ctx.http`
+
+| Method | Kind | In transaction | Needs | What it does |
+|---|---|---|---|---|
+| `fetch(url: string, options?: FetchOptions): Promise<FetchResponse>` | async | ✗ | `http:<domain>` | An HTTPS request to an approved domain (redirects are followed only to approved domains; private and internal addresses are refused). 10 s timeout, 5 MB response, a per-minute quota. |
+
 ## `ctx.secrets`
 
 | Method | Kind | In transaction | Needs | What it does |

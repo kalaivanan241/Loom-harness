@@ -151,6 +151,10 @@ pub async fn invoke(
     if let Some(r) = &env.plugin.recorder {
         r.handler(inv.handler);
     }
+    env.plugin
+        .usage
+        .invocations
+        .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     let mut running = env.plugin.pool.start(lane, inv).await?;
 
     let mut ctx = env.ctx.clone();
@@ -163,6 +167,11 @@ pub async fn invoke(
                 if let Some(r) = &nested.plugin.recorder {
                     r.call(&call.request.service, &call.request.method);
                 }
+                nested
+                    .plugin
+                    .usage
+                    .host_calls
+                    .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
                 let serving = Box::pin(serve(conn, &nested, &call.request));
                 let out = tokio::time::timeout_at(running.deadline(), serving)
                     .await
@@ -210,6 +219,10 @@ pub async fn invoke(
 /// inside a transaction that is about to roll back).
 fn failed(env: &CallEnv<'_>, error: String) {
     let plugin = &env.plugin;
+    plugin
+        .usage
+        .errors
+        .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     if let Some(errors) = plugin.breaker.record(&error) {
         let (pool, name, config) = (
             env.ctx.pool().clone(),
@@ -287,6 +300,22 @@ pub async fn serve(
         "kv" => on_conn!(conn, |c| kv(c, env, method, args)),
         "queue" => queue(conn, env, method, args).await,
         "secrets" => secret(conn, env, method, args).await,
+        "http" => {
+            let a = Args {
+                call: "http.fetch".into(),
+                args,
+            };
+            let url = a.text(0, "the URL")?;
+            let pool = env.ctx.pool();
+            crate::outbound::fetch(
+                env.plugin.http.as_ref(),
+                &env.plugin.manifest.permissions,
+                &url,
+                &a.get(1),
+                || crate::usage::count_http_call(pool, &env.plugin),
+            )
+            .await
+        }
         "log" => log(env, method, args).await,
         _ => Err(HostError::new(
             "NotFound",

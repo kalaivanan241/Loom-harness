@@ -126,7 +126,6 @@ impl Budget {
         self.lock().limit
     }
 
-    #[cfg(test)]
     pub fn used(&self) -> Duration {
         self.lock().used
     }

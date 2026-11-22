@@ -179,6 +179,8 @@ pub(crate) struct PluginRuntime {
     memory: usize,
     /// A limit was hit: the JS state may be half-updated.
     poisoned: bool,
+    /// Heap in use after the last settle, in bytes.
+    pub memory_used: usize,
     pub generation: u64,
 }
 
@@ -219,6 +221,7 @@ impl PluginRuntime {
             shared,
             memory: spec.limits.memory,
             poisoned: false,
+            memory_used: 0,
             generation: 0,
         };
         me.install().await?;
@@ -449,7 +452,13 @@ impl PluginRuntime {
         // A plugin can catch an out-of-memory error and carry on; one that
         // is close to its limit is not reused either.
         let used = self.rt.memory_usage().await.malloc_size.max(0) as usize;
+        self.memory_used = used;
         used < self.memory / 10 * 9
+    }
+
+    /// CPU the last invocation used.
+    pub fn cpu_used(&self) -> Duration {
+        self.shared.budget.used()
     }
 
     fn stop_error(&self, stop: Stop, limits: &InvocationLimits) -> PluginError {

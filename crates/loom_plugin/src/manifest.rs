@@ -26,6 +26,7 @@ pub const CORE_SERVICES: &[(&str, u64)] = &[
     ("crypto", 1),
     ("date", 1),
     ("decimal", 1),
+    ("http", 1),
 ];
 
 /// Interfaces the core defines and any plugin may implement:
@@ -346,7 +347,7 @@ mod tests {
             "namespace": "w",
             "version": "1.0",
             "loom_api": "^2",
-            "requires": ["docs", "http@1", "docs@one"],
+            "requires": ["docs", "teleport@1", "docs@one"],
             "provides": [{ "key": "crm.thing", "version": "1.0.0" }],
             "permissions": ["doc:read:Cust*", "fs:read"],
         }))
@@ -358,7 +359,7 @@ mod tests {
             "version '1.0'",
             "loom_api '^2'",
             "'docs' must be key@major",
-            "'http@1' is not a service this version of Loom provides",
+            "'teleport@1' is not a service this version of Loom provides",
             "'docs@one'",
             "provides 'crm.thing'",
             "'doc:read:Cust*'",

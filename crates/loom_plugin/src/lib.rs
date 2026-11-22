@@ -24,6 +24,7 @@ pub mod jobs;
 mod limits;
 pub mod manager;
 pub mod manifest;
+pub mod outbound;
 pub mod package;
 pub mod permission;
 mod pool;
@@ -32,6 +33,7 @@ mod runtime;
 pub mod sdk;
 pub mod secrets;
 pub mod serve;
+pub mod usage;
 
 pub use error::{HostError, PluginError};
 pub use limits::{InvocationLimits, RuntimeLimits};

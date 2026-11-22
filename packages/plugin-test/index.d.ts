@@ -29,6 +29,13 @@ export interface Expectation<V> {
   readonly rejects: { toThrow(text?: string): Promise<void> };
 }
 
+export interface MockResponse {
+  status?: number;
+  headers?: Record<string, string>;
+  /** A string as is; anything else as JSON. */
+  body?: unknown;
+}
+
 export interface Response {
   status: number;
   headers: Record<string, string>;
@@ -52,6 +59,14 @@ export interface TestContext {
   advance(duration: string): Promise<number>;
   /** Set the plugin's secrets for the rest of this test. */
   secrets(values: Record<string, string>): Promise<void>;
+  /**
+   * Answer the plugin's requests to `host` with these responses in turn
+   * (the last one repeats). Hosts without a mock answer 404; nothing in a
+   * test reaches the network.
+   */
+  mockHttp(host: string, responses: MockResponse | MockResponse[]): Promise<void>;
+  /** The requests the plugin sent, in order. */
+  httpRequests(): Promise<{ method: string; url: string; headers: Record<string, string>; body: string }[]>;
   /** What the plugin registered. */
   registrations(): Promise<{ kind: string; key: string }[]>;
   /** The host calls the plugin made in this test, in order. */

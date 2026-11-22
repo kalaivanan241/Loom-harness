@@ -2075,6 +2075,7 @@ dependencies = [
  "loom_core",
  "loom_queue",
  "rand 0.8.5",
+ "reqwest",
  "rquickjs",
  "rust_decimal",
  "schemars",
@@ -2088,6 +2089,7 @@ dependencies = [
  "thiserror 2.0.18",
  "tokio",
  "tracing",
+ "url",
 ]
 
 [[package]]

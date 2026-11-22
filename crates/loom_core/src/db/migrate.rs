@@ -336,6 +336,19 @@ pub async fn migrate_system_tables(pool: &PgPool) -> LoomResult<()> {
             created TIMESTAMPTZ NOT NULL DEFAULT NOW()
         )",
         "CREATE INDEX IF NOT EXISTS idx_notification_user ON \"__notification\" (user_email, seen, id)",
+        // What each plugin used, per minute (observability, quotas).
+        "CREATE TABLE IF NOT EXISTS \"__plugin_usage\" (
+            plugin VARCHAR(64) NOT NULL,
+            minute TIMESTAMPTZ NOT NULL,
+            invocations BIGINT NOT NULL DEFAULT 0,
+            errors BIGINT NOT NULL DEFAULT 0,
+            cpu_ms BIGINT NOT NULL DEFAULT 0,
+            host_calls BIGINT NOT NULL DEFAULT 0,
+            http_calls BIGINT NOT NULL DEFAULT 0,
+            llm_tokens BIGINT NOT NULL DEFAULT 0,
+            peak_memory BIGINT NOT NULL DEFAULT 0,
+            PRIMARY KEY (plugin, minute)
+        )",
         // ctx.secrets: AES-256-GCM under the site's encryption_key.
         "CREATE TABLE IF NOT EXISTS \"__plugin_secret\" (
             plugin VARCHAR(64) NOT NULL,

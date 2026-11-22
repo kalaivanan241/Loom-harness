@@ -136,6 +136,29 @@ export interface EnqueueOptions {
 
 export type ScheduleHandler = (info: { jobId: number }) => unknown;
 
+export interface FetchOptions {
+  /** GET by default. */
+  method?: string;
+  headers?: Record<string, string>;
+  /** A string is sent as is; anything else as JSON. */
+  body?: unknown;
+}
+
+export interface FetchResponse {
+  status: number;
+  /** 2xx. */
+  ok: boolean;
+  /** Where it ended, after redirects. */
+  url: string;
+  /** Lower-case names. */
+  headers: Record<string, string>;
+  /** The body, when it is UTF-8 text. */
+  body: string | null;
+  bodyBase64: string | null;
+  /** The parsed body, for a JSON content type. */
+  json: unknown;
+}
+
 export interface KvEntry<V = unknown> {
   key: string;
   value: V;

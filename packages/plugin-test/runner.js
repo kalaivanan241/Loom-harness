@@ -15,6 +15,8 @@ function testContext(host, as) {
     secrets: (values) => host.secrets(values),
     registrations: () => host.registrations(),
     calls: () => host.calls(),
+    mockHttp: (hostname, responses) => host.mockHttp(hostname, responses),
+    httpRequests: () => host.httpRequests(),
   };
 }
 

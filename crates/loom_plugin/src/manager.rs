@@ -37,6 +37,8 @@ pub struct ManagerConfig {
     /// The site is in developer_mode: `loom plugin dev` may load plugins
     /// in memory.
     pub dev: bool,
+    /// Where `ctx.http.fetch` goes: the network, or mocks.
+    pub http: Arc<dyn crate::outbound::Transport>,
 }
 
 impl Default for ManagerConfig {
@@ -49,6 +51,9 @@ impl Default for ManagerConfig {
             breaker: BreakerConfig::default(),
             record: false,
             dev: false,
+            http: Arc::new(crate::outbound::Network::new(Arc::new(
+                crate::outbound::SystemLookup,
+            ))),
         }
     }
 }
@@ -549,6 +554,13 @@ impl PluginManager {
     /// Sync now, then again whenever `loom_plugins_changed` is notified
     /// (and every minute, in case a notification was missed).
     pub fn spawn_sync(self: &Arc<Self>) {
+        let flusher = self.clone();
+        tokio::spawn(async move {
+            loop {
+                tokio::time::sleep(Duration::from_secs(30)).await;
+                flusher.flush_usage().await;
+            }
+        });
         let me = self.clone();
         tokio::spawn(async move {
             loop {
@@ -572,6 +584,19 @@ impl PluginManager {
                 tokio::time::sleep(Duration::from_secs(5)).await;
             }
         });
+    }
+
+    /// Write every active plugin's usage since the last flush.
+    pub async fn flush_usage(&self) {
+        let active: Vec<Arc<ActivePlugin>> = {
+            let plugins = self.plugins.lock().await;
+            plugins.values().filter_map(|p| p.active.clone()).collect()
+        };
+        for plugin in active {
+            if let Err(e) = crate::usage::flush(&self.db, &plugin).await {
+                tracing::warn!(plugin = %plugin.name(), "recording usage failed: {}", e);
+            }
+        }
     }
 
     /// The running version of `name`, if it is active.
@@ -668,6 +693,8 @@ impl PluginManager {
             secret_key: self.config.secret_key.clone(),
             breaker: Arc::new(Breaker::new(self.config.breaker)),
             recorder: self.config.record.then(Default::default),
+            usage: Default::default(),
+            http: self.config.http.clone(),
             pool,
         });
         let regs = &active.registrations;
@@ -743,6 +770,9 @@ impl PluginManager {
     /// reverse order, drop the runtimes, then check nothing is left.
     async fn deactivate_one(&self, active: &Arc<ActivePlugin>) -> Result<(), ManagerError> {
         let name = active.name();
+        if let Err(e) = crate::usage::flush(&self.db, active).await {
+            tracing::warn!(plugin = %name, "recording usage failed: {}", e);
+        }
         let cleanup = self
             .registry
             .cleanup(name)

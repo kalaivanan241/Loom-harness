@@ -501,6 +501,20 @@ Consequences for commit 4:
 | Iframe UI | `ctx.ui.page({ route, title, entry })` and `ctx.ui.widget(...)`. Bundles from `dist/ui/` are served from `/api/plugin-ui/<ns>/<version>/…`, preferably on a **separate origin** (site setting `plugin_ui_origin`, for example `https://plugins.<site>`), falling back to the site's own host. A null-origin iframe loading module scripts makes CORS requests, so bundles are served with `Access-Control-Allow-Origin: *`. They are public, versioned files with no credentials, so that leaks nothing. The CSP is strict (`script-src` limited to the plugin UI origin, `connect-src 'none'`, since data goes through the bridge). Inside a null-origin document `'self'` matches nothing useful, so the CSP names the plugin UI origin explicitly, and a browser test loads a page in a null-origin iframe to check the CSP allows the plugin's own scripts and blocks everything else. The page is embedded as `<iframe sandbox="allow-scripts allow-forms">`, **without** `allow-same-origin`, so it has an opaque origin: no cookies, no access to the desk's DOM or storage. `@loom/plugin-ui` talks to the desk over `postMessage`, with a per-frame `MessageChannel` port handed over at load. The desk validates every message against a schema and performs data calls **as the user ∩ the plugin's grant** through the same `perms::check_for`. Theme: the desk sends its shadcn CSS variables at load and on theme change. The UI kit (React and our shadcn components) is bundled inside the iframe. |
 | Trusted slots and field types | Only for plugins a System Manager marks `trusted` (a separate, audited action, never set by a changeset written by the AI). They load as ES modules in the desk, sharing React and `@loom/ui` through an import map. This replaces the upstream `[[pages]]` `import()`, which stays for app pages from disk. Slots: `form.sidebar`, `form.header.actions`, `list.row.actions`, `navbar.right`, plus `ctx.ui.fieldType`. |
 
+**P2 commit order:**
+
+1. `__plugin_usage` counters (invocations, errors, CPU, host calls, HTTP calls, LLM tokens) and quotas; `http@1` with the SSRF-safe resolver, the allowlist on every redirect hop and mocks for tests (acceptance test 1).
+2. `migrations/<version>.js` with `up`/`down` on upgrade and rollback (acceptance test 2).
+3. `ai.tool` and the `ToolSource` for the assistant and MCP (acceptance test 3).
+4. `llm@1`, provider selection, plugin tools run as the caller, the `anthropic` dogfood plugin (acceptance test 5).
+5. `email@1` (`__email_queue`), `notify@1` with channels as services, `notify.channel.inapp`, the `email-channel` dogfood plugin.
+6. `realtime@1`.
+7. Package signatures (ed25519).
+8. The observability API and desk page.
+9. Iframe pages and widgets, `@loom/plugin-ui`, the bridge, theme tokens, CSP (acceptance test 4).
+10. Trusted slots and field types.
+11. Docs and CHANGELOG.
+
 ---
 
 ## 5. Packaging and storage
