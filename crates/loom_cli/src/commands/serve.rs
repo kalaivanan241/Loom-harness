@@ -162,6 +162,9 @@ pub async fn run(args: ServeArgs) -> anyhow::Result<()> {
         loom_plugin::manager::ManagerConfig {
             secret_key: crate::site_config::encryption_key(args.site.as_deref(), true)
                 .map(Arc::new),
+            dev: crate::site_config::load_site_config(args.site.as_deref())
+                .and_then(|c| c.developer_mode)
+                .unwrap_or(false),
             ..Default::default()
         },
     ));

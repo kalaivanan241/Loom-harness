@@ -80,6 +80,21 @@ enum PluginCommand {
         #[command(flatten)]
         site: Site,
     },
+    /// Watch the folder; on every change, rebuild and run the build in a
+    /// developer_mode server's memory (no changeset, gone on restart), and
+    /// print the plugin's log as it runs.
+    Dev {
+        #[arg(long, default_value = ".")]
+        dir: PathBuf,
+        #[arg(long)]
+        deps: Option<PathBuf>,
+        /// The dev server.
+        #[arg(long, default_value = "http://127.0.0.1:8000")]
+        url: String,
+        /// A System Manager's API token, `key:secret` (`loom api-key`).
+        #[arg(long, env = "LOOM_TOKEN")]
+        token: String,
+    },
     /// Upload a package and draft the changeset that installs (or
     /// upgrades) it. It is never applied here: review it in the desk.
     Install {
@@ -113,6 +128,12 @@ pub async fn run(args: PluginArgs) -> anyhow::Result<()> {
             json,
             site,
         } => test(&dir, deps.as_deref(), json, &site).await,
+        PluginCommand::Dev {
+            dir,
+            deps,
+            url,
+            token,
+        } => dev(&dir, deps.as_deref(), &url, &token).await,
         PluginCommand::Install { file, site } => install(&file, &site).await,
         PluginCommand::Secret { plugin, name, site } => secret(&plugin, &name, &site).await,
     }
@@ -442,6 +463,117 @@ async fn test(dir: &Path, deps: Option<&Path>, json: bool, site: &Site) -> anyho
         std::process::exit(1);
     }
     Ok(())
+}
+
+/// The newest modification time under the plugin's sources.
+fn last_change(dir: &Path) -> std::time::SystemTime {
+    let mut newest = std::time::SystemTime::UNIX_EPOCH;
+    let mut stack = vec![
+        dir.join("src"),
+        dir.join("tests"),
+        dir.join("doctypes"),
+        dir.join("plugin.json"),
+    ];
+    while let Some(path) = stack.pop() {
+        let Ok(meta) = std::fs::metadata(&path) else {
+            continue;
+        };
+        if meta.is_dir() {
+            if let Ok(entries) = std::fs::read_dir(&path) {
+                stack.extend(entries.flatten().map(|e| e.path()));
+            }
+        } else if let Ok(modified) = meta.modified() {
+            newest = newest.max(modified);
+        }
+    }
+    newest
+}
+
+async fn dev(dir: &Path, deps: Option<&Path>, url: &str, token: &str) -> anyhow::Result<()> {
+    let client = reqwest::Client::new();
+    let url = url.trim_end_matches('/');
+    let auth = format!("token {token}");
+    let mut seen = std::time::SystemTime::UNIX_EPOCH;
+    let mut name: Option<String> = None;
+    let mut after: i64 = 0;
+    println!("Watching {} (Ctrl-C to stop)", dir.display());
+    loop {
+        let changed = last_change(dir);
+        if changed > seen {
+            seen = changed;
+            match build(dir, deps).and_then(|()| Ok(package::write(&package_files(dir)?))) {
+                Err(e) => println!("✗ {e}"),
+                Ok(bytes) => {
+                    let res = client
+                        .post(format!("{url}/api/plugins/dev/load"))
+                        .header("authorization", &auth)
+                        .body(bytes)
+                        .send()
+                        .await?;
+                    let ok = res.status().is_success();
+                    let body: serde_json::Value =
+                        serde_json::from_slice(&res.bytes().await?).unwrap_or_default();
+                    if ok {
+                        name = body["name"].as_str().map(String::from);
+                        let regs: Vec<String> = body["registrations"]
+                            .as_array()
+                            .into_iter()
+                            .flatten()
+                            .map(|r| {
+                                format!(
+                                    "{} {}",
+                                    r["kind"].as_str().unwrap_or(""),
+                                    r["key"].as_str().unwrap_or("")
+                                )
+                            })
+                            .collect();
+                        println!(
+                            "✓ loaded {}: {}",
+                            name.as_deref().unwrap_or("?"),
+                            regs.join(", ")
+                        );
+                        if let Some(waiting) =
+                            body["waiting_for"].as_array().filter(|w| !w.is_empty())
+                        {
+                            println!("  waiting for {waiting:?}");
+                        }
+                    } else {
+                        println!(
+                            "✗ {}",
+                            body["error"]
+                                .as_str()
+                                .unwrap_or("the server refused the build")
+                        );
+                        for e in body["errors"].as_array().into_iter().flatten() {
+                            println!("    {}", e.as_str().unwrap_or_default());
+                        }
+                    }
+                }
+            }
+        }
+        if let Some(n) = &name {
+            let res = client
+                .get(format!("{url}/api/plugins/{n}/log?after={after}"))
+                .header("authorization", &auth)
+                .send()
+                .await;
+            if let Ok(res) = res {
+                let body: serde_json::Value =
+                    serde_json::from_slice(&res.bytes().await.unwrap_or_default())
+                        .unwrap_or_default();
+                for line in body["data"].as_array().into_iter().flatten() {
+                    after = after.max(line["id"].as_i64().unwrap_or(after));
+                    println!(
+                        "[{}] {} {}",
+                        line["level"].as_str().unwrap_or(""),
+                        line["message"].as_str().unwrap_or(""),
+                        line["fields"]
+                    );
+                }
+            }
+        }
+        tokio::time::sleep(std::time::Duration::from_secs(1)).await;
+    }
 }
 
 async fn install(file: &Path, site: &Site) -> anyhow::Result<()> {

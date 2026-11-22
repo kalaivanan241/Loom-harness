@@ -34,6 +34,9 @@ pub struct ManagerConfig {
     /// Record each plugin's calls and the handlers that ran (the test
     /// harness).
     pub record: bool,
+    /// The site is in developer_mode: `loom plugin dev` may load plugins
+    /// in memory.
+    pub dev: bool,
 }
 
 impl Default for ManagerConfig {
@@ -45,6 +48,7 @@ impl Default for ManagerConfig {
             secret_key: None,
             breaker: BreakerConfig::default(),
             record: false,
+            dev: false,
         }
     }
 }
@@ -114,6 +118,8 @@ struct Installed {
     enabled: bool,
     active: Option<Arc<ActivePlugin>>,
     error: Option<String>,
+    /// Loaded by `loom plugin dev`: in memory only, never in `__plugin`.
+    dev: bool,
 }
 
 type Plugins = BTreeMap<String, Installed>;
@@ -245,6 +251,7 @@ impl PluginManager {
                 enabled: false,
                 active: None,
                 error: None,
+                dev: false,
             },
         );
         Ok(())
@@ -366,6 +373,61 @@ impl PluginManager {
             .collect()
     }
 
+    pub fn dev_mode(&self) -> bool {
+        self.config.dev
+    }
+
+    /// `loom plugin dev`: run this build now, in memory, replacing the
+    /// previous one. Only for plugins that aren't installed, and only in
+    /// developer mode; nothing is stored, and a restart forgets it.
+    pub async fn load_dev(&self, req: InstallRequest) -> Result<Vec<Change>, ManagerError> {
+        if !self.config.dev {
+            return Err(ManagerError::Conflict(
+                "plugins can only be loaded for development in developer_mode".into(),
+            ));
+        }
+        let mut plugins = self.plugins.lock().await;
+        let name = req.manifest.name().to_string();
+        let (mut changes, mut events) = (Vec::new(), Vec::new());
+        match plugins.get(&name) {
+            Some(p) if !p.dev => {
+                return Err(ManagerError::Conflict(format!(
+                    "{name} is installed; development loading is for plugins that aren't"
+                )))
+            }
+            Some(_) => {
+                self.deactivate_tree(&mut plugins, &name, "reloaded", &mut changes, &mut events)
+                    .await?;
+                plugins.remove(&name);
+            }
+            None => {}
+        }
+        plugins.insert(
+            name.clone(),
+            Installed {
+                manifest: Arc::new(req.manifest),
+                source: req.source.into(),
+                owned: req.owned_doctypes,
+                settings: req.settings,
+                enabled: true,
+                active: None,
+                error: None,
+                dev: true,
+            },
+        );
+        self.reconcile(&mut plugins, &mut changes, &mut events)
+            .await;
+        self.notify(events).await;
+        if let Some(error) = plugins[&name].error.clone() {
+            plugins.remove(&name);
+            return Err(ManagerError::Activation {
+                plugin: name,
+                error,
+            });
+        }
+        Ok(changes)
+    }
+
     /// Bring this process in line with `__plugin` (after a changeset, the
     /// circuit breaker or an admin changed it, here or in another process):
     /// load new and upgraded versions from their packages, apply state and
@@ -394,7 +456,7 @@ impl PluginManager {
         let (mut changes, mut events) = (Vec::new(), Vec::new());
         let gone: Vec<String> = plugins
             .keys()
-            .filter(|k| !rows.iter().any(|r| &r.0 == *k))
+            .filter(|k| !rows.iter().any(|r| &r.0 == *k) && !plugins[*k].dev)
             .cloned()
             .collect();
         for name in gone {
@@ -435,6 +497,7 @@ impl PluginManager {
                                 enabled: false,
                                 active: None,
                                 error: None,
+                                dev: false,
                             },
                         );
                     }

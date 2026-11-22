@@ -183,3 +183,117 @@ pub async fn save_settings(
         Err(e) => refuse(StatusCode::BAD_REQUEST, e, "ValidationError"),
     }
 }
+
+/// POST /api/plugins/dev/load: `loom plugin dev` sends a fresh build to run
+/// in memory. Only in developer_mode; its DocTypes are created as they are.
+pub async fn dev_load(
+    State(state): State<AppState>,
+    Extension(ctx): Extension<RequestContext>,
+    body: Bytes,
+) -> Response {
+    if let Some(r) = not_a_manager(&ctx) {
+        return r;
+    }
+    let Some(plugins) = state.plugins.as_ref().filter(|p| p.dev_mode()) else {
+        return refuse(
+            StatusCode::NOT_FOUND,
+            "plugins can only be loaded for development in developer_mode",
+            "NotFound",
+        );
+    };
+    let pkg = match package::read(&body) {
+        Ok(pkg) => pkg,
+        Err(errors) => {
+            return (
+                StatusCode::BAD_REQUEST,
+                Json(json!({ "error": "the build was refused", "error_type": "ValidationError", "errors": errors })),
+            )
+                .into_response()
+        }
+    };
+    for meta in &pkg.doctypes {
+        if let Err(e) = loom_core::db::migrate::migrate_doctype(&state.pool, meta).await {
+            return refuse(
+                StatusCode::BAD_REQUEST,
+                format!("{}: {e}", meta.name),
+                "ValidationError",
+            );
+        }
+        state.registry.register(meta.clone()).await;
+    }
+    let request = loom_plugin::manager::InstallRequest {
+        owned_doctypes: pkg.doctype_names(),
+        manifest: pkg.manifest,
+        source: pkg.server_js,
+        settings: json!({}),
+    };
+    let name = request.manifest.name().to_string();
+    match plugins.load_dev(request).await {
+        Ok(_) => {
+            let registrations: Vec<Value> = match plugins.active(&name).await {
+                Some(a) => a
+                    .registrations
+                    .iter()
+                    .map(|r| json!({ "kind": r.kind.as_str(), "key": r.key }))
+                    .collect(),
+                None => Vec::new(),
+            };
+            let waiting = plugins
+                .status()
+                .await
+                .into_iter()
+                .find(|s| s.name == name)
+                .map(|s| s.waiting_for)
+                .unwrap_or_default();
+            Json(json!({ "name": name, "registrations": registrations, "waiting_for": waiting }))
+                .into_response()
+        }
+        Err(e) => refuse(StatusCode::BAD_REQUEST, e.to_string(), "PluginError"),
+    }
+}
+
+/// GET /api/plugins/:name/log?after=<id>: the plugin's log, oldest first.
+pub async fn log(
+    State(state): State<AppState>,
+    Extension(ctx): Extension<RequestContext>,
+    Path(name): Path<String>,
+    axum::extract::Query(q): axum::extract::Query<std::collections::BTreeMap<String, String>>,
+) -> Response {
+    if let Some(r) = not_a_manager(&ctx) {
+        return r;
+    }
+    let after: i64 = q.get("after").and_then(|v| v.parse().ok()).unwrap_or(0);
+    // id, level, message, fields, user, created
+    type Line = (
+        i64,
+        String,
+        String,
+        Value,
+        String,
+        chrono::DateTime<chrono::Utc>,
+    );
+    let rows: Result<Vec<Line>, _> = sqlx::query_as(
+        "SELECT id, level, message, fields, user_email, created FROM \"__plugin_log\" \
+         WHERE plugin = $1 AND id > $2 ORDER BY id LIMIT 500",
+    )
+    .bind(&name)
+    .bind(after)
+    .fetch_all(&state.pool)
+    .await;
+    match rows {
+        Ok(rows) => {
+            let data: Vec<Value> = rows
+                .into_iter()
+                .map(|(id, level, message, fields, user, created)| {
+                    json!({ "id": id, "level": level, "message": message, "fields": fields, "user": user, "created": created })
+                })
+                .collect();
+            Json(json!({ "data": data })).into_response()
+        }
+        Err(e) => refuse(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            e.to_string(),
+            "DatabaseError",
+        ),
+    }
+}

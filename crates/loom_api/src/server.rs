@@ -229,6 +229,13 @@ pub fn build_router(state: AppState, frontend_dir: Option<String>) -> Router {
             "/api/plugins/:name/disable",
             post(routes::plugins_admin::disable),
         )
+        .route("/api/plugins/:name/log", get(routes::plugins_admin::log))
+        .route(
+            "/api/plugins/dev/load",
+            post(routes::plugins_admin::dev_load).layer(axum::extract::DefaultBodyLimit::max(
+                loom_plugin::package::MAX_PACKAGE_BYTES,
+            )),
+        )
         .route(
             "/api/plugins/:name/settings",
             put(routes::plugins_admin::save_settings),

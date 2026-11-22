@@ -62,6 +62,10 @@ struct Site {
 }
 
 async fn site() -> Site {
+    site_with(false).await
+}
+
+async fn site_with(dev: bool) -> Site {
     loom_plugin::register_changeset_ops();
     let (db, registry) =
         TestDb::with_doctypes(vec![Meta::doctype_meta(), changeset::changeset_meta()]).await;
@@ -75,6 +79,7 @@ async fn site() -> Site {
             failures: 3,
             window: Duration::from_secs(300),
         },
+        dev,
         ..ManagerConfig::default()
     };
     let plugins = Arc::new(PluginManager::new(host, db.pool.clone(), config));
@@ -312,4 +317,79 @@ async fn admins_disable_at_once_and_change_settings() {
         .body(Body::empty())
         .unwrap();
     assert_eq!(s.send(anon).await.0, StatusCode::UNAUTHORIZED);
+}
+
+#[tokio::test]
+async fn developer_mode_loads_builds_in_memory_and_shows_the_log() {
+    skip_without_db!();
+    let load = |s: &Site, server: &str| {
+        let manifest = json!({
+            "name": "devy", "version": "0.1.0", "title": "Devy", "loom_api": "^1", "namespace": "devy",
+            "requires": ["api@1"], "permissions": ["api:public:/hi"],
+        });
+        let bytes = package::write(&BTreeMap::from([
+            ("plugin.json".to_string(), manifest.to_string().into_bytes()),
+            ("dist/server.js".to_string(), server.as_bytes().to_vec()),
+        ]));
+        Request::post("/api/plugins/dev/load")
+            .header("cookie", &s.cookie)
+            .body(Body::from(bytes))
+            .unwrap()
+    };
+    let v1 = r#"export default { setup(ctx) { ctx.api.get("/hi", async () => { await ctx.log.info("said hi"); return "v1"; }, { auth: "public" }); } };"#;
+    let v2 = v1.replace("\"v1\"", "\"v2\"");
+
+    let off = site().await;
+    assert_eq!(off.send(load(&off, v1)).await.0, StatusCode::NOT_FOUND);
+
+    let s = site_with(true).await;
+    let (status, out) = s.send(load(&s, v1)).await;
+    assert_eq!(status, StatusCode::OK, "{out}");
+    assert_eq!(
+        out["registrations"],
+        json!([{ "kind": "route", "key": "GET /hi" }])
+    );
+    let hi = || async {
+        s.send(
+            Request::get("/api/public/devy/hi")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .1
+    };
+    assert_eq!(hi().await, Value::Null); // text bodies aren't JSON
+                                         // A new build replaces the old one, and syncing from the database
+                                         // doesn't drop it.
+    assert_eq!(s.send(load(&s, &v2)).await.0, StatusCode::OK);
+    s.plugins.sync().await.unwrap();
+    let res = s
+        .app
+        .clone()
+        .oneshot(
+            Request::get("/api/public/devy/hi")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    let bytes = res.into_body().collect().await.unwrap().to_bytes();
+    assert_eq!(&bytes[..], b"v2");
+
+    let (_, log) = s.get("/api/plugins/devy/log?after=0").await;
+    assert_eq!(log["data"].as_array().unwrap().len(), 2, "{log}");
+    assert_eq!(log["data"][0]["message"], "said hi");
+    let last = log["data"][1]["id"].as_i64().unwrap();
+    let (_, newer) = s.get(&format!("/api/plugins/devy/log?after={last}")).await;
+    assert_eq!(newer["data"], json!([]));
+
+    // A broken build is refused and says why.
+    let (status, out) = s
+        .send(load(
+            &s,
+            "export default { setup() { throw new Error('typo'); } };",
+        ))
+        .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    assert!(out["error"].as_str().unwrap().contains("typo"), "{out}");
 }
