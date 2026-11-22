@@ -1,7 +1,3 @@
-use serde_json::Value;
-
-use crate::error::LoomResult;
-
 /// All possible hook events in the document lifecycle.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum HookEvent {
@@ -90,11 +86,4 @@ impl HookEvent {
                 | HookEvent::BeforeCancel
         )
     }
-}
-
-/// A hook handler that can be called during document lifecycle events.
-/// This trait is implemented by Rhai scripts, WASM plugins, and compiled Rust hooks.
-pub trait HookHandler: Send + Sync {
-    fn execute(&self, event: HookEvent, doc: &mut Value) -> LoomResult<()>;
-    fn source(&self) -> &str; // e.g., "rhai:leave_application.rhai", "wasm:payroll.wasm"
 }

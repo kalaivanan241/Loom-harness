@@ -5,10 +5,9 @@ use sqlx::PgPool;
 
 use loom_core::context::RequestContext;
 use loom_core::doctype::controller::{HookRunner, NoopHookRunner};
+use loom_core::host::HostEnv;
 use loom_core::script::runtime::limited_engine;
-use loom_core::script::{
-    register_db_api, run_with_db, ScriptEnv, ScriptIdentity, ScriptLimits, ScriptTrust,
-};
+use loom_core::script::{register_db_api, run_with_db, ScriptIdentity, ScriptLimits, ScriptTrust};
 
 use crate::queue;
 
@@ -231,7 +230,7 @@ impl Worker {
         // Jobs run as Administrator, in one transaction per attempt.
         let ctx = RequestContext::system(self.pool.as_ref().clone(), self.registry.clone());
         let limits = self.limits;
-        let env = ScriptEnv {
+        let env = HostEnv {
             ctx: &ctx,
             hooks: self.hooks.as_ref(),
             trust: ScriptTrust::App,

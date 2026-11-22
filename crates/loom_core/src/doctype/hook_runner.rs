@@ -8,10 +8,11 @@ use tokio::sync::RwLock;
 
 use crate::context::RequestContext;
 use crate::error::{LoomError, LoomResult};
+use crate::host::HostEnv;
 use crate::script::convert::CurrencyMap;
 use crate::script::runtime::limited_engine;
 use crate::script::{
-    register_db_api, run_with_db, ScriptCache, ScriptEnv, ScriptIdentity, ScriptLimits, ScriptTrust,
+    register_db_api, run_with_db, ScriptCache, ScriptIdentity, ScriptLimits, ScriptTrust,
 };
 
 use super::controller::HookRunner;
@@ -211,7 +212,7 @@ impl HookRunner for RhaiHookRunner {
             allow_sql: self.limits.allow_sql,
         };
         let limits = self.limits;
-        let env = ScriptEnv {
+        let env = HostEnv {
             ctx,
             hooks: self,
             trust: script.trust,

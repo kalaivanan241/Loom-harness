@@ -3,36 +3,20 @@
 //!
 //! A script is synchronous; the database is async and the transaction is
 //! owned by the async caller. So the script runs on Tokio's blocking pool,
-//! and each `loom_db_*` call it makes is sent over a channel as a
-//! [`DbRequest`]. The async side ([`run_with_db`]) serves those requests on
-//! the caller's connection — usually the document operation's transaction —
-//! and sends the result back. The script's thread waits for the reply; no
-//! runtime worker ever does.
-//!
-//! ```text
-//!  async caller (owns &mut PgConnection)          blocking thread
-//!  ─────────────────────────────────────          ───────────────
-//!  run_with_db ──spawn_blocking──────────────────▶ engine.call_fn(...)
-//!      │                                              │ loom_db_insert(doc)
-//!      │◀──────────── DbCall { req, reply } ──────────┤ (waits on reply)
-//!   serve(req, &mut conn).await                       │
-//!      │──────────── Ok(value) ─────────────────────▶│
-//!      │◀──────────── JoinHandle completes ───────────┘
-//! ```
+//! and each `loom_db_*` call it makes goes through the host broker
+//! ([`crate::host::broker`]), which serves it on the caller's connection —
+//! usually the document operation's transaction. The script's thread waits
+//! for the reply; no runtime worker ever does.
 
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use rhai::{Dynamic, Engine, EvalAltResult};
-use serde_json::Value;
 use sqlx::PgConnection;
-use tokio::sync::{mpsc, oneshot};
 
-use crate::context::RequestContext;
-use crate::doctype::controller::HookRunner;
 use crate::error::{LoomError, LoomResult};
-use crate::script::convert::CurrencyMap;
+use crate::host::{self, DbClient, HostEnv};
 
 /// Where a script's source came from, which decides what it may do.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -73,131 +57,9 @@ impl Default for ScriptLimits {
     }
 }
 
-/// A database request made by a script.
-#[derive(Debug)]
-pub enum DbRequest {
-    GetDoc {
-        doctype: String,
-        name: String,
-    },
-    GetValue {
-        doctype: String,
-        filters: Value,
-        fieldname: String,
-    },
-    GetAll {
-        doctype: String,
-        options: Value,
-    },
-    Exists {
-        doctype: String,
-        filters: Value,
-    },
-    Count {
-        doctype: String,
-        filters: Value,
-    },
-    SetValue {
-        doctype: String,
-        name: String,
-        field: String,
-        value: Value,
-        options: Value,
-    },
-    AddValue {
-        doctype: String,
-        name: String,
-        field: String,
-        amount: String,
-        options: Value,
-    },
-    Insert {
-        doc: Value,
-        options: Value,
-    },
-    Delete {
-        doctype: String,
-        name: String,
-        options: Value,
-    },
-    Sql {
-        query: String,
-        params: Value,
-    },
-    Enqueue {
-        method: String,
-        args: Value,
-        options: Value,
-    },
-    HasPermission {
-        doctype: String,
-        ptype: String,
-    },
-}
-
-/// The answer to a [`DbRequest`]: a JSON value and, when it is a document
-/// or a list of documents, which keys are Currency (so the script receives
-/// them as `Decimal`).
-#[derive(Debug, Clone, Default)]
-pub struct Reply {
-    pub value: Value,
-    pub currency: Option<Arc<CurrencyMap>>,
-}
-
-impl Reply {
-    pub fn plain(value: Value) -> Self {
-        Self {
-            value,
-            currency: None,
-        }
-    }
-
-    pub fn into_dynamic(self) -> Dynamic {
-        match &self.currency {
-            Some(map) => super::convert::doc_to_dynamic(&self.value, map),
-            None => super::convert::json_to_dynamic(&self.value),
-        }
-    }
-}
-
-struct DbCall {
-    req: DbRequest,
-    reply: oneshot::Sender<Result<Reply, String>>,
-}
-
-/// The script-side handle for making database requests.
-#[derive(Clone)]
-pub struct DbClient {
-    tx: mpsc::UnboundedSender<DbCall>,
-}
-
-impl DbClient {
-    /// Send a request and wait for the reply. Only call this from the
-    /// script's blocking thread.
-    pub fn call(&self, req: DbRequest) -> Result<Reply, Box<EvalAltResult>> {
-        let (reply, rx) = oneshot::channel();
-        self.tx
-            .send(DbCall { req, reply })
-            .map_err(|_| script_error("the database is no longer available to this script"))?;
-        match rx.blocking_recv() {
-            Ok(Ok(v)) => Ok(v),
-            Ok(Err(msg)) => Err(script_error(&msg)),
-            Err(_) => Err(script_error("the database request was abandoned")),
-        }
-    }
-}
-
 /// A Rhai runtime error carrying `msg`.
 pub fn script_error(msg: &str) -> Box<EvalAltResult> {
     msg.to_string().into()
-}
-
-/// Everything the broker needs to serve a script's requests.
-pub struct ScriptEnv<'a> {
-    pub ctx: &'a RequestContext,
-    pub hooks: &'a dyn HookRunner,
-    pub trust: ScriptTrust,
-    pub limits: ScriptLimits,
 }
 
 /// Build a sandboxed engine with limits applied. `cancelled` is set when the
@@ -226,68 +88,27 @@ pub fn limited_engine(limits: &ScriptLimits, cancelled: Arc<AtomicBool>) -> Engi
 /// [`LoomError::Script`] (or [`LoomError::Validation`] for `throw()`).
 pub async fn run_with_db<T, F>(
     conn: &mut PgConnection,
-    env: &ScriptEnv<'_>,
+    env: &HostEnv<'_>,
     build: F,
 ) -> LoomResult<T>
 where
     T: Send + 'static,
     F: FnOnce(DbClient, Arc<AtomicBool>) -> Result<T, Box<EvalAltResult>> + Send + 'static,
 {
-    if env.ctx.script_depth >= env.limits.max_depth {
-        return Err(LoomError::Script(format!(
-            "scripts are nested more than {} levels deep",
-            env.limits.max_depth
-        )));
-    }
+    host::check_depth(env)?;
 
-    let (tx, mut rx) = mpsc::unbounded_channel::<DbCall>();
+    let (client, mut calls) = host::channel();
     let cancelled = Arc::new(AtomicBool::new(false));
-    let client = DbClient { tx };
     let flag = cancelled.clone();
-    let mut handle = tokio::task::spawn_blocking(move || build(client, flag));
+    let handle = tokio::task::spawn_blocking(move || build(client, flag));
 
-    // Nested lifecycles started by this script run one level deeper.
-    let mut nested_ctx = env.ctx.clone();
-    nested_ctx.script_depth += 1;
-    let nested = ScriptEnv {
-        ctx: &nested_ctx,
-        hooks: env.hooks,
-        trust: env.trust,
-        limits: env.limits,
-    };
-
-    let mut calls: u32 = 0;
-    let result = loop {
-        tokio::select! {
-            Some(call) = rx.recv() => {
-                calls += 1;
-                let out = if calls > env.limits.max_db_calls {
-                    Err(format!("script made more than {} database calls", env.limits.max_db_calls))
-                } else {
-                    super::serve::serve(conn, &nested, call.req).await.map_err(|e| describe(&e))
-                };
-                let _ = call.reply.send(out);
-            }
-            joined = &mut handle => break joined,
-        }
-    };
-
-    match result {
+    match host::serve_calls(conn, env, &mut calls, handle).await {
         Ok(Ok(value)) => Ok(value),
         Ok(Err(e)) => Err(classify(*e)),
         Err(join_err) => {
             cancelled.store(true, Ordering::Relaxed);
             Err(LoomError::Script(format!("script crashed: {}", join_err)))
         }
-    }
-}
-
-fn describe(e: &LoomError) -> String {
-    match e {
-        LoomError::Validation(m) | LoomError::Script(m) | LoomError::PermissionDenied(m) => {
-            m.clone()
-        }
-        other => other.to_string(),
     }
 }
 

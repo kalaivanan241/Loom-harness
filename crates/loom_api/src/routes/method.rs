@@ -7,8 +7,9 @@ use rhai::{Dynamic, Scope};
 use serde_json::{json, Value};
 
 use loom_core::context::RequestContext;
+use loom_core::host::HostEnv;
 use loom_core::script::runtime::limited_engine;
-use loom_core::script::{register_db_api, run_with_db, ScriptEnv, ScriptIdentity, ScriptTrust};
+use loom_core::script::{register_db_api, run_with_db, ScriptIdentity, ScriptTrust};
 
 use crate::server::AppState;
 
@@ -73,7 +74,7 @@ pub async fn call_method(
     // Method scripts are app files on disk, so they are trusted; they still
     // run as the calling user, inside one transaction.
     let limits = state.hook_runner.limits();
-    let env = ScriptEnv {
+    let env = HostEnv {
         ctx: &ctx,
         hooks: state.hook_runner.as_ref(),
         trust: ScriptTrust::App,

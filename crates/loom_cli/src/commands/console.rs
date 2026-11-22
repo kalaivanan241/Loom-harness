@@ -7,10 +7,10 @@ use loom_core::context::RequestContext;
 use loom_core::db::migrate::migrate_system_tables;
 use loom_core::doctype::controller::NoopHookRunner;
 use loom_core::doctype::{DocTypeRegistry, Meta};
+use loom_core::host::HostEnv;
 use loom_core::script::runtime::limited_engine;
 use loom_core::script::{
-    register_db_api, register_loom_api, run_with_db, ScriptEnv, ScriptIdentity, ScriptLimits,
-    ScriptTrust,
+    register_db_api, register_loom_api, run_with_db, ScriptIdentity, ScriptLimits, ScriptTrust,
 };
 
 #[derive(Debug, Args)]
@@ -72,7 +72,7 @@ pub async fn run(args: ConsoleArgs) -> anyhow::Result<()> {
 
                 let _ = rl.add_history_entry(line);
 
-                let env = ScriptEnv {
+                let env = HostEnv {
                     ctx: &ctx,
                     hooks: &hooks,
                     trust: ScriptTrust::App,

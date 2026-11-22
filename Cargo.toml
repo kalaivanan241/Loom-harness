@@ -46,9 +46,6 @@ ts-rs = { version = "12", features = ["serde-json-impl"] }
 # Exact decimals for Currency fields (MIT)
 rust_decimal = { version = "1.36", features = ["maths"] }
 
-# WASM
-wasmtime = "27"
-
 # Templating
 minijinja = { version = "2", features = ["loader"] }
 

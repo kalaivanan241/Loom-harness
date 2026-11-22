@@ -3,13 +3,14 @@
 //!
 //! Database functions do not touch the database themselves: they send a
 //! [`DbRequest`] through a [`DbClient`] and wait for the reply (see
-//! [`super::runtime`]). Errors are raised as script errors, so a failed write
+//! [`crate::host::broker`]). Errors are raised as script errors, so a failed write
 //! fails the hook and rolls back the document operation.
 
 use rhai::{Dynamic, Engine, EvalAltResult};
 use serde_json::Value;
 
-use super::runtime::{script_error, DbClient, DbRequest, ScriptTrust};
+use super::runtime::{script_error, ScriptTrust};
+use crate::host::{DbClient, DbRequest, Reply};
 
 type RhaiResult<T> = Result<T, Box<EvalAltResult>>;
 
@@ -105,11 +106,14 @@ fn register_db_read_api(engine: &mut Engine, client: &DbClient, who: &ScriptIden
     engine.register_fn(
         "loom_db_get_doc",
         move |doctype: &str, name: &str| -> RhaiResult<Dynamic> {
-            c.call(DbRequest::GetDoc {
-                doctype: doctype.into(),
-                name: name.into(),
-            })
-            .map(|r| r.into_dynamic())
+            call(
+                &c,
+                DbRequest::GetDoc {
+                    doctype: doctype.into(),
+                    name: name.into(),
+                },
+            )
+            .map(reply_to_dynamic)
         },
     );
 
@@ -117,12 +121,15 @@ fn register_db_read_api(engine: &mut Engine, client: &DbClient, who: &ScriptIden
     engine.register_fn(
         "loom_db_get_value",
         move |doctype: &str, filters: Dynamic, fieldname: &str| -> RhaiResult<Dynamic> {
-            c.call(DbRequest::GetValue {
-                doctype: doctype.into(),
-                filters: to_json(&filters),
-                fieldname: fieldname.into(),
-            })
-            .map(|r| r.into_dynamic())
+            call(
+                &c,
+                DbRequest::GetValue {
+                    doctype: doctype.into(),
+                    filters: to_json(&filters),
+                    fieldname: fieldname.into(),
+                },
+            )
+            .map(reply_to_dynamic)
         },
     );
 
@@ -130,11 +137,14 @@ fn register_db_read_api(engine: &mut Engine, client: &DbClient, who: &ScriptIden
     engine.register_fn(
         "loom_db_get_all",
         move |doctype: &str, options: Dynamic| -> RhaiResult<Dynamic> {
-            c.call(DbRequest::GetAll {
-                doctype: doctype.into(),
-                options: to_json(&options),
-            })
-            .map(|r| r.into_dynamic())
+            call(
+                &c,
+                DbRequest::GetAll {
+                    doctype: doctype.into(),
+                    options: to_json(&options),
+                },
+            )
+            .map(reply_to_dynamic)
         },
     );
 
@@ -142,10 +152,13 @@ fn register_db_read_api(engine: &mut Engine, client: &DbClient, who: &ScriptIden
     engine.register_fn(
         "loom_db_exists",
         move |doctype: &str, filters: Dynamic| -> RhaiResult<bool> {
-            c.call(DbRequest::Exists {
-                doctype: doctype.into(),
-                filters: to_json(&filters),
-            })
+            call(
+                &c,
+                DbRequest::Exists {
+                    doctype: doctype.into(),
+                    filters: to_json(&filters),
+                },
+            )
             .map(|r| r.value.as_bool().unwrap_or(false))
         },
     );
@@ -154,10 +167,13 @@ fn register_db_read_api(engine: &mut Engine, client: &DbClient, who: &ScriptIden
     engine.register_fn(
         "loom_db_count",
         move |doctype: &str, filters: Dynamic| -> RhaiResult<i64> {
-            c.call(DbRequest::Count {
-                doctype: doctype.into(),
-                filters: to_json(&filters),
-            })
+            call(
+                &c,
+                DbRequest::Count {
+                    doctype: doctype.into(),
+                    filters: to_json(&filters),
+                },
+            )
             .map(|r| r.value.as_i64().unwrap_or(0))
         },
     );
@@ -170,11 +186,14 @@ fn register_db_read_api(engine: &mut Engine, client: &DbClient, who: &ScriptIden
         engine.register_fn(
             "loom_db_sql",
             move |query: &str, params: Dynamic| -> RhaiResult<Dynamic> {
-                c.call(DbRequest::Sql {
-                    query: query.into(),
-                    params: to_json(&params),
-                })
-                .map(|r| r.into_dynamic())
+                call(
+                    &c,
+                    DbRequest::Sql {
+                        query: query.into(),
+                        params: to_json(&params),
+                    },
+                )
+                .map(reply_to_dynamic)
             },
         );
     } else {
@@ -210,13 +229,16 @@ fn register_db_write_api(engine: &mut Engine, client: &DbClient) {
                           value: Dynamic,
                           options: Dynamic|
           -> RhaiResult<()> {
-        c.call(DbRequest::SetValue {
-            doctype: doctype.into(),
-            name: name.into(),
-            field: field.into(),
-            value: to_json(&value),
-            options: to_json(&options),
-        })
+        call(
+            &c,
+            DbRequest::SetValue {
+                doctype: doctype.into(),
+                name: name.into(),
+                field: field.into(),
+                value: to_json(&value),
+                options: to_json(&options),
+            },
+        )
         .map(|_| ())
     };
     let f = set_value.clone();
@@ -235,13 +257,16 @@ fn register_db_write_api(engine: &mut Engine, client: &DbClient) {
                           amount: Dynamic,
                           options: Dynamic|
           -> RhaiResult<()> {
-        c.call(DbRequest::AddValue {
-            doctype: doctype.into(),
-            name: name.into(),
-            field: field.into(),
-            amount: amount_text(&amount)?,
-            options: to_json(&options),
-        })
+        call(
+            &c,
+            DbRequest::AddValue {
+                doctype: doctype.into(),
+                name: name.into(),
+                field: field.into(),
+                amount: amount_text(&amount)?,
+                options: to_json(&options),
+            },
+        )
         .map(|_| ())
     };
     let f = add_value.clone();
@@ -255,11 +280,14 @@ fn register_db_write_api(engine: &mut Engine, client: &DbClient) {
 
     let c = client.clone();
     let insert = move |doc: Dynamic, options: Dynamic| -> RhaiResult<Dynamic> {
-        c.call(DbRequest::Insert {
-            doc: to_json(&doc),
-            options: to_json(&options),
-        })
-        .map(|r| r.into_dynamic())
+        call(
+            &c,
+            DbRequest::Insert {
+                doc: to_json(&doc),
+                options: to_json(&options),
+            },
+        )
+        .map(reply_to_dynamic)
     };
     let f = insert.clone();
     engine.register_fn("loom_db_insert", move |doc: Dynamic| f(doc, Dynamic::UNIT));
@@ -267,11 +295,14 @@ fn register_db_write_api(engine: &mut Engine, client: &DbClient) {
 
     let c = client.clone();
     let delete = move |doctype: &str, name: &str, options: Dynamic| -> RhaiResult<()> {
-        c.call(DbRequest::Delete {
-            doctype: doctype.into(),
-            name: name.into(),
-            options: to_json(&options),
-        })
+        call(
+            &c,
+            DbRequest::Delete {
+                doctype: doctype.into(),
+                name: name.into(),
+                options: to_json(&options),
+            },
+        )
         .map(|_| ())
     };
     let f = delete.clone();
@@ -290,10 +321,13 @@ fn register_permission_api(engine: &mut Engine, client: &DbClient) {
     engine.register_fn(
         "loom_has_permission",
         move |doctype: &str, ptype: &str| -> RhaiResult<bool> {
-            c.call(DbRequest::HasPermission {
-                doctype: doctype.into(),
-                ptype: ptype.into(),
-            })
+            call(
+                &c,
+                DbRequest::HasPermission {
+                    doctype: doctype.into(),
+                    ptype: ptype.into(),
+                },
+            )
             .map(|r| r.value.as_bool().unwrap_or(false))
         },
     );
@@ -302,14 +336,16 @@ fn register_permission_api(engine: &mut Engine, client: &DbClient) {
     engine.register_fn(
         "loom_check_permission",
         move |doctype: &str, ptype: &str| -> RhaiResult<()> {
-            let allowed = c
-                .call(DbRequest::HasPermission {
+            let allowed = call(
+                &c,
+                DbRequest::HasPermission {
                     doctype: doctype.into(),
                     ptype: ptype.into(),
-                })?
-                .value
-                .as_bool()
-                .unwrap_or(false);
+                },
+            )?
+            .value
+            .as_bool()
+            .unwrap_or(false);
             if allowed {
                 Ok(())
             } else {
@@ -360,14 +396,17 @@ fn register_date_api(engine: &mut Engine) {
 fn register_enqueue_api(engine: &mut Engine, client: &DbClient) {
     let c = client.clone();
     let enqueue = move |method: &str, args: Dynamic, options: Dynamic| -> RhaiResult<()> {
-        c.call(DbRequest::Enqueue {
-            method: method.into(),
-            args: match to_json(&args) {
-                Value::Null => Value::Object(Default::default()),
-                v => v,
+        call(
+            &c,
+            DbRequest::Enqueue {
+                method: method.into(),
+                args: match to_json(&args) {
+                    Value::Null => Value::Object(Default::default()),
+                    v => v,
+                },
+                options: to_json(&options),
             },
-            options: to_json(&options),
-        })
+        )
         .map(|_| ())
     };
     let f = enqueue.clone();
@@ -402,4 +441,17 @@ fn days_in_month(year: i32, month: u32) -> u32 {
     .pred_opt()
     .unwrap()
     .day()
+}
+
+/// Send a request and raise a failure as a script error.
+fn call(client: &DbClient, req: DbRequest) -> RhaiResult<Reply> {
+    client.call_blocking(req).map_err(|m| script_error(&m))
+}
+
+/// A reply as a Rhai value; Currency keys become `Decimal`.
+fn reply_to_dynamic(r: Reply) -> Dynamic {
+    match &r.currency {
+        Some(map) => super::convert::doc_to_dynamic(&r.value, map),
+        None => super::convert::json_to_dynamic(&r.value),
+    }
 }

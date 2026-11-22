@@ -21,7 +21,7 @@ my_app/
 ├── hooks.toml                 # Scheduled tasks, doc events, queues
 ├── fixtures/                  # Seed data
 │   └── leave_type.json
-├── plugins/                   # Reserved for future WASM plugins
+├── plugins/                   # Reserved
 └── frontend/                  # Optional frontend extensions
     └── src/
 ```

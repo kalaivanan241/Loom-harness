@@ -1,13 +1,12 @@
-//! Serving scripts' database requests on the caller's connection.
+//! The `docs` service: sandboxed code's database requests, served on the
+//! caller's connection with the caller's permissions.
 
 use serde_json::{json, Value};
 use sqlx::PgConnection;
 
 use std::sync::Arc;
 
-use super::convert::CurrencyMap;
-use super::runtime::ScriptTrust;
-use super::runtime::{DbRequest, Reply, ScriptEnv};
+use super::broker::{DbRequest, HostEnv, Reply};
 use crate::context::RequestContext;
 use crate::doctype::controller;
 use crate::doctype::crud::{self, ListArgs};
@@ -15,12 +14,14 @@ use crate::doctype::meta::FieldType;
 use crate::error::{LoomError, LoomResult};
 use crate::ident::{check_column, quote_ident};
 use crate::perms::{allowed_permlevels, check_permission, PermType};
+use crate::script::convert::CurrencyMap;
+use crate::script::ScriptTrust;
 
 /// Serve one request made by a script. Documents in the reply carry their
 /// DocType's Currency map so scripts receive Currency fields as `Decimal`.
 pub async fn serve(
     conn: &mut PgConnection,
-    env: &ScriptEnv<'_>,
+    env: &HostEnv<'_>,
     req: DbRequest,
 ) -> LoomResult<Reply> {
     let doc_type = match &req {
@@ -48,7 +49,7 @@ pub async fn serve(
 /// The context a request runs under: the caller's, or — when an app-file
 /// script passes `ignore_permissions: true` — the caller's with permission
 /// checks off. Database-stored scripts cannot elevate.
-fn effective_ctx(env: &ScriptEnv<'_>, options: &Value) -> LoomResult<RequestContext> {
+fn effective_ctx(env: &HostEnv<'_>, options: &Value) -> LoomResult<RequestContext> {
     let mut ctx = env.ctx.clone();
     let elevate = options
         .get("ignore_permissions")
@@ -93,7 +94,7 @@ fn filters_value(filters: Value) -> Value {
 
 async fn serve_value(
     conn: &mut PgConnection,
-    env: &ScriptEnv<'_>,
+    env: &HostEnv<'_>,
     req: DbRequest,
 ) -> LoomResult<Value> {
     let registry = &env.ctx.registry;
@@ -315,7 +316,7 @@ async fn serve_value(
 /// Run a script's raw SELECT on its own connection, in a READ ONLY
 /// transaction with a statement timeout. System tables (`__*`) are refused.
 /// It does not see the calling operation's uncommitted writes.
-async fn run_read_only_sql(env: &ScriptEnv<'_>, query: &str, params: &Value) -> LoomResult<Value> {
+async fn run_read_only_sql(env: &HostEnv<'_>, query: &str, params: &Value) -> LoomResult<Value> {
     let trimmed = query.trim_start();
     if !trimmed.to_uppercase().starts_with("SELECT") {
         return Err(LoomError::Validation(
