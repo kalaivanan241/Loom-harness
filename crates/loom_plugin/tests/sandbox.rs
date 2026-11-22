@@ -479,9 +479,13 @@ async fn calls_made_after_a_handler_returns_never_reach_the_next_invocation() {
     let p = plugin(&host, config).await;
     let (out, seen) = drive(p.start("leaves_work", vec![], quick()).await).await;
     assert_eq!(out, Ok(json!("done")));
-    assert_eq!(
-        seen.iter().map(|r| &r.args).collect::<Vec<_>>(),
-        [&vec![json!("a")]]
+    // "late" is sent once "a" is answered. That can happen before the
+    // handler's promise settles (then it is served here) or after (then it
+    // is refused): never in the next invocation.
+    let first: Vec<&Value> = seen.iter().map(|r| &r.args[0]).collect();
+    assert!(
+        first == [&json!("a")] || first == [&json!("a"), &json!("late")],
+        "{first:?}"
     );
 
     let (out, seen) = drive(p.start("echo", vec![json!("second")], quick()).await).await;
