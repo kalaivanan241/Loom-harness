@@ -189,6 +189,41 @@ impl Scheduler {
     }
 }
 
+/// Check a cron expression is one [`should_run`] understands: five fields
+/// (minute, hour, day, month, weekday), each `*`, `*/N`, a number or a
+/// comma-separated list of numbers, within the field's range.
+pub fn validate_cron(cron: &str) -> Result<(), String> {
+    const FIELDS: [(&str, u32, u32); 5] = [
+        ("minute", 0, 59),
+        ("hour", 0, 23),
+        ("day", 1, 31),
+        ("month", 1, 12),
+        ("weekday", 0, 6),
+    ];
+    let parts: Vec<&str> = cron.split_whitespace().collect();
+    if parts.len() != 5 {
+        return Err(format!(
+            "'{cron}' needs five fields: minute hour day month weekday"
+        ));
+    }
+    for (part, (name, lo, hi)) in parts.iter().zip(FIELDS) {
+        let ok = if *part == "*" {
+            true
+        } else if let Some(step) = part.strip_prefix("*/") {
+            step.parse::<u32>().is_ok_and(|n| n > 0 && n <= hi)
+        } else {
+            part.split(',')
+                .all(|v| v.parse::<u32>().is_ok_and(|n| (lo..=hi).contains(&n)))
+        };
+        if !ok {
+            return Err(format!(
+                "'{part}' is not a valid {name} ({lo}-{hi}, *, */N or a list)"
+            ));
+        }
+    }
+    Ok(())
+}
+
 /// Simple cron matching — supports: "* * * * *" (min hour day month weekday)
 /// Each field can be: *, a number, or */N (every N).
 fn should_run(cron: &str, now: &chrono::DateTime<chrono::Utc>) -> bool {
@@ -240,4 +275,32 @@ fn matches_cron_field(pattern: &str, value: u32) -> bool {
 
 fn internal(e: sqlx::Error) -> QueueError {
     QueueError::Internal(e.to_string())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::validate_cron;
+
+    #[test]
+    fn validates_what_the_matcher_understands() {
+        for ok in [
+            "* * * * *",
+            "0 9 * * *",
+            "*/15 * * * 1,2,3",
+            "30 23 31 12 6",
+        ] {
+            assert_eq!(validate_cron(ok), Ok(()), "{ok}");
+        }
+        for bad in [
+            "* * * *",
+            "60 * * * *",
+            "0 24 * * *",
+            "0 9 0 * *",
+            "*/0 * * * *",
+            "0-5 * * * *",
+            "@daily",
+        ] {
+            assert!(validate_cron(bad).is_err(), "{bad}");
+        }
+    }
 }
