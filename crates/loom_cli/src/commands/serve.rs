@@ -168,6 +168,10 @@ pub async fn run(args: ServeArgs) -> anyhow::Result<()> {
         rhai.clone(),
         plugins.registry().clone(),
     ));
+    plugins.set_event_context(
+        hook_runner.clone(),
+        loom_core::RequestContext::system(pool.clone(), registry.clone()),
+    );
 
     // Plugin jobs, schedules and after_commit deliveries.
     let plugin_jobs = Arc::new(loom_plugin::jobs::PluginJobs::new(

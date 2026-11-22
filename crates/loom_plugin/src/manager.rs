@@ -6,16 +6,20 @@ use std::collections::{BTreeMap, HashMap};
 use std::sync::Arc;
 use std::time::Duration;
 
+use loom_core::context::RequestContext;
+use loom_core::doctype::controller::HookRunner;
 use serde_json::{json, Value};
 use sqlx::PgPool;
 
 use crate::bindings::PluginBindings;
 use crate::limits::{InvocationLimits, RuntimeLimits};
 use crate::manifest::ValidManifest;
+use crate::pool::Lane;
 use crate::pool::{Invocation, PluginHost, PoolConfig};
 use crate::registry::{ActivePlugin, Kind, Registry};
 use crate::runtime::PluginSpec;
 use crate::secrets::SecretKey;
+use crate::serve::{self, CallEnv, Conn, Phase};
 
 #[derive(Debug, Clone)]
 pub struct ManagerConfig {
@@ -113,6 +117,23 @@ pub struct PluginManager {
     registry: Arc<Registry>,
     config: ManagerConfig,
     plugins: tokio::sync::Mutex<Plugins>,
+    /// Where `service:available` / `service:unavailable` handlers run; set
+    /// with [`PluginManager::set_event_context`].
+    events: std::sync::RwLock<Option<EventContext>>,
+}
+
+#[derive(Clone)]
+struct EventContext {
+    hooks: Arc<dyn HookRunner>,
+    base: RequestContext,
+}
+
+/// A provider came or went.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct ServiceEvent {
+    event: &'static str,
+    key: String,
+    provider: String,
 }
 
 impl std::fmt::Debug for PluginManager {
@@ -129,6 +150,53 @@ impl PluginManager {
             registry: Arc::new(Registry::new()),
             config,
             plugins: tokio::sync::Mutex::default(),
+            events: std::sync::RwLock::default(),
+        }
+    }
+
+    /// Let `ctx.on("service:available" | "service:unavailable")` handlers
+    /// run: saves they make run `hooks`, and `base` supplies the database
+    /// and DocTypes for the plugin's service user.
+    pub fn set_event_context(&self, hooks: Arc<dyn HookRunner>, base: RequestContext) {
+        *self.events.write().unwrap_or_else(|e| e.into_inner()) =
+            Some(EventContext { hooks, base });
+    }
+
+    /// Run the handlers of plugins that use a key optionally, as each one's
+    /// service user. A failing handler is logged; it changes nothing else.
+    async fn notify(&self, events: Vec<ServiceEvent>) {
+        let Some(cx) = self
+            .events
+            .read()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone()
+        else {
+            return;
+        };
+        for ev in events {
+            for handler in self.registry.events(ev.event) {
+                let plugin = &handler.plugin;
+                let uses = plugin.manifest.optional.iter().any(|r| r.key == ev.key);
+                if !uses || plugin.name() == ev.provider {
+                    continue;
+                }
+                let env = CallEnv::new(
+                    serve::service_user(&cx.base, plugin),
+                    cx.hooks.as_ref(),
+                    Phase::Free,
+                    plugin.clone(),
+                    &self.registry,
+                );
+                let arg = json!({ "event": ev.event, "key": ev.key, "provider": ev.provider });
+                let inv =
+                    Invocation::new(handler.id, vec![arg], Phase::Free.limits(Lane::Interactive));
+                let pool = cx.base.pool().clone();
+                if let Err(e) =
+                    serve::invoke(&mut Conn::Pool(&pool), &env, Lane::Interactive, inv).await
+                {
+                    tracing::warn!(plugin = %plugin.name(), "{} handler for {} failed: {}", ev.event, ev.key, e);
+                }
+            }
         }
     }
 
@@ -204,8 +272,10 @@ impl PluginManager {
             .ok_or_else(|| ManagerError::NotFound(name.into()))?;
         p.enabled = true;
         p.error = None;
-        let mut changes = Vec::new();
-        self.reconcile(&mut plugins, &mut changes).await;
+        let (mut changes, mut events) = (Vec::new(), Vec::new());
+        self.reconcile(&mut plugins, &mut changes, &mut events)
+            .await;
+        self.notify(events).await;
         let p = &plugins[name];
         if let (None, Some(error)) = (&p.active, p.error.clone()) {
             if let Some(p) = plugins.get_mut(name) {
@@ -231,10 +301,11 @@ impl PluginManager {
             .get_mut(name)
             .ok_or_else(|| ManagerError::NotFound(name.into()))?;
         p.enabled = false;
-        let mut changes = Vec::new();
+        let (mut changes, mut events) = (Vec::new(), Vec::new());
         let out = self
-            .deactivate_tree(&mut plugins, name, "disabled", &mut changes)
+            .deactivate_tree(&mut plugins, name, "disabled", &mut changes, &mut events)
             .await;
+        self.notify(events).await;
         if jobs == JobsOnDisable::Cancel {
             loom_queue::queue::cancel_owned(&self.db, &format!("plugin:{name}"))
                 .await
@@ -255,10 +326,18 @@ impl PluginManager {
             .ok_or_else(|| ManagerError::NotFound(name.into()))?;
         p.settings = settings;
         p.error = None;
-        let mut changes = Vec::new();
-        self.deactivate_tree(&mut plugins, name, "settings changed", &mut changes)
-            .await?;
-        self.reconcile(&mut plugins, &mut changes).await;
+        let (mut changes, mut events) = (Vec::new(), Vec::new());
+        self.deactivate_tree(
+            &mut plugins,
+            name,
+            "settings changed",
+            &mut changes,
+            &mut events,
+        )
+        .await?;
+        self.reconcile(&mut plugins, &mut changes, &mut events)
+            .await;
+        self.notify(events).await;
         Ok(changes)
     }
 
@@ -295,7 +374,12 @@ impl PluginManager {
 
     /// Activate every enabled plugin whose requirements are met, repeating
     /// as providers come up, so activation follows dependency order.
-    async fn reconcile(&self, plugins: &mut Plugins, changes: &mut Vec<Change>) {
+    async fn reconcile(
+        &self,
+        plugins: &mut Plugins,
+        changes: &mut Vec<Change>,
+        events: &mut Vec<ServiceEvent>,
+    ) {
         loop {
             let ready: Vec<String> = plugins
                 .iter()
@@ -307,6 +391,11 @@ impl PluginManager {
             for name in ready {
                 match self.activate_one(&plugins[&name]).await {
                     Ok(active) => {
+                        events.extend(provided(&active).map(|key| ServiceEvent {
+                            event: "service:available",
+                            key,
+                            provider: name.clone(),
+                        }));
                         if let Some(p) = plugins.get_mut(&name) {
                             p.active = Some(active);
                         }
@@ -391,6 +480,7 @@ impl PluginManager {
         name: &str,
         reason: &str,
         changes: &mut Vec<Change>,
+        events: &mut Vec<ServiceEvent>,
     ) -> Result<(), ManagerError> {
         let Some(active) = plugins.get(name).and_then(|p| p.active.clone()) else {
             return Ok(());
@@ -414,7 +504,7 @@ impl PluginManager {
             .collect();
         let why = format!("{name} stopped providing {}", provided.join(", "));
         for dependent in dependents {
-            Box::pin(self.deactivate_tree(plugins, &dependent, &why, changes)).await?;
+            Box::pin(self.deactivate_tree(plugins, &dependent, &why, changes, events)).await?;
         }
         if let Some(p) = plugins.get_mut(name) {
             p.active = None;
@@ -423,6 +513,11 @@ impl PluginManager {
             plugin: name.into(),
             reason: reason.into(),
         });
+        events.extend(self::provided(&active).map(|key| ServiceEvent {
+            event: "service:unavailable",
+            key,
+            provider: name.into(),
+        }));
         self.deactivate_one(&active).await
     }
 
@@ -522,6 +617,15 @@ impl PluginManager {
         }
         tx.commit().await
     }
+}
+
+/// The service keys a plugin registered with `ctx.provide`.
+fn provided(active: &ActivePlugin) -> impl Iterator<Item = String> + '_ {
+    active
+        .registrations
+        .iter()
+        .filter(|r| r.kind == Kind::Service)
+        .map(|r| r.key.clone())
 }
 
 /// A cycle in the `requires` graph, as plugin names from the first plugin

@@ -372,3 +372,71 @@ async fn new_settings_run_setup_again() {
     assert_eq!(changes.len(), 2, "{changes:?}");
     assert_eq!(m.registry().schedules()[0].cron, "30 10 * * *");
 }
+
+const WATCHER: &str = r#"
+export default definePlugin({
+  setup(ctx) {
+    const seen = (e) => ctx.kv.set(`${e.event}:${e.key}`, { provider: e.provider, has: ctx.has(e.key) });
+    ctx.on("service:available", seen);
+    ctx.on("service:unavailable", seen);
+  },
+});
+"#;
+
+#[tokio::test]
+async fn optional_users_hear_when_a_provider_comes_and_goes() {
+    skip_without_db!();
+    let db = TestDb::migrated().await;
+    let m = manager(&db);
+    m.set_event_context(
+        Arc::new(loom_core::doctype::controller::NoopHookRunner),
+        system_ctx(
+            &db.pool,
+            Arc::new(loom_core::doctype::DocTypeRegistry::new()),
+        ),
+    );
+    m.install(plugin(
+        "greet",
+        json!({ "provides": [{ "key": "greet.hello", "version": "1.2.0" }] }),
+        GREETER,
+    ))
+    .await
+    .unwrap();
+    m.install(plugin(
+        "watcher",
+        json!({ "requires": ["kv@1"], "optional": ["greet.hello@1"] }),
+        WATCHER,
+    ))
+    .await
+    .unwrap();
+    m.enable("watcher").await.unwrap();
+
+    let kv = || async {
+        sqlx::query_as::<_, (String, Value)>(
+            "SELECT key, value FROM \"__plugin_kv\" WHERE plugin = 'watcher' ORDER BY key",
+        )
+        .fetch_all(&db.pool)
+        .await
+        .unwrap()
+    };
+    assert!(kv().await.is_empty());
+
+    m.enable("greet").await.unwrap();
+    assert_eq!(
+        kv().await,
+        [(
+            "service:available:greet.hello".to_string(),
+            json!({ "provider": "greet", "has": true })
+        )]
+    );
+    // An optional dependency stays active without its provider.
+    m.disable("greet", JobsOnDisable::Keep).await.unwrap();
+    assert!(m.active("watcher").await.is_some());
+    assert_eq!(
+        kv().await[1],
+        (
+            "service:unavailable:greet.hello".to_string(),
+            json!({ "provider": "greet", "has": false })
+        )
+    );
+}
