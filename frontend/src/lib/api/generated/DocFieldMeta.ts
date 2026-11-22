@@ -46,4 +46,10 @@ rounding?: Rounding | null,
  * Whether the field may still be changed after the document is
  * submitted (e.g. a "remarks" or "payment status" field).
  */
-allow_on_submit: boolean, };
+allow_on_submit: boolean, 
+/**
+ * A plugin field type that edits this field in the desk,
+ * `<namespace>.<name>` (`ctx.ui.fieldType`), when the plugin is trusted.
+ * The value is stored as `fieldtype` says.
+ */
+widget?: string | null, };

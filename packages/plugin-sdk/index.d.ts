@@ -267,6 +267,13 @@ export interface UiPage {
   entry: string;
 }
 
+export type UiSlotName = "form.sidebar" | "form.header.actions" | "list.row.actions" | "navbar.right";
+
+/** What a slot or field type module exports. */
+export interface UiModule<P = Record<string, unknown>> {
+  mount(element: HTMLElement, props: P): void | (() => void) | { update?(props: P): void; destroy?(): void };
+}
+
 export interface UiWidget {
   /** Lowercase letters, digits and -. */
   name: string;
@@ -492,6 +499,12 @@ export interface UiService {
   /** A widget on the desk's home page, like a page but sized small, medium or large. Needs ui:widget. */
   /** Registers: only during setup. */
   widget(widget: UiWidget): Disposable;
+  /** A module (dist/ui/<entry>, exporting mount(element, props)) the desk mounts in one of its areas. Only for plugins a System Manager has marked trusted: it runs in the desk itself. Needs ui:slot:<slot>. */
+  /** Registers: only during setup. */
+  slot(slot: UiSlotName, definition: { entry: string; title?: string }): Disposable;
+  /** A module that edits fields whose widget is <namespace>.<name> (mount(element, { value, onChange, field, readOnly })). Only for trusted plugins; elsewhere the field's own control is used. Needs ui:fieldtype. */
+  /** Registers: only during setup. */
+  fieldType(name: string, definition: { entry: string; title?: string }): Disposable;
 }
 
 export interface Context {

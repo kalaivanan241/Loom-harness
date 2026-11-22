@@ -5,7 +5,7 @@ export interface UiEntry {
   plugin: string;
   namespace: string;
   version: string;
-  kind: "page" | "widget";
+  kind: "page" | "widget" | "slot" | "fieldtype";
   key: string;
   title: string;
   entry: string;

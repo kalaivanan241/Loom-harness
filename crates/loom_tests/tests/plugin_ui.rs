@@ -1,6 +1,8 @@
 //! Plugin pages: their files and CSP, the list the desk shows, and the
 //! bridge, which reads data as the person using the page within the
 //! plugin's grant (both sides of P2 acceptance test 4 the server enforces).
+//! Trusted slots and field types: shown only once a System Manager trusts
+//! the plugin, and no longer after an upgrade.
 
 use std::collections::BTreeMap;
 use std::sync::Arc;
@@ -17,6 +19,7 @@ use loom_core::changeset::{self, ChangesetOp};
 use loom_core::doctype::meta::Meta;
 use loom_core::doctype::RhaiHookRunner;
 use loom_core::script::{create_engine, ScriptCache};
+use loom_core::RequestContext;
 use loom_plugin::hook_runner::CompositeHookRunner;
 use loom_plugin::manager::{ManagerConfig, PluginManager};
 use loom_plugin::{package, HostConfig, PluginHost};
@@ -26,21 +29,25 @@ use serde_json::{json, Value};
 const PERMISSIONS: &[&str] = &[
     "ui:page",
     "ui:widget",
+    "ui:slot:navbar.right",
+    "ui:fieldtype",
     "doc:read:Shop Order",
     "doc:read:Shop Secret",
 ];
 
-fn ui_package() -> Vec<u8> {
+fn ui_package(version: &str) -> Vec<u8> {
     let manifest = json!({
-        "name": "shop-ui", "version": "1.0.0", "title": "Shop", "loom_api": "^1", "namespace": "shop",
+        "name": "shop-ui", "version": version, "title": "Shop", "loom_api": "^1", "namespace": "shop",
         "requires": ["ui@1", "docs@1"], "permissions": PERMISSIONS,
     });
     let server = r#"export default { setup(ctx) {
       ctx.ui.page({ route: "orders", title: "Orders", entry: "index.html" });
       ctx.ui.widget({ name: "late", title: "Late orders", entry: "widget.html", size: "small" });
+      ctx.ui.slot("navbar.right", { entry: "badge.js" });
+      ctx.ui.fieldType("stars", { entry: "stars.js", title: "Stars" });
     } };"#;
     let tests = r#"import { expect, it } from "@loom/plugin-test";
-it("registers its page", async (t) => expect((await t.registrations()).length).toBe(2));
+it("registers its UI", async (t) => expect((await t.registrations()).length).toBe(4));
 export { default } from "@loom/plugin-test/runner";"#;
     package::write(&BTreeMap::from([
         ("plugin.json".to_string(), manifest.to_string().into_bytes()),
@@ -55,6 +62,14 @@ export { default } from "@loom/plugin-test/runner";"#;
             b"<!doctype html><p>late</p>".to_vec(),
         ),
         ("dist/ui/app.js".to_string(), b"console.log('hi')".to_vec()),
+        (
+            "dist/ui/badge.js".to_string(),
+            b"export function mount(el) { el.textContent = 'shop'; }".to_vec(),
+        ),
+        (
+            "dist/ui/stars.js".to_string(),
+            b"export function mount(el) {}".to_vec(),
+        ),
     ]))
 }
 
@@ -72,6 +87,8 @@ struct Site {
     app: axum::Router,
     admin: String,
     sam: String,
+    admin_ctx: RequestContext,
+    plugins: Arc<PluginManager>,
 }
 
 async fn send(
@@ -103,6 +120,53 @@ async fn login(app: &axum::Router, email: &str, password: &str) -> String {
         .next()
         .unwrap()
         .to_string()
+}
+
+impl Site {
+    /// Upload `package`, then install or upgrade with a changeset.
+    async fn apply(&self, package: Vec<u8>, upgrade: bool) {
+        let req = Request::post("/api/plugins/packages")
+            .header("cookie", &self.admin)
+            .body(Body::from(package))
+            .unwrap();
+        let (status, _, out) = send(&self.app, req).await;
+        assert_eq!(status, StatusCode::CREATED, "{out}");
+        let admin = &self.admin_ctx;
+        let mut conn = self.db.pool.acquire().await.unwrap();
+        let cs = changeset::create(&mut conn, admin, "shop", None)
+            .await
+            .unwrap();
+        let package = out["sha256"].as_str().unwrap().to_string();
+        let approve_permissions = PERMISSIONS.iter().map(|s| s.to_string()).collect();
+        let op = match upgrade {
+            false => ChangesetOp::InstallPlugin {
+                package,
+                approve_permissions,
+            },
+            true => ChangesetOp::UpgradePlugin {
+                plugin: "shop-ui".into(),
+                package,
+                approve_permissions,
+            },
+        };
+        changeset::set_operations(&mut conn, admin, &cs.name, vec![op])
+            .await
+            .unwrap();
+        let limits = loom_core::script::ScriptLimits::default();
+        let (cs, results) = changeset::run_tests(&mut conn, admin, &cs.name, limits)
+            .await
+            .unwrap();
+        assert!(cs.tests_passed, "{results:?}");
+        changeset::approve(&mut conn, admin, &cs.name)
+            .await
+            .unwrap();
+        let mut tx = self.db.pool.begin().await.unwrap();
+        changeset::apply(&mut tx, admin, &cs.name, false, false)
+            .await
+            .unwrap();
+        tx.commit().await.unwrap();
+        self.plugins.sync().await.unwrap();
+    }
 }
 
 async fn site() -> Site {
@@ -160,48 +224,16 @@ async fn site() -> Site {
     let app = build_router(state, None);
     let admin = login(&app, "Administrator", "admin").await;
     let sam = login(&app, "sam@example.com", "pw-12345678").await;
-
-    let req = Request::post("/api/plugins/packages")
-        .header("cookie", &admin)
-        .body(Body::from(ui_package()))
-        .unwrap();
-    let (status, _, out) = send(&app, req).await;
-    assert_eq!(status, StatusCode::CREATED, "{out}");
-    let mut conn = db.pool.acquire().await.unwrap();
-    let cs = changeset::create(&mut conn, &admin_ctx, "shop", None)
-        .await
-        .unwrap();
-    let op = ChangesetOp::InstallPlugin {
-        package: out["sha256"].as_str().unwrap().into(),
-        approve_permissions: PERMISSIONS.iter().map(|s| s.to_string()).collect(),
-    };
-    changeset::set_operations(&mut conn, &admin_ctx, &cs.name, vec![op])
-        .await
-        .unwrap();
-    let (cs, results) = changeset::run_tests(
-        &mut conn,
-        &admin_ctx,
-        &cs.name,
-        loom_core::script::ScriptLimits::default(),
-    )
-    .await
-    .unwrap();
-    assert!(cs.tests_passed, "{results:?}");
-    changeset::approve(&mut conn, &admin_ctx, &cs.name)
-        .await
-        .unwrap();
-    let mut tx = db.pool.begin().await.unwrap();
-    changeset::apply(&mut tx, &admin_ctx, &cs.name, false, false)
-        .await
-        .unwrap();
-    tx.commit().await.unwrap();
-    plugins.sync().await.unwrap();
-    Site {
+    let site = Site {
         db,
         app,
         admin,
         sam,
-    }
+        admin_ctx,
+        plugins,
+    };
+    site.apply(ui_package("1.0.0"), false).await;
+    site
 }
 
 fn get(uri: &str, cookie: Option<&str>) -> Request<Body> {
@@ -210,6 +242,25 @@ fn get(uri: &str, cookie: Option<&str>) -> Request<Body> {
         req = req.header("cookie", c);
     }
     req.body(Body::empty()).unwrap()
+}
+
+/// What `/api/plugins/ui` lists, as "kind key" (as Sam sees it).
+async fn listed(s: &Site) -> Vec<String> {
+    let (_, _, ui) = send(&s.app, get("/api/plugins/ui", Some(&s.sam))).await;
+    let mut keys: Vec<String> = ui["data"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|e| {
+            format!(
+                "{} {}",
+                e["kind"].as_str().unwrap(),
+                e["key"].as_str().unwrap()
+            )
+        })
+        .collect();
+    keys.sort();
+    keys
 }
 
 #[tokio::test]
@@ -278,24 +329,11 @@ async fn pages_are_served_strictly_and_read_only_what_both_may() {
         "{csp}"
     );
 
-    // Everyone signed in sees the pages.
+    // Everyone signed in sees the pages (the plugin isn't trusted, so not
+    // its slots or field types).
     let (_, _, ui) = send(&s.app, get("/api/plugins/ui", Some(&s.sam))).await;
     assert_eq!(ui["origin"], "https://plugins.example.com");
-    let mut keys: Vec<String> = ui["data"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .map(|e| {
-            format!(
-                "{} {} {}",
-                e["kind"].as_str().unwrap(),
-                e["key"].as_str().unwrap(),
-                e["entry"].as_str().unwrap()
-            )
-        })
-        .collect();
-    keys.sort();
-    assert_eq!(keys, ["page orders index.html", "widget late widget.html"]);
+    assert_eq!(listed(&s).await, ["page orders", "widget late"]);
 
     // The bridge: as Sam, within the plugin's grant.
     let call = |cookie: &str, service: &str, method: &str, args: Value| {
@@ -344,4 +382,54 @@ async fn pages_are_served_strictly_and_read_only_what_both_may() {
     // Only data calls.
     let (status, _, out) = send(&s.app, call(&s.admin, "kv", "set", json!(["a", 1]))).await;
     assert_eq!(status, StatusCode::NOT_FOUND, "{out}");
+}
+
+#[tokio::test]
+async fn only_a_trusted_plugin_runs_code_in_the_desk_and_an_upgrade_untrusts_it() {
+    skip_without_db!();
+    let s = site().await;
+    assert_eq!(listed(&s).await, ["page orders", "widget late"]);
+
+    let trust = |cookie: &str, trusted: bool| {
+        Request::post("/api/plugins/shop-ui/trust")
+            .header("cookie", cookie)
+            .header("content-type", "application/json")
+            .body(Body::from(json!({ "trusted": trusted }).to_string()))
+            .unwrap()
+    };
+    assert_eq!(
+        send(&s.app, trust(&s.sam, true)).await.0,
+        StatusCode::FORBIDDEN
+    );
+    let (status, _, out) = send(&s.app, trust(&s.admin, true)).await;
+    assert_eq!(status, StatusCode::OK, "{out}");
+    assert_eq!(
+        listed(&s).await,
+        [
+            "fieldtype stars",
+            "page orders",
+            "slot navbar.right",
+            "widget late"
+        ]
+    );
+    let (_, _, page) = send(&s.app, get("/api/plugins/shop-ui", Some(&s.admin))).await;
+    assert_eq!(page["trusted"], true);
+    assert_eq!(page["audit"][0]["action"], "trust");
+    assert_eq!(page["audit"][0]["detail"]["version"], "1.0.0");
+
+    // New code isn't trusted until someone trusts it again.
+    s.apply(ui_package("1.1.0"), true).await;
+    assert_eq!(listed(&s).await, ["page orders", "widget late"]);
+    let (_, _, page) = send(&s.app, get("/api/plugins/shop-ui", Some(&s.admin))).await;
+    assert_eq!(page["trusted"], false);
+
+    // A field's widget names a plugin field type.
+    let mut meta = doctype("Shop Review", "Sales");
+    meta.fields[0].widget = Some("shop.stars".into());
+    assert!(loom_core::ident::validate_meta(&meta).is_ok());
+    meta.fields[0].widget = Some("stars".into());
+    let err = loom_core::ident::validate_meta(&meta)
+        .unwrap_err()
+        .to_string();
+    assert!(err.contains("must be <namespace>.<name>"), "{err}");
 }

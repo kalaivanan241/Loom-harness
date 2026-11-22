@@ -278,6 +278,13 @@ export interface UiPage {
   entry: string;
 }
 
+export type UiSlotName = "form.sidebar" | "form.header.actions" | "list.row.actions" | "navbar.right";
+
+/** What a slot or field type module exports. */
+export interface UiModule<P = Record<string, unknown>> {
+  mount(element: HTMLElement, props: P): void | (() => void) | { update?(props: P): void; destroy?(): void };
+}
+
 export interface UiWidget {
   /** Lowercase letters, digits and -. */
   name: string;

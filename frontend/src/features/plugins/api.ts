@@ -34,6 +34,8 @@ export interface PluginDetail {
     provides?: { key: string; version: string }[];
   };
   permissions: { permission: string; description: string }[];
+  /** Its slots and field types run in the desk. */
+  trusted: boolean;
   quotas: Quota[];
   here: {
     active: boolean;
@@ -114,6 +116,10 @@ export const logQuery = (name: string) =>
     queryFn: () => request<{ data: LogLine[] }>(`/api/plugins/${encodeURIComponent(name)}/log`).then((r) => r.data.slice(-200).reverse()),
     refetchInterval: 10_000,
   });
+
+export function setTrusted(name: string, trusted: boolean) {
+  return request<{ trusted: boolean }>(`/api/plugins/${encodeURIComponent(name)}/trust`, { method: "POST", body: { trusted } });
+}
 
 export function disableNow(name: string, reason: string) {
   return request<{ message: string }>(`/api/plugins/${encodeURIComponent(name)}/disable`, { method: "POST", body: { reason } });

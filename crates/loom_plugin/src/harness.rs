@@ -310,7 +310,12 @@ async fn run_in(pool: &PgPool, suite: Suite) -> Result<Report, String> {
         .registrations
         .iter()
         // Nothing to run: they are seen in the desk, not called.
-        .filter(|r| !matches!(r.kind, Kind::Cleanup | Kind::Page | Kind::Widget))
+        .filter(|r| {
+            !matches!(
+                r.kind,
+                Kind::Cleanup | Kind::Page | Kind::Widget | Kind::Slot | Kind::FieldType
+            )
+        })
     {
         let label = format!("{} {}", reg.kind.as_str(), reg.key);
         let ids: Vec<u32> = match reg.kind {

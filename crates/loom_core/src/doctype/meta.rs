@@ -126,6 +126,12 @@ pub struct DocFieldMeta {
     /// submitted (e.g. a "remarks" or "payment status" field).
     #[serde(default)]
     pub allow_on_submit: bool,
+
+    /// A plugin field type that edits this field in the desk,
+    /// `<namespace>.<name>` (`ctx.ui.fieldType`), when the plugin is trusted.
+    /// The value is stored as `fieldtype` says.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub widget: Option<String>,
 }
 
 /// Permission rule for a DocType.
@@ -464,6 +470,7 @@ impl Default for DocFieldMeta {
             precision: None,
             rounding: None,
             allow_on_submit: false,
+            widget: None,
         }
     }
 }

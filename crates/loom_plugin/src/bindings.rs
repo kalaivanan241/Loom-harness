@@ -34,6 +34,8 @@ pub const REGISTRATIONS: &[&str] = &[
     "llm.tool",
     "ui.page",
     "ui.widget",
+    "ui.slot",
+    "ui.fieldType",
 ];
 
 pub struct PluginBindings {
@@ -297,6 +299,57 @@ impl PluginBindings {
                     "read_only": def["readOnly"].as_bool().unwrap_or(false),
                 });
                 reg(Kind::Tool, name, handler(2)?, detail)
+            }
+            ("ui", method @ ("slot" | "fieldType")) => {
+                needs("ui")?;
+                let slot = method == "slot";
+                let call = format!("ui.{method}");
+                let key = text(
+                    0,
+                    if slot {
+                        "the slot"
+                    } else {
+                        "the field type's name"
+                    },
+                )?;
+                let perm = if slot {
+                    if !crate::ui::SLOTS.contains(&key.as_str()) {
+                        return Err(type_error(&format!(
+                            "ui.slot: '{key}' is not a slot; use {}",
+                            crate::ui::SLOTS.join(", ")
+                        )));
+                    }
+                    Permission::UiSlot(key.clone())
+                } else {
+                    let ok = key.len() <= 40
+                        && key.starts_with(|c: char| c.is_ascii_lowercase())
+                        && key
+                            .bytes()
+                            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-');
+                    if !ok {
+                        return Err(type_error(&format!(
+                            "ui.fieldType: '{key}' must be lowercase letters, digits and -"
+                        )));
+                    }
+                    Permission::UiFieldType
+                };
+                if !m.permissions.contains(&perm) {
+                    return Err(not_granted(&perm.to_string(), &call));
+                }
+                let def = arg(1);
+                let entry = def["entry"].as_str().unwrap_or_default().to_string();
+                if !crate::ui::valid_file(&entry) || !entry.ends_with(".js") {
+                    return Err(type_error(&format!(
+                        "{call}: entry is a .js module in dist/ui, e.g. \"rating.js\" (built from ui/rating.ts)"
+                    )));
+                }
+                let title = def["title"].as_str().unwrap_or(&key).trim().to_string();
+                Registration {
+                    kind: if slot { Kind::Slot } else { Kind::FieldType },
+                    key,
+                    handler: None,
+                    detail: json!({ "title": title, "entry": entry, "size": null }),
+                }
             }
             ("ui", kind @ ("page" | "widget")) => {
                 needs("ui")?;

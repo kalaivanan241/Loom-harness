@@ -25,6 +25,14 @@ use crate::serve::{self, CallEnv, Conn, Phase};
 pub const ORIGIN_SETTING: &str = "plugin_ui_origin";
 const CACHED_PACKAGES: usize = 32;
 
+/// The desk's areas a trusted plugin's module can be mounted in.
+pub const SLOTS: &[&str] = &[
+    "form.sidebar",
+    "form.header.actions",
+    "list.row.actions",
+    "navbar.right",
+];
+
 /// What a page may ask the desk to do with data, as host calls.
 pub const BRIDGE_CALLS: &[(&str, &str)] = &[
     ("docs", "get"),

@@ -240,6 +240,24 @@ pub fn validate_meta(meta: &Meta) -> LoomResult<()> {
     }
 
     for field in &meta.fields {
+        if let Some(w) = &field.widget {
+            let ok = w.split_once('.').is_some_and(|(ns, name)| {
+                ns.len() >= 2
+                    && ns
+                        .bytes()
+                        .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit())
+                    && !name.is_empty()
+                    && name
+                        .bytes()
+                        .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
+            });
+            if !ok {
+                return Err(LoomError::Validation(format!(
+                    "{}: widget of '{}' must be <namespace>.<name>, a plugin's field type",
+                    meta.name, field.fieldname
+                )));
+            }
+        }
         if field.fieldtype == crate::doctype::meta::FieldType::Currency
             && field
                 .precision

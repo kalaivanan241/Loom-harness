@@ -162,6 +162,10 @@ pub const API: &[Method] = &[
       "A page in the desk at /app/p/<namespace>/<route>: an HTML file from dist/ui, shown in a sandboxed iframe. It gets data only through @loom/plugin-ui, as the person using it, within this plugin's permissions."),
     m("ui", "widget", Registration, "(widget: UiWidget): Disposable", "ui:widget", false,
       "A widget on the desk's home page, like a page but sized small, medium or large."),
+    m("ui", "slot", Registration, "(slot: UiSlotName, definition: { entry: string; title?: string }): Disposable", "ui:slot:<slot>", false,
+      "A module (dist/ui/<entry>, exporting mount(element, props)) the desk mounts in one of its areas. Only for plugins a System Manager has marked trusted: it runs in the desk itself."),
+    m("ui", "fieldType", Registration, "(name: string, definition: { entry: string; title?: string }): Disposable", "ui:fieldtype", false,
+      "A module that edits fields whose widget is <namespace>.<name> (mount(element, { value, onChange, field, readOnly })). Only for trusted plugins; elsewhere the field's own control is used."),
     // ctx itself
     m("ctx", "provide", Registration, "<K extends string>(key: K, implementation: K extends keyof Services ? Services[K] : K extends `llm.provider.${string}` ? LlmProvider : K extends `notify.channel.${string}` ? NotifyChannel : Record<string, (...args: any[]) => unknown>): Disposable", "the key in provides", false,
       "Provide a service other plugins `use`. Every method takes and returns JSON; it runs in this plugin's runtime with its own permissions (see `ctx.caller`)."),

@@ -1,5 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { AlertTriangle, CircleCheck, CircleX } from "lucide-react";
+import { AlertTriangle, CircleCheck, CircleX, ShieldAlert } from "lucide-react";
 import { useState } from "react";
 import { toast } from "sonner";
 import { PageHeader } from "@/components/shell/page-header";
@@ -22,7 +22,8 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { relativeTime } from "@/lib/meta/format";
 import { cn } from "@/lib/utils";
-import { bytes, compact, disableNow, logQuery, pluginKeys, pluginQuery, usageQuery, type PluginDetail, type Quota } from "./api";
+import { bytes, compact, disableNow, logQuery, pluginKeys, pluginQuery, setTrusted, usageQuery, type PluginDetail, type Quota } from "./api";
+import { pluginUiQuery } from "./ui-api";
 import { StatePill } from "./state";
 import { ActivityChart, ResourceCharts, UsageTable } from "./usage-charts";
 
@@ -53,6 +54,7 @@ export function PluginPage({ name }: { name: string }) {
       <div className="mx-auto flex w-full max-w-6xl flex-1 flex-col gap-4 overflow-y-auto p-4 md:p-6">
         {plugin.manifest.description && <p className="text-sm text-muted-foreground">{plugin.manifest.description}</p>}
         <Problems plugin={plugin} />
+        <DeskCode plugin={plugin} />
 
         <Card>
           <CardHeader className="flex flex-row flex-wrap items-center justify-between gap-2">
@@ -124,6 +126,61 @@ export function PluginPage({ name }: { name: string }) {
         <Log name={plugin.name} />
       </div>
     </div>
+  );
+}
+
+/** Slots and field types run in the desk itself, so they wait for a System Manager's trust. */
+function DeskCode({ plugin }: { plugin: PluginDetail }) {
+  const qc = useQueryClient();
+  const desk = (plugin.here?.registrations ?? []).filter((r) => r.kind === "slot" || r.kind === "fieldtype");
+  const change = useMutation({
+    mutationFn: (trusted: boolean) => setTrusted(plugin.name, trusted),
+    onSuccess: (r) => {
+      toast.success(r.trusted ? `${plugin.manifest.title} now runs in the desk` : `${plugin.manifest.title} no longer runs in the desk`);
+      void qc.invalidateQueries({ queryKey: pluginKeys.one(plugin.name) });
+      void qc.invalidateQueries({ queryKey: pluginUiQuery.queryKey });
+    },
+    onError: (e) => toast.error(e.message),
+  });
+  if (desk.length === 0) return null;
+  return (
+    <Alert>
+      <ShieldAlert />
+      <AlertTitle>{plugin.trusted ? "Trusted to run in the desk" : "Wants to run code in the desk"}</AlertTitle>
+      <AlertDescription className="flex flex-col gap-2">
+        <p>
+          It has code for {desk.map((r) => (r.kind === "slot" ? `the ${r.key} area` : `the ${r.key} field type`)).join(", ")}.{" "}
+          {plugin.trusted
+            ? "This code runs as whoever is signed in, with everything they can do. Upgrading the plugin stops it until you trust it again."
+            : "Unlike its pages, this code would run in the desk itself, as whoever is signed in, with everything they can do. Trust only plugins whose code you have reviewed."}
+        </p>
+        {plugin.trusted ? (
+          <Button variant="outline" size="sm" className="self-start" disabled={change.isPending} onClick={() => change.mutate(false)}>
+            Stop trusting it
+          </Button>
+        ) : (
+          <AlertDialog>
+            <AlertDialogTrigger asChild>
+              <Button variant="outline" size="sm" className="self-start">
+                Trust it
+              </Button>
+            </AlertDialogTrigger>
+            <AlertDialogContent>
+              <AlertDialogHeader>
+                <AlertDialogTitle>Trust {plugin.manifest.title} {plugin.version}?</AlertDialogTitle>
+                <AlertDialogDescription>
+                  Its code will run in the desk for everyone, with each person's own access. This is recorded in its history.
+                </AlertDialogDescription>
+              </AlertDialogHeader>
+              <AlertDialogFooter>
+                <AlertDialogCancel>Not now</AlertDialogCancel>
+                <AlertDialogAction onClick={() => change.mutate(true)}>Trust it</AlertDialogAction>
+              </AlertDialogFooter>
+            </AlertDialogContent>
+          </AlertDialog>
+        )}
+      </AlertDescription>
+    </Alert>
   );
 }
 

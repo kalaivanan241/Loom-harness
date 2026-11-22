@@ -2,6 +2,27 @@
   "name": "SHOPUI Item",
   "module": "Shop UI",
   "naming_rule": "hash",
-  "fields": [{ "fieldname": "title", "fieldtype": "Data", "label": "Title", "in_list_view": true }],
-  "permissions": [{ "role": "System Manager", "read": true, "write": true, "create": true, "delete": true }]
+  "fields": [
+    {
+      "fieldname": "title",
+      "fieldtype": "Data",
+      "label": "Title",
+      "in_list_view": true
+    },
+    {
+      "fieldname": "rating",
+      "fieldtype": "Int",
+      "label": "Rating",
+      "widget": "shopui.stars"
+    }
+  ],
+  "permissions": [
+    {
+      "role": "System Manager",
+      "read": true,
+      "write": true,
+      "create": true,
+      "delete": true
+    }
+  ]
 }

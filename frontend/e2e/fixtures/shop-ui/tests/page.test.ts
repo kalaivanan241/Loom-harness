@@ -1,6 +1,6 @@
 import { expect, it } from "@loom/plugin-test";
 
-it("adds a page and a widget", async (t) => {
+it("adds its pages, slots and field type", async (t) => {
   const kinds = (await t.registrations()).map((r) => r.kind).sort();
-  expect(kinds).toEqual(["page", "widget"]);
+  expect(kinds).toEqual(["fieldtype", "page", "slot", "slot", "widget"]);
 });

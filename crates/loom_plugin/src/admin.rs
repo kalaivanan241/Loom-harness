@@ -1,6 +1,7 @@
 //! What an admin does outside a changeset: disable a plugin at once (an
-//! incident, the one exception to "everything through a changeset") and
-//! change its settings. Both are audited and reach every process through
+//! incident, the one exception to "everything through a changeset"),
+//! change its settings, and trust it to run code in the desk. All are
+//! audited; the first two reach every process through
 //! `NOTIFY loom_plugins_changed`.
 
 use serde_json::{json, Value};
@@ -30,6 +31,32 @@ pub async fn disable_now(
         return Ok(false);
     }
     audit(&mut tx, plugin, "disable", user, json!({ "reason": why })).await?;
+    tx.commit().await?;
+    Ok(true)
+}
+
+/// Trust `plugin` (or stop) to run its slots and field types in the desk
+/// itself. Never part of a changeset, so neither the assistant nor a
+/// package can set it; an upgrade clears it. False if it isn't installed.
+pub async fn set_trusted(
+    pool: &PgPool,
+    plugin: &str,
+    user: &str,
+    trusted: bool,
+) -> sqlx::Result<bool> {
+    let mut tx = pool.begin().await?;
+    let version: Option<String> = sqlx::query_scalar(
+        "UPDATE \"__plugin\" SET trusted = $2, modified = NOW() WHERE name = $1 RETURNING version",
+    )
+    .bind(plugin)
+    .bind(trusted)
+    .fetch_optional(&mut *tx)
+    .await?;
+    let Some(version) = version else {
+        return Ok(false);
+    };
+    let action = if trusted { "trust" } else { "distrust" };
+    audit(&mut tx, plugin, action, user, json!({ "version": version })).await?;
     tx.commit().await?;
     Ok(true)
 }

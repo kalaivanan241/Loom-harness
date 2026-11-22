@@ -147,6 +147,8 @@ A service must be in the manifest's `requires` (or `optional`) to be used, excep
 |---|---|---|---|---|
 | `page(page: UiPage): Disposable` | registration | — | `ui:page` | A page in the desk at /app/p/<namespace>/<route>: an HTML file from dist/ui, shown in a sandboxed iframe. It gets data only through @loom/plugin-ui, as the person using it, within this plugin's permissions. |
 | `widget(widget: UiWidget): Disposable` | registration | — | `ui:widget` | A widget on the desk's home page, like a page but sized small, medium or large. |
+| `slot(slot: UiSlotName, definition: { entry: string; title?: string }): Disposable` | registration | — | `ui:slot:<slot>` | A module (dist/ui/<entry>, exporting mount(element, props)) the desk mounts in one of its areas. Only for plugins a System Manager has marked trusted: it runs in the desk itself. |
+| `fieldType(name: string, definition: { entry: string; title?: string }): Disposable` | registration | — | `ui:fieldtype` | A module that edits fields whose widget is <namespace>.<name> (mount(element, { value, onChange, field, readOnly })). Only for trusted plugins; elsewhere the field's own control is used. |
 
 ## `ctx` itself
 

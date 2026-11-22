@@ -61,6 +61,7 @@ import { isSystemManager, useSession } from "@/stores/session";
 import { loadClientScript } from "@/features/doc/client-script";
 import { download, toCsv } from "./csv";
 import { FilterBar } from "./filter-bar";
+import { PluginSlot, usePluginUi } from "@/features/plugins/trusted";
 import { filtersOf, type ListSearch } from "./search";
 
 const TONES: Record<string, string> = {
@@ -166,6 +167,7 @@ function DocListInner({ doctype, meta, search, onSearchChange }: DocListProps & 
   const listButtons = script.buttons.filter((b) => b.view !== "form");
 
   const sorting: SortingState = [{ id: sortField, desc: sortOrder === "desc" }];
+  const rowActions = usePluginUi("slot").entries.some((e) => e.key === "list.row.actions");
   const columns = useMemo<ColumnDef<Doc>[]>(() => {
     const defs: ColumnDef<Doc>[] = [
       {
@@ -238,8 +240,21 @@ function DocListInner({ doctype, meta, search, onSearchChange }: DocListProps & 
         },
       });
     }
+    if (rowActions) {
+      // Trusted plugins' actions for each row.
+      defs.push({
+        id: "plugin-actions",
+        header: "",
+        enableSorting: false,
+        cell: ({ row }) => (
+          <div className="flex justify-end gap-1" onClick={(e) => e.stopPropagation()}>
+            <PluginSlot name="list.row.actions" props={{ doctype, doc: row.original }} className="flex gap-1" />
+          </div>
+        ),
+      });
+    }
     return defs;
-  }, [visibleCols, meta, doctype]);
+  }, [visibleCols, meta, doctype, rowActions]);
 
   const table = useReactTable({
     data: rows,

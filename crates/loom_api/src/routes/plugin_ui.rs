@@ -92,11 +92,22 @@ pub async fn file(
 /// GET /api/plugins/ui: the pages and widgets to show, and where their
 /// files come from.
 pub async fn list(State(state): State<AppState>) -> Response {
-    let entries = state
+    // Slots and field types run in the desk: only trusted plugins'.
+    let trusted: Vec<String> = sqlx::query_scalar("SELECT name FROM \"__plugin\" WHERE trusted")
+        .fetch_all(&state.pool)
+        .await
+        .unwrap_or_default();
+    let entries: Vec<Value> = state
         .plugins
         .as_ref()
         .map(|p| loom_plugin::ui::entries(p.registry()))
-        .unwrap_or_default();
+        .unwrap_or_default()
+        .into_iter()
+        .filter(|e| {
+            matches!(e["kind"].as_str(), Some("page" | "widget"))
+                || trusted.iter().any(|t| e["plugin"] == t.as_str())
+        })
+        .collect();
     let origin = loom_plugin::ui::configured_origin(&state.pool).await;
     Json(json!({ "data": entries, "origin": origin })).into_response()
 }

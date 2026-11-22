@@ -552,7 +552,8 @@ impl PluginOps for PluginChangesetOps {
                     sqlx::query(
                         "INSERT INTO \"__plugin\" (name, namespace, version, state, approved_permissions) \
                          VALUES ($1, $2, $3, 'enabled', $4) ON CONFLICT (name) DO UPDATE \
-                         SET version = EXCLUDED.version, approved_permissions = EXCLUDED.approved_permissions, modified = NOW()",
+                         SET version = EXCLUDED.version, approved_permissions = EXCLUDED.approved_permissions, modified = NOW(), \
+                         trusted = FALSE",
                     )
                     .bind(name)
                     .bind(op["namespace"].as_str().unwrap_or_default())

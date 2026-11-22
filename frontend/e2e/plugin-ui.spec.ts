@@ -157,3 +157,37 @@ test("the page's CSP runs its own scripts in the null-origin frame and blocks th
   await expect.poll(() => violations.filter((v) => /script/i.test(v)).length).toBeGreaterThanOrEqual(2);
   await browser.close();
 });
+
+test("a plugin's slots and field types run in the desk only once a System Manager trusts it", async ({ page }) => {
+  await login(page);
+  // Not trusted: its pages work, its desk code doesn't load.
+  await page.goto("/app/SHOPUI%20Item/new");
+  await expect(page.getByLabel("Title")).toBeVisible();
+  await expect(page.getByTestId("shop-badge")).toHaveCount(0);
+  await expect(page.getByRole("group", { name: "Rating" })).toHaveCount(0);
+
+  await page.goto("/app/plugins/shop-ui");
+  await expect(page.getByText("Wants to run code in the desk")).toBeVisible();
+  await page.getByRole("button", { name: "Trust it" }).click();
+  await page.getByRole("alertdialog").getByRole("button", { name: "Trust it" }).click();
+  await expect(page.getByText("Trusted to run in the desk")).toBeVisible();
+
+  // Trusted: the navbar badge, a form action, and the rating field.
+  await page.goto("/app/SHOPUI%20Item/new");
+  await expect(page.getByTestId("shop-badge")).toHaveText("Shop UI");
+  await page.getByRole("button", { name: "Ping" }).click();
+  await expect(page.getByText("pong from SHOPUI Item")).toBeVisible();
+  const title = `Rated ${Date.now()}`;
+  await page.getByLabel("Title").fill(title);
+  await page.getByRole("button", { name: "4 stars" }).click();
+  await expect(page.getByRole("button", { name: "4 stars" })).toHaveAttribute("aria-pressed", "true");
+  await page.getByRole("button", { name: "Create" }).click();
+  await expect(page).not.toHaveURL(/\/new$/);
+  // Stored as the field's own type (Int), and shown again on reload.
+  await page.reload();
+  await expect(page.getByRole("button", { name: "4 stars" })).toHaveAttribute("aria-pressed", "true");
+  await expect(page.getByRole("button", { name: "5 stars" })).toHaveAttribute("aria-pressed", "false");
+  const name = decodeURIComponent(page.url().split("/").pop() ?? "");
+  const doc = await page.request.get(`/api/resource/SHOPUI%20Item/${encodeURIComponent(name)}`);
+  expect((await doc.json()).data.rating).toBe(4);
+});

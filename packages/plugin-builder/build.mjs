@@ -10,9 +10,10 @@
 //    Node built-ins are refused, and so is any package that isn't in the
 //    admin's allowlist directory (there is no npm install at build time).
 //
-// 3. ui/*.html (pages and widgets, ctx.ui) → dist/ui/: the module scripts
-//    each references are type-checked against the DOM and bundled for the
-//    browser with @loom/plugin-ui; other files are copied as they are.
+// 3. ui/ → dist/ui/: the module scripts ui/*.html reference (pages and
+//    widgets) and top-level ui/*.ts (slots and field types) are type-checked
+//    against the DOM and bundled for the browser, with @loom/plugin-ui;
+//    other files are copied as they are.
 //
 // With --json the result is one line on stdout:
 //   { "ok": bool, "errors": [{ file, line, col, code, message }], "outputs": [...] }
@@ -192,6 +193,11 @@ async function buildUi(dir, deps) {
       return tag.replace(src, src.replace(SOURCE, ".js"));
     });
     rewritten.set(page, html);
+  }
+  // Top-level ui/*.ts are modules too (ctx.ui.slot, ctx.ui.fieldType);
+  // helpers they share go in subfolders.
+  for (const f of files(uiDir, (n) => SOURCE.test(n) && !n.endsWith(".d.ts"))) {
+    if (dirname(f) === uiDir) entries.add(f);
   }
   const sources = files(uiDir, (n) => /\.tsx?$/.test(n) && !n.endsWith(".d.ts"));
   if (sources.length > 0) {

@@ -163,6 +163,14 @@ frame reloads or navigates, it gets nothing more. Tested in
 `frontend/e2e/plugin-ui.spec.ts` (in a browser: theme, refusals, the CSP in
 the null-origin frame).
 
+Trusted slots and field types are the exception, and are labelled as such:
+their modules run in the desk with the signed-in person's full access. The
+desk loads them only for plugins whose `trusted` flag a System Manager set
+on the plugin's page (`POST /api/plugins/<plugin>/trust`, audited with the
+version trusted). No changeset operation sets it, so neither a package nor
+the assistant can, and installing or upgrading a version clears it, so new
+code always needs a new decision (`plugin_ui.rs`, `plugin-ui.spec.ts`).
+
 What is left: a page can navigate its own frame to another site and carry
 data it was given in the URL (CSP has no working `navigate-to`), so a
 page's data is as exposed as its plugin's server code with an `http:`

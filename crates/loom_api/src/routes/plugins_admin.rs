@@ -99,7 +99,7 @@ pub async fn detail(
             "DatabaseError",
         )
     };
-    // version, state, disabled_reason, last_errors, modified, manifest, settings
+    // version, state, disabled_reason, last_errors, modified, manifest, settings, trusted
     type Row = (
         String,
         String,
@@ -108,9 +108,10 @@ pub async fn detail(
         chrono::DateTime<chrono::Utc>,
         Value,
         Option<Value>,
+        bool,
     );
     let row: Option<Row> = match sqlx::query_as(
-        "SELECT p.version, p.state, p.disabled_reason, p.last_errors, p.modified, v.manifest, s.value \
+        "SELECT p.version, p.state, p.disabled_reason, p.last_errors, p.modified, v.manifest, s.value, p.trusted \
          FROM \"__plugin\" p JOIN \"__plugin_version\" v ON v.plugin = p.name AND v.version = p.version \
          LEFT JOIN \"__plugin_settings\" s ON s.plugin = p.name WHERE p.name = $1",
     )
@@ -121,7 +122,8 @@ pub async fn detail(
         Ok(r) => r,
         Err(e) => return db(e),
     };
-    let Some((version, plugin_state, reason, last_errors, modified, manifest, settings)) = row
+    let Some((version, plugin_state, reason, last_errors, modified, manifest, settings, trusted)) =
+        row
     else {
         return refuse(
             StatusCode::NOT_FOUND,
@@ -199,12 +201,46 @@ pub async fn detail(
         "manifest": manifest,
         "permissions": permissions,
         "settings": settings.unwrap_or_else(|| json!({})),
+        "trusted": trusted,
         "quotas": quotas,
         "here": here,
         "versions": versions.into_iter().map(|(v, sha, by, at)| json!({ "version": v, "package": sha, "installed_by": by, "created": at })).collect::<Vec<_>>(),
         "audit": audit.into_iter().map(|(action, user, detail, at)| json!({ "action": action, "user": user, "detail": detail, "created": at })).collect::<Vec<_>>(),
     }))
     .into_response()
+}
+
+/// POST /api/plugins/:name/trust { trusted }: let a plugin's slots and
+/// field types run in the desk (or stop). Audited; never by changeset.
+pub async fn trust(
+    State(state): State<AppState>,
+    Extension(ctx): Extension<RequestContext>,
+    Path(name): Path<String>,
+    Json(body): Json<Value>,
+) -> Response {
+    if let Some(r) = not_a_manager(&ctx) {
+        return r;
+    }
+    let Some(trusted) = body["trusted"].as_bool() else {
+        return refuse(
+            StatusCode::BAD_REQUEST,
+            "give trusted: true or false",
+            "ValidationError",
+        );
+    };
+    match loom_plugin::admin::set_trusted(&state.pool, &name, &ctx.user, trusted).await {
+        Ok(true) => Json(json!({ "trusted": trusted })).into_response(),
+        Ok(false) => refuse(
+            StatusCode::NOT_FOUND,
+            format!("{name} is not installed"),
+            "NotFound",
+        ),
+        Err(e) => refuse(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            e.to_string(),
+            "DatabaseError",
+        ),
+    }
 }
 
 /// GET /api/plugins/:name/usage?hours=24

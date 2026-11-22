@@ -135,6 +135,28 @@ follow the desk's light or dark mode. `loom plugin build` bundles each
 page's scripts; inline scripts and scripts from elsewhere are refused,
 because the page's CSP would block them.
 
+## Code in the desk (trusted plugins)
+
+Pages are isolated. Slots and field types are not: they run in the desk
+itself, so the desk loads them only for a plugin a System Manager has
+trusted on its page in **Plugins** (a separate, audited step; no changeset
+can set it, and an upgrade clears it).
+
+```ts
+ctx.ui.slot("form.header.actions", { entry: "ping.js" });   // ui:slot:form.header.actions
+ctx.ui.fieldType("stars", { entry: "stars.js" });            // ui:fieldtype
+```
+
+Slots are `navbar.right`, `form.header.actions`, `form.sidebar` and
+`list.row.actions`. Each entry is a top-level `ui/*.ts` module exporting
+`mount(element, props)`, which may return a `destroy()` function or
+`{ update(props), destroy() }`, so it works with any framework or none.
+Form slots get `{ doctype, name, isNew, doc }`, list rows `{ doctype, doc }`,
+and all of them `navigate`, `toast` and `request`. A field uses a field type
+by naming it in its `widget` (`"widget": "shop.stars"`); the editor gets
+`{ value, onChange, field, readOnly }`, and the value is stored as the
+field's `fieldtype` says. Without trust, the field's own control is used.
+
 ## Sign it
 
 ```bash

@@ -45,6 +45,12 @@ pub enum Kind {
     Page,
     /// `ctx.ui.widget`: an iframe widget on the home page.
     Widget,
+    /// `ctx.ui.slot`: a module the desk mounts in one of its areas, for
+    /// trusted plugins only.
+    Slot,
+    /// `ctx.ui.fieldType`: a module that edits fields with that `widget`,
+    /// for trusted plugins only.
+    FieldType,
 }
 
 impl Kind {
@@ -61,6 +67,8 @@ impl Kind {
             Kind::LlmTool => "llm_tool",
             Kind::Page => "page",
             Kind::Widget => "widget",
+            Kind::Slot => "slot",
+            Kind::FieldType => "fieldtype",
         }
     }
 
@@ -77,6 +85,8 @@ impl Kind {
             "llm_tool" => Kind::LlmTool,
             "page" => Kind::Page,
             "widget" => Kind::Widget,
+            "slot" => Kind::Slot,
+            "fieldtype" => Kind::FieldType,
             _ => return None,
         })
     }
@@ -404,7 +414,7 @@ impl Registry {
                     return Err(format!("llm tool {} is already registered", reg.key));
                 }
             }
-            Kind::Page | Kind::Widget => {
+            Kind::Page | Kind::Widget | Kind::Slot | Kind::FieldType => {
                 let entry = UiEntry {
                     plugin: plugin.clone(),
                     kind: reg.kind,
@@ -483,7 +493,7 @@ impl Registry {
                 .llm_tools
                 .remove(&(name.to_string(), reg.key.clone()))
                 .is_some(),
-            Kind::Page | Kind::Widget => {
+            Kind::Page | Kind::Widget | Kind::Slot | Kind::FieldType => {
                 t.ui.remove(&(
                     plugin.manifest.namespace().to_string(),
                     reg.kind.as_str(),

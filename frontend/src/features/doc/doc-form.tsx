@@ -36,6 +36,7 @@ import { cn } from "@/lib/utils";
 import { useSession } from "@/stores/session";
 import { useUi } from "@/stores/ui";
 import { ActivityTimeline } from "./activity-timeline";
+import { findFieldType, PluginMount, PluginSlot, usePluginUi } from "@/features/plugins/trusted";
 import { ChildTableGrid } from "./child-table-grid";
 import { loadClientScript, runOnChange, type ClientScript } from "./client-script";
 import "./fields/controls";
@@ -192,6 +193,9 @@ function DocFormInner({ doctype, name, meta, childMetas, initial }: InnerProps) 
   });
 
   const values = useStore(form.store, (s) => s.values);
+  const fieldTypes = usePluginUi("fieldtype");
+  // What trusted plugins' form slots see.
+  const slotProps = useMemo(() => ({ doctype, name: isNew ? null : name, isNew, doc: values }), [doctype, name, isNew, values]);
   const isDirty = useStore(form.store, (s) => s.isDirty);
   const isSubmitting = useStore(form.store, (s) => s.isSubmitting);
   const formError = useStore(form.store, (s) => s.errorMap.onSubmit);
@@ -258,6 +262,17 @@ function DocFormInner({ doctype, name, meta, childMetas, initial }: InnerProps) 
     f.reqd || (f.mandatory_depends_on ? evaluateCondition(f.mandatory_depends_on, doc) : false);
 
   const renderControl = (f: DocFieldMeta, fieldApi: AnyFieldApi, readOnly: boolean, compact: boolean) => {
+    const pluginType = findFieldType(fieldTypes.entries, f.widget);
+    if (pluginType) {
+      // A trusted plugin's editor for this field; the value is stored as the field's type says.
+      return (
+        <PluginMount
+          entry={pluginType}
+          origin={fieldTypes.origin}
+          props={{ id: `f-${fieldApi.name}`, field: f, value: fieldApi.state.value, readOnly, compact, onChange: (v: unknown) => fieldApi.handleChange(v) }}
+        />
+      );
+    }
     const Control = getFieldControl(f.fieldtype);
     if (!Control) return null;
     const errors = fieldApi.state.meta.errors.filter(Boolean);
@@ -403,6 +418,7 @@ function DocFormInner({ doctype, name, meta, childMetas, initial }: InnerProps) 
         }
         actions={
           <>
+            <PluginSlot name="form.header.actions" props={slotProps} className="flex items-center gap-2" />
             {clientButtons.map((b) => (
               <Button key={b.label} type="button" variant={b.variant} size="sm" onClick={() => b.action(form.state.values)}>
                 {b.label}
@@ -480,6 +496,7 @@ function DocFormInner({ doctype, name, meta, childMetas, initial }: InnerProps) 
             tabs[0] && <Sections tab={tabs[0]} renderField={renderField} />
           )}
 
+          <PluginSlot name="form.sidebar" props={slotProps} className="flex flex-col gap-3" />
           {!isNew && <ActivityTimeline doctype={doctype} name={name} />}
         </div>
       </div>

@@ -12,6 +12,7 @@ import {
 } from "@/components/ui/dropdown-menu";
 import { api } from "@/lib/api/resource";
 import { NotificationBell } from "@/features/notifications/notification-bell";
+import { PluginSlot } from "@/features/plugins/trusted";
 import { useTheme } from "@/features/workspace/theme";
 import { useSession } from "@/stores/session";
 import { useUi } from "@/stores/ui";
@@ -65,6 +66,7 @@ export function Navbar({ showSidebarToggle }: { showSidebarToggle: boolean }) {
         <kbd className="hidden rounded border bg-background px-1.5 font-mono text-[10px] sm:inline">Ctrl K</kbd>
       </button>
 
+      <PluginSlot name="navbar.right" props={{ user }} className="flex items-center gap-1" />
       <NotificationBell />
       <Button variant="ghost" size="icon" aria-label="Open assistant" onClick={() => setAssistantOpen(true)}>
         <Sparkles className="size-4" />
