@@ -98,7 +98,8 @@ async fn can_read_doc(
         .map(|_| ())
         .map_err(|e| {
             let status = match e {
-                loom_core::LoomError::PermissionDenied(_) => StatusCode::FORBIDDEN,
+                loom_core::LoomError::PermissionDenied(_)
+                | loom_core::LoomError::NotGranted { .. } => StatusCode::FORBIDDEN,
                 loom_core::LoomError::NotFound { .. } => StatusCode::NOT_FOUND,
                 _ => StatusCode::INTERNAL_SERVER_ERROR,
             };

@@ -69,7 +69,7 @@ impl From<LoomError> for ToolError {
             LoomError::Validation(_)
             | LoomError::LinkValidation { .. }
             | LoomError::DuplicateEntry(_) => "validation",
-            LoomError::PermissionDenied(_) => "permission",
+            LoomError::PermissionDenied(_) | LoomError::NotGranted { .. } => "permission",
             LoomError::NotFound { .. } => "not_found",
             _ => "internal",
         };

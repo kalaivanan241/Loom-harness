@@ -13,6 +13,10 @@ pub enum LoomError {
     #[error("Permission denied: {0}")]
     PermissionDenied(String),
 
+    /// A plugin called something its approved permissions do not cover.
+    #[error("Permission denied: plugin '{plugin}' was not granted {permission}")]
+    NotGranted { plugin: String, permission: String },
+
     #[error("Duplicate entry: {0}")]
     DuplicateEntry(String),
 
@@ -48,7 +52,7 @@ impl LoomError {
         match self {
             LoomError::Validation(_) => "ValidationError",
             LoomError::NotFound { .. } => "NotFoundError",
-            LoomError::PermissionDenied(_) => "PermissionError",
+            LoomError::PermissionDenied(_) | LoomError::NotGranted { .. } => "PermissionError",
             LoomError::DuplicateEntry(_) => "DuplicateEntryError",
             LoomError::LinkValidation { .. } => "LinkValidationError",
             LoomError::Script(_) => "ScriptError",

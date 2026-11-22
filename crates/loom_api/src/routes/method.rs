@@ -120,7 +120,8 @@ pub async fn call_method(
         Err(e) => {
             let status = match e {
                 loom_core::LoomError::Validation(_) => StatusCode::BAD_REQUEST,
-                loom_core::LoomError::PermissionDenied(_) => StatusCode::FORBIDDEN,
+                loom_core::LoomError::PermissionDenied(_)
+                | loom_core::LoomError::NotGranted { .. } => StatusCode::FORBIDDEN,
                 _ => StatusCode::INTERNAL_SERVER_ERROR,
             };
             Err((status, Json(json!({"error": e.to_string()}))))

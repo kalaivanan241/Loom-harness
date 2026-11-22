@@ -19,8 +19,8 @@ use crate::context::RequestContext;
 use crate::db::activity;
 use crate::error::{LoomError, LoomResult};
 use crate::perms::{
-    allowed_permlevels, check_permission, check_write_permlevels, strip_fields_by_permlevel,
-    PermType,
+    check_for, check_write_permlevels, levels_for, requires_owner_for, row_restrictions_apply,
+    strip_fields_by_permlevel, PermType,
 };
 
 use super::child;
@@ -85,7 +85,10 @@ async fn check_doc_access(
     if ctx.ignore_permissions() {
         return Ok(());
     }
-    check_permission(meta, Some(doc), ptype, &ctx.user, &ctx.roles)?;
+    check_for(ctx, meta, Some(doc), ptype)?;
+    if !row_restrictions_apply(ctx) {
+        return Ok(());
+    }
     let user_perms = crate::perms::get_user_permissions(conn, &ctx.user).await?;
     if !crate::perms::doc_allowed_by_user_perms(meta, &user_perms, doc) {
         return Err(LoomError::PermissionDenied(format!(
@@ -147,7 +150,7 @@ fn prepare_passwords(ctx: &RequestContext, meta: &Meta, doc: &mut Value) {
 fn strip_for_reader(ctx: &RequestContext, meta: &Meta, doc: &mut Value) {
     strip_passwords(meta, doc);
     if !ctx.ignore_permissions() {
-        let read_levels = allowed_permlevels(meta, PermType::Read, &ctx.roles);
+        let read_levels = levels_for(ctx, meta, PermType::Read);
         strip_fields_by_permlevel(doc, meta, &read_levels);
         // Child rows follow the parent's field-level permissions.
         if let Some(obj) = doc.as_object_mut() {
@@ -251,8 +254,8 @@ async fn insert_unchecked_fields(
     hooks: &dyn HookRunner,
 ) -> LoomResult<Value> {
     if !ctx.ignore_permissions() {
-        check_permission(meta, None, PermType::Create, &ctx.user, &ctx.roles)?;
-        let write_levels = allowed_permlevels(meta, PermType::Write, &ctx.roles);
+        check_for(ctx, meta, None, PermType::Create)?;
+        let write_levels = levels_for(ctx, meta, PermType::Write);
         check_write_permlevels(doc, meta, &write_levels)?;
     }
 
@@ -353,7 +356,7 @@ pub async fn get_list_in(
     args: &ListArgs<'_>,
 ) -> LoomResult<Vec<Value>> {
     if !ctx.ignore_permissions() {
-        check_permission(meta, None, PermType::Read, &ctx.user, &ctx.roles)?;
+        check_for(ctx, meta, None, PermType::Read)?;
     }
 
     let merged = if ctx.ignore_permissions() {
@@ -362,9 +365,7 @@ pub async fn get_list_in(
         restricted_filters(conn, ctx, meta, args.filters).await?
     };
     // Users whose read access is if_owner-only see only their own documents.
-    let merged = if !ctx.ignore_permissions()
-        && crate::perms::requires_owner(meta, PermType::Read, &ctx.user, &ctx.roles)
-    {
+    let merged = if !ctx.ignore_permissions() && requires_owner_for(ctx, meta, PermType::Read) {
         Some(with_filter(
             merged.as_ref().or(args.filters),
             serde_json::json!(["owner", "=", ctx.user]),
@@ -379,7 +380,7 @@ pub async fn get_list_in(
 
     let mut docs = crud::get_list(conn, meta, &effective).await?;
 
-    let read_levels = allowed_permlevels(meta, PermType::Read, &ctx.roles);
+    let read_levels = levels_for(ctx, meta, PermType::Read);
     for doc in &mut docs {
         strip_passwords(meta, doc);
         if !ctx.ignore_permissions() {
@@ -401,9 +402,9 @@ pub async fn count_in(
     if ctx.ignore_permissions() {
         return crud::get_count(conn, meta, filters).await;
     }
-    check_permission(meta, None, PermType::Read, &ctx.user, &ctx.roles)?;
+    check_for(ctx, meta, None, PermType::Read)?;
     let mut effective = restricted_filters(conn, ctx, meta, filters).await?;
-    if crate::perms::requires_owner(meta, PermType::Read, &ctx.user, &ctx.roles) {
+    if requires_owner_for(ctx, meta, PermType::Read) {
         effective = Some(with_filter(
             effective.as_ref().or(filters),
             serde_json::json!(["owner", "=", ctx.user]),
@@ -425,8 +426,8 @@ pub async fn aggregate_in(
 ) -> LoomResult<Vec<(Value, String)>> {
     let mut effective: Option<Value> = None;
     if !ctx.ignore_permissions() {
-        check_permission(meta, None, PermType::Read, &ctx.user, &ctx.roles)?;
-        let read_levels = allowed_permlevels(meta, PermType::Read, &ctx.roles);
+        check_for(ctx, meta, None, PermType::Read)?;
+        let read_levels = levels_for(ctx, meta, PermType::Read);
         for name in [group_by, field].into_iter().flatten() {
             if let Some(f) = meta.get_field(name) {
                 if !read_levels.contains(&f.permlevel) {
@@ -438,7 +439,7 @@ pub async fn aggregate_in(
             }
         }
         effective = restricted_filters(conn, ctx, meta, filters).await?;
-        if crate::perms::requires_owner(meta, PermType::Read, &ctx.user, &ctx.roles) {
+        if requires_owner_for(ctx, meta, PermType::Read) {
             effective = Some(with_filter(
                 effective.as_ref().or(filters),
                 serde_json::json!(["owner", "=", ctx.user]),
@@ -478,6 +479,9 @@ async fn restricted_filters(
     meta: &Meta,
     filters: Option<&Value>,
 ) -> LoomResult<Option<Value>> {
+    if !row_restrictions_apply(ctx) {
+        return Ok(None);
+    }
     let user_perms = crate::perms::get_user_permissions(conn, &ctx.user).await?;
     if user_perms.is_empty() {
         return Ok(None);
@@ -583,7 +587,7 @@ pub async fn update_in(
     check_doc_access(conn, ctx, meta, &existing, PermType::Write).await?;
     prepare_passwords(ctx, meta, doc);
     if !ctx.ignore_permissions() {
-        let write_levels = allowed_permlevels(meta, PermType::Write, &ctx.roles);
+        let write_levels = levels_for(ctx, meta, PermType::Write);
         check_write_permlevels(doc, meta, &write_levels)?;
     }
 
@@ -1023,7 +1027,7 @@ pub async fn amend_in(
     clear_child_identity(meta, &mut draft, &ctx.registry).await?;
 
     if !ctx.ignore_permissions() {
-        check_permission(meta, None, PermType::Create, &ctx.user, &ctx.roles)?;
+        check_for(ctx, meta, None, PermType::Create)?;
     }
     let result = insert_unchecked_fields(conn, ctx, meta, &mut draft, hooks).await?;
 

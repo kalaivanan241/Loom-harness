@@ -20,7 +20,9 @@ fn err(e: loom_core::LoomError) -> (StatusCode, Json<Value>) {
     let status = match &e {
         loom_core::LoomError::NotFound { .. } => StatusCode::NOT_FOUND,
         loom_core::LoomError::Validation(_) => StatusCode::BAD_REQUEST,
-        loom_core::LoomError::PermissionDenied(_) => StatusCode::FORBIDDEN,
+        loom_core::LoomError::PermissionDenied(_) | loom_core::LoomError::NotGranted { .. } => {
+            StatusCode::FORBIDDEN
+        }
         _ => StatusCode::INTERNAL_SERVER_ERROR,
     };
     (

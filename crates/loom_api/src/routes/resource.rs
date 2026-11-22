@@ -623,7 +623,9 @@ fn error_response(e: &loom_core::LoomError) -> (StatusCode, Json<Value>) {
         loom_core::LoomError::NotFound { .. } => StatusCode::NOT_FOUND,
         loom_core::LoomError::Validation(_) => StatusCode::BAD_REQUEST,
         loom_core::LoomError::DuplicateEntry(_) => StatusCode::CONFLICT,
-        loom_core::LoomError::PermissionDenied(_) => StatusCode::FORBIDDEN,
+        loom_core::LoomError::PermissionDenied(_) | loom_core::LoomError::NotGranted { .. } => {
+            StatusCode::FORBIDDEN
+        }
         loom_core::LoomError::Script(_) => StatusCode::INTERNAL_SERVER_ERROR,
         _ => StatusCode::INTERNAL_SERVER_ERROR,
     };

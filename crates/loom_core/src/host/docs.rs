@@ -13,7 +13,7 @@ use crate::doctype::crud::{self, ListArgs};
 use crate::doctype::meta::FieldType;
 use crate::error::{LoomError, LoomResult};
 use crate::ident::{check_column, quote_ident};
-use crate::perms::{allowed_permlevels, check_permission, PermType};
+use crate::perms::{check_for, has_permission_for, levels_for, PermType};
 use crate::script::convert::CurrencyMap;
 use crate::script::ScriptTrust;
 
@@ -48,7 +48,9 @@ pub async fn serve(
 
 /// The context a request runs under: the caller's, or — when an app-file
 /// script passes `ignore_permissions: true` — the caller's with permission
-/// checks off. Database-stored scripts cannot elevate.
+/// checks off. Database-stored scripts cannot elevate. An app-file script
+/// that elevates while handling a plugin's write takes over from the
+/// plugin: its grant no longer narrows that request.
 fn effective_ctx(env: &HostEnv<'_>, options: &Value) -> LoomResult<RequestContext> {
     let mut ctx = env.ctx.clone();
     let elevate = options
@@ -62,6 +64,7 @@ fn effective_ctx(env: &HostEnv<'_>, options: &Value) -> LoomResult<RequestContex
             ));
         }
         ctx.flags.insert("ignore_permissions".into(), true);
+        ctx.plugin = None;
     }
     Ok(ctx)
 }
@@ -200,8 +203,8 @@ async fn serve_value(
             }
             let doc = crud::get_doc_for_update(conn, &meta, &name).await?;
             if !ctx.ignore_permissions() {
-                check_permission(&meta, Some(&doc), PermType::Write, &ctx.user, &ctx.roles)?;
-                let levels = allowed_permlevels(&meta, PermType::Write, &ctx.roles);
+                check_for(&ctx, &meta, Some(&doc), PermType::Write)?;
+                let levels = levels_for(&ctx, &meta, PermType::Write);
                 if !levels.contains(&field_meta.permlevel) {
                     return Err(LoomError::PermissionDenied(format!(
                         "No write permission for field '{}'",
@@ -302,13 +305,7 @@ async fn serve_value(
             let pt = PermType::parse(&ptype).ok_or_else(|| {
                 LoomError::Validation(format!("Unknown permission type: {}", ptype))
             })?;
-            Ok(Value::Bool(crate::perms::has_permission(
-                &meta,
-                None,
-                pt,
-                &env.ctx.user,
-                &env.ctx.roles,
-            )))
+            Ok(Value::Bool(has_permission_for(env.ctx, &meta, None, pt)))
         }
     }
 }
