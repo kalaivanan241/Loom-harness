@@ -320,7 +320,7 @@ impl PluginPool {
             tx,
             done_tx,
             cancel.clone(),
-            (permit, guard),
+            (guard, permit),
         ));
         if let Some(entry) = pool.inflight().get_mut(&id) {
             entry.task = Some(task.abort_handle());
@@ -472,7 +472,9 @@ async fn run(
     tx: mpsc::UnboundedSender<HostCall>,
     done: oneshot::Sender<Result<Value, PluginError>>,
     cancel: Arc<AtomicBool>,
-    held: (Option<OwnedSemaphorePermit>, InflightGuard),
+    // Dropped in this order: the invocation leaves `inflight` before its
+    // permit lets the next one in.
+    held: (InflightGuard, Option<OwnedSemaphorePermit>),
 ) {
     let mut rt = match idle {
         Some(rt) => rt,
