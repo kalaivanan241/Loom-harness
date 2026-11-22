@@ -12,6 +12,8 @@
 
 mod error;
 mod limits;
+pub mod manifest;
+pub mod permission;
 mod pool;
 mod runtime;
 

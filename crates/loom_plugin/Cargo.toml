@@ -6,6 +6,9 @@ rust-version.workspace = true
 license.workspace = true
 
 [dependencies]
+loom_core.workspace = true
+schemars.workspace = true
+semver.workspace = true
 rquickjs.workspace = true
 tokio.workspace = true
 serde.workspace = true

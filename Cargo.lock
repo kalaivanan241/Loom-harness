@@ -2019,7 +2019,10 @@ name = "loom_plugin"
 version = "0.1.0"
 dependencies = [
  "futures-util",
+ "loom_core",
  "rquickjs",
+ "schemars",
+ "semver",
  "serde",
  "serde_json",
  "thiserror 2.0.18",
@@ -2068,6 +2071,7 @@ dependencies = [
  "http-body-util",
  "loom_api",
  "loom_core",
+ "loom_plugin",
  "loom_queue",
  "rhai",
  "rust_decimal",
