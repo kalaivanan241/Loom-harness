@@ -8,6 +8,7 @@ pub mod doctype;
 pub mod method;
 pub mod notifications;
 pub mod plugin;
+pub mod plugin_ui;
 pub mod plugins_admin;
 pub mod resource;
 pub mod settings;

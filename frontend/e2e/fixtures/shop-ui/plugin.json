@@ -1,0 +1,10 @@
+{
+  "name": "shop-ui",
+  "version": "1.0.0",
+  "title": "Shop UI",
+  "description": "End-to-end fixture: a page that reads data through the desk.",
+  "loom_api": "^1.0",
+  "namespace": "shopui",
+  "requires": ["ui@1", "docs@1"],
+  "permissions": ["ui:page", "ui:widget", "doc:read:SHOPUI Item", "doc:write:SHOPUI Item"]
+}

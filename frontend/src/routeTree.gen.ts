@@ -24,6 +24,7 @@ import { Route as AppPluginsIndexRouteImport } from './routes/app/plugins/index'
 import { Route as AppPluginsNameRouteImport } from './routes/app/plugins/$name'
 import { Route as AppRolePermissionManagerIndexRouteImport } from './routes/app/role-permission-manager/index'
 import { Route as AppRolePermissionManagerDoctypeRouteImport } from './routes/app/role-permission-manager/$doctype'
+import { Route as AppPNamespaceSplatRouteImport } from './routes/app/p/$namespace/$'
 
 const IndexRoute = IndexRouteImport.update({
   id: '/',
@@ -102,6 +103,11 @@ const AppRolePermissionManagerDoctypeRoute =
     path: '/role-permission-manager/$doctype',
     getParentRoute: () => AppRoute,
   } as any)
+const AppPNamespaceSplatRoute = AppPNamespaceSplatRouteImport.update({
+  id: '/p/$namespace/$',
+  path: '/p/$namespace/$',
+  getParentRoute: () => AppRoute,
+} as any)
 
 export interface FileRoutesByFullPath {
   '/': typeof IndexRoute
@@ -119,6 +125,7 @@ export interface FileRoutesByFullPath {
   '/app/$doctype/': typeof AppDoctypeIndexRoute
   '/app/plugins/': typeof AppPluginsIndexRoute
   '/app/role-permission-manager/': typeof AppRolePermissionManagerIndexRoute
+  '/app/p/$namespace/$': typeof AppPNamespaceSplatRoute
 }
 export interface FileRoutesByTo {
   '/': typeof IndexRoute
@@ -135,6 +142,7 @@ export interface FileRoutesByTo {
   '/app/$doctype': typeof AppDoctypeIndexRoute
   '/app/plugins': typeof AppPluginsIndexRoute
   '/app/role-permission-manager': typeof AppRolePermissionManagerIndexRoute
+  '/app/p/$namespace/$': typeof AppPNamespaceSplatRoute
 }
 export interface FileRoutesById {
   __root__: typeof rootRouteImport
@@ -153,6 +161,7 @@ export interface FileRoutesById {
   '/app/$doctype/': typeof AppDoctypeIndexRoute
   '/app/plugins/': typeof AppPluginsIndexRoute
   '/app/role-permission-manager/': typeof AppRolePermissionManagerIndexRoute
+  '/app/p/$namespace/$': typeof AppPNamespaceSplatRoute
 }
 export interface FileRouteTypes {
   fileRoutesByFullPath: FileRoutesByFullPath
@@ -172,6 +181,7 @@ export interface FileRouteTypes {
     | '/app/$doctype/'
     | '/app/plugins/'
     | '/app/role-permission-manager/'
+    | '/app/p/$namespace/$'
   fileRoutesByTo: FileRoutesByTo
   to:
     | '/'
@@ -188,6 +198,7 @@ export interface FileRouteTypes {
     | '/app/$doctype'
     | '/app/plugins'
     | '/app/role-permission-manager'
+    | '/app/p/$namespace/$'
   id:
     | '__root__'
     | '/'
@@ -205,6 +216,7 @@ export interface FileRouteTypes {
     | '/app/$doctype/'
     | '/app/plugins/'
     | '/app/role-permission-manager/'
+    | '/app/p/$namespace/$'
   fileRoutesById: FileRoutesById
 }
 export interface RootRouteChildren {
@@ -320,6 +332,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AppRolePermissionManagerDoctypeRouteImport
       parentRoute: typeof AppRoute
     }
+    '/app/p/$namespace/$': {
+      id: '/app/p/$namespace/$'
+      path: '/p/$namespace/$'
+      fullPath: '/app/p/$namespace/$'
+      preLoaderRoute: typeof AppPNamespaceSplatRouteImport
+      parentRoute: typeof AppRoute
+    }
   }
 }
 
@@ -336,6 +355,7 @@ interface AppRouteChildren {
   AppDoctypeIndexRoute: typeof AppDoctypeIndexRoute
   AppPluginsIndexRoute: typeof AppPluginsIndexRoute
   AppRolePermissionManagerIndexRoute: typeof AppRolePermissionManagerIndexRoute
+  AppPNamespaceSplatRoute: typeof AppPNamespaceSplatRoute
 }
 
 const AppRouteChildren: AppRouteChildren = {
@@ -351,6 +371,7 @@ const AppRouteChildren: AppRouteChildren = {
   AppDoctypeIndexRoute: AppDoctypeIndexRoute,
   AppPluginsIndexRoute: AppPluginsIndexRoute,
   AppRolePermissionManagerIndexRoute: AppRolePermissionManagerIndexRoute,
+  AppPNamespaceSplatRoute: AppPNamespaceSplatRoute,
 }
 
 const AppRouteWithChildren = AppRoute._addFileChildren(AppRouteChildren)

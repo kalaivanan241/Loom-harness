@@ -32,6 +32,7 @@ pub const CORE_SERVICES: &[(&str, u64)] = &[
     ("email", 1),
     ("notify", 1),
     ("realtime", 1),
+    ("ui", 1),
 ];
 
 /// Interfaces the core defines and any plugin may implement:

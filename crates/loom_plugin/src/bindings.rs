@@ -32,6 +32,8 @@ pub const REGISTRATIONS: &[&str] = &[
     "ctx.on",
     "ai.tool",
     "llm.tool",
+    "ui.page",
+    "ui.widget",
 ];
 
 pub struct PluginBindings {
@@ -295,6 +297,66 @@ impl PluginBindings {
                     "read_only": def["readOnly"].as_bool().unwrap_or(false),
                 });
                 reg(Kind::Tool, name, handler(2)?, detail)
+            }
+            ("ui", kind @ ("page" | "widget")) => {
+                needs("ui")?;
+                let perm = if kind == "page" {
+                    Permission::UiPage
+                } else {
+                    Permission::UiWidget
+                };
+                if !m.permissions.contains(&perm) {
+                    return Err(not_granted(&perm.to_string(), &format!("ui.{kind}")));
+                }
+                let def = arg(0);
+                let call = format!("ui.{kind}");
+                let key = def[if kind == "page" { "route" } else { "name" }]
+                    .as_str()
+                    .unwrap_or_default()
+                    .to_string();
+                let words = key.split('/').all(|w| {
+                    !w.is_empty()
+                        && w.bytes()
+                            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
+                });
+                if !words || key.len() > 64 || (kind == "widget" && key.contains('/')) {
+                    return Err(type_error(&format!(
+                        "{call}: '{key}' must be lowercase letters, digits and - (a page's route may have / between words)"
+                    )));
+                }
+                let title = def["title"].as_str().unwrap_or_default().trim().to_string();
+                if title.is_empty() || title.chars().count() > 80 {
+                    return Err(type_error(&format!(
+                        "{call}: give a title (80 characters at most)"
+                    )));
+                }
+                let entry = def["entry"].as_str().unwrap_or_default().to_string();
+                if !crate::ui::valid_file(&entry) || !entry.ends_with(".html") {
+                    return Err(type_error(&format!(
+                        "{call}: entry is an .html file in dist/ui, e.g. \"index.html\""
+                    )));
+                }
+                let size = match (kind, def["size"].as_str()) {
+                    ("page", _) => None,
+                    (_, None) => Some("medium"),
+                    (_, Some(s @ ("small" | "medium" | "large"))) => Some(s),
+                    (_, Some(other)) => {
+                        return Err(type_error(&format!(
+                            "ui.widget: size is small, medium or large, not {other}"
+                        )))
+                    }
+                };
+                let kind = if kind == "page" {
+                    Kind::Page
+                } else {
+                    Kind::Widget
+                };
+                Registration {
+                    kind,
+                    key,
+                    handler: None,
+                    detail: json!({ "title": title, "entry": entry, "size": size }),
+                }
             }
             (s, m) => {
                 return Err(HostError::new(

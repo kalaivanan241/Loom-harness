@@ -5,6 +5,8 @@ import { defineConfig, devices } from "@playwright/test";
  * server and runs these tests. */
 export default defineConfig({
   testDir: "./e2e",
+  // Plugins the tests install; their own tests run in Loom.
+  testIgnore: "**/fixtures/**",
   timeout: 30_000,
   retries: 0,
   workers: 1,

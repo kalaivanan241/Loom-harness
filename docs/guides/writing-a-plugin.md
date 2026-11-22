@@ -100,6 +100,41 @@ desk, review the permissions and the DocTypes, run the tests, approve and
 apply. An upgrade is the same with a higher version; the review shows
 what changed.
 
+## Pages and widgets
+
+A plugin can add pages to the desk (at `/app/p/<namespace>/<route>`) and
+widgets to its home page. Each is an HTML file in `ui/`, registered in
+setup and approved with `ui:page` or `ui:widget`:
+
+```ts
+ctx.ui.page({ route: "orders", title: "Orders", entry: "index.html" });
+ctx.ui.widget({ name: "late", title: "Late orders", entry: "late.html", size: "small" });
+```
+
+```html
+<!-- ui/index.html -->
+<ul id="orders"></ul>
+<script type="module" src="./main.ts"></script>
+```
+
+```ts
+// ui/main.ts
+import { connect } from "@loom/plugin-ui";
+
+const loom = await connect();
+const orders = await loom.docs.list("Sales Order", { fields: ["name", "customer"] });
+loom.listen("orders.changed", () => location.reload());
+```
+
+The page runs in a sandboxed iframe with no network of its own: it gets
+data through `loom.docs` (as the person using the desk, within the
+plugin's permissions) and `loom.api` (the plugin's own routes), and
+messages through `loom.listen` (`ctx.realtime.publish`). The desk's theme
+variables (`--background`, `--primary`, …) are applied to the page and
+follow the desk's light or dark mode. `loom plugin build` bundles each
+page's scripts; inline scripts and scripts from elsewhere are refused,
+because the page's CSP would block them.
+
 ## Sign it
 
 ```bash

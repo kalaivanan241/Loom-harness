@@ -141,6 +141,13 @@ A service must be in the manifest's `requires` (or `optional`) to be used, excep
 |---|---|---|---|---|
 | `publish(topic: string, payload?: unknown, options?: { users?: string[] }): Promise<void>` | async | ✗ |  | Send a message on the plugin's topic (plugin:<namespace>:<topic>) to desk sessions and this plugin's pages listening to it: everyone signed in, or only `users`. 64 KB at most. |
 
+## `ctx.ui`
+
+| Method | Kind | In transaction | Needs | What it does |
+|---|---|---|---|---|
+| `page(page: UiPage): Disposable` | registration | — | `ui:page` | A page in the desk at /app/p/<namespace>/<route>: an HTML file from dist/ui, shown in a sandboxed iframe. It gets data only through @loom/plugin-ui, as the person using it, within this plugin's permissions. |
+| `widget(widget: UiWidget): Disposable` | registration | — | `ui:widget` | A widget on the desk's home page, like a page but sized small, medium or large. |
+
 ## `ctx` itself
 
 | Method | Kind | In transaction | Needs | What it does |

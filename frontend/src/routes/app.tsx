@@ -1,4 +1,4 @@
-import { useEffect } from "react";
+import { useEffect, useState } from "react";
 import { createFileRoute, Outlet, redirect, useLocation, useRouteContext } from "@tanstack/react-router";
 import { CommandPalette } from "@/components/shell/command-palette";
 import { Navbar } from "@/components/shell/navbar";
@@ -7,6 +7,7 @@ import { AssistantPanel } from "@/features/assistant/assistant-panel";
 import { ApiError } from "@/lib/api/client";
 import { sessionQuery } from "@/lib/api/queries";
 import { Realtime } from "@/lib/api/realtime";
+import { RealtimeContext } from "@/lib/api/realtime-context";
 import { useSession } from "@/stores/session";
 
 export const Route = createFileRoute("/app")({
@@ -29,13 +30,16 @@ function AppLayout() {
   const { pathname } = useLocation();
   const isHome = pathname === "/app" || pathname === "/app/";
 
+  const [realtime, setRealtime] = useState<Realtime | null>(null);
   useEffect(() => {
     const rt = new Realtime(queryClient);
     rt.start();
+    setRealtime(rt);
     return () => rt.stop();
   }, [queryClient]);
 
   return (
+    <RealtimeContext.Provider value={realtime}>
     <div className="flex h-svh flex-col overflow-hidden">
       <a href="#main" className="sr-only focus:not-sr-only focus:absolute focus:z-50 focus:m-2 focus:rounded focus:bg-background focus:px-3 focus:py-1.5">
         Skip to content
@@ -50,5 +54,6 @@ function AppLayout() {
       <CommandPalette />
       <AssistantPanel />
     </div>
+    </RealtimeContext.Provider>
   );
 }

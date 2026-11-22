@@ -39,6 +39,7 @@ pub mod secrets;
 pub mod serve;
 pub mod signature;
 pub mod tools;
+pub mod ui;
 pub mod usage;
 
 pub use error::{HostError, PluginError};

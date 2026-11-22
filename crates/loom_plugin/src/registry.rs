@@ -41,6 +41,10 @@ pub enum Kind {
     Cleanup,
     Tool,
     LlmTool,
+    /// `ctx.ui.page`: an iframe page in the desk.
+    Page,
+    /// `ctx.ui.widget`: an iframe widget on the home page.
+    Widget,
 }
 
 impl Kind {
@@ -55,6 +59,8 @@ impl Kind {
             Kind::Cleanup => "cleanup",
             Kind::Tool => "tool",
             Kind::LlmTool => "llm_tool",
+            Kind::Page => "page",
+            Kind::Widget => "widget",
         }
     }
 
@@ -69,6 +75,8 @@ impl Kind {
             "cleanup" => Kind::Cleanup,
             "tool" => Kind::Tool,
             "llm_tool" => Kind::LlmTool,
+            "page" => Kind::Page,
+            "widget" => Kind::Widget,
             _ => return None,
         })
     }
@@ -202,6 +210,20 @@ impl Schedule {
     }
 }
 
+/// A page or widget a plugin shows in the desk, in a sandboxed iframe.
+#[derive(Clone)]
+pub struct UiEntry {
+    pub plugin: Arc<ActivePlugin>,
+    pub kind: Kind,
+    /// The page's route under `/app/p/<namespace>/`, or the widget's name.
+    pub key: String,
+    pub title: String,
+    /// The HTML file in `dist/ui/`.
+    pub entry: String,
+    /// Widgets: small, medium or large.
+    pub size: Option<String>,
+}
+
 #[derive(Clone)]
 pub enum Provider {
     Core,
@@ -236,6 +258,8 @@ struct Tables {
     tools: BTreeMap<String, Tool>,
     /// (plugin, name) → a tool its `ctx.llm.run` may give the model.
     llm_tools: BTreeMap<(String, String), Tool>,
+    /// (namespace, kind, route or name) → a page or widget.
+    ui: BTreeMap<(String, &'static str, String), UiEntry>,
 }
 
 pub struct Registry {
@@ -380,6 +404,28 @@ impl Registry {
                     return Err(format!("llm tool {} is already registered", reg.key));
                 }
             }
+            Kind::Page | Kind::Widget => {
+                let entry = UiEntry {
+                    plugin: plugin.clone(),
+                    kind: reg.kind,
+                    key: reg.key.clone(),
+                    title: s("title"),
+                    entry: s("entry"),
+                    size: d["size"].as_str().map(String::from),
+                };
+                let key = (
+                    plugin.manifest.namespace().to_string(),
+                    reg.kind.as_str(),
+                    reg.key.clone(),
+                );
+                if t.ui.insert(key, entry).is_some() {
+                    return Err(format!(
+                        "{} {} is already registered",
+                        reg.kind.as_str(),
+                        reg.key
+                    ));
+                }
+            }
         }
         Ok(())
     }
@@ -437,6 +483,14 @@ impl Registry {
                 .llm_tools
                 .remove(&(name.to_string(), reg.key.clone()))
                 .is_some(),
+            Kind::Page | Kind::Widget => {
+                t.ui.remove(&(
+                    plugin.manifest.namespace().to_string(),
+                    reg.kind.as_str(),
+                    reg.key.clone(),
+                ))
+                .is_some()
+            }
         }
     }
 
@@ -487,6 +541,11 @@ impl Registry {
                 out.push((Kind::LlmTool, name.clone()));
             }
         }
+        for entry in t.ui.values() {
+            if entry.plugin.name() == plugin {
+                out.push((entry.kind, entry.key.clone()));
+            }
+        }
         out
     }
 
@@ -509,6 +568,7 @@ impl Registry {
         t.tools
             .retain(|_, tool| tool.handler.plugin.name() != plugin);
         t.llm_tools.retain(|(p, _), _| p != plugin);
+        t.ui.retain(|_, e| e.plugin.name() != plugin);
     }
 
     /// Whether a provider of `key` is available (any version).
@@ -590,6 +650,11 @@ impl Registry {
     /// Every plugin tool, by name.
     pub fn tools(&self) -> Vec<Tool> {
         self.read().tools.values().cloned().collect()
+    }
+
+    /// Every plugin page and widget, by namespace.
+    pub fn ui_entries(&self) -> Vec<UiEntry> {
+        self.read().ui.values().cloned().collect()
     }
 
     pub fn llm_tool(&self, plugin: &str, name: &str) -> Option<Tool> {

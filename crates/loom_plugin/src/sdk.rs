@@ -270,6 +270,23 @@ export interface NotifyChannel {
   send(message: { to: string; title: string; body: string | null; link: string | null }): Promise<unknown>;
 }
 
+export interface UiPage {
+  /** Under /app/p/<namespace>/: lowercase words, e.g. "orders" or "orders/late". */
+  route: string;
+  title: string;
+  /** An HTML file in dist/ui, e.g. "index.html" (built from ui/index.html). */
+  entry: string;
+}
+
+export interface UiWidget {
+  /** Lowercase letters, digits and -. */
+  name: string;
+  title: string;
+  entry: string;
+  /** "medium" by default. */
+  size?: "small" | "medium" | "large";
+}
+
 export interface KvEntry<V = unknown> {
   key: string;
   value: V;

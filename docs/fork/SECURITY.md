@@ -146,6 +146,30 @@ The language model is treated as an untrusted user that can only propose.
   config) and is never sent to the browser or logged. `loom-mcp` takes its
   token from `LOOM_API_TOKEN` and does not print it.
 
+## Plugin pages
+
+A plugin's pages and widgets are its own HTML in an
+`<iframe sandbox="allow-scripts allow-forms">`, so they run in an opaque
+origin: no cookies, no access to the desk's DOM or storage. Their files are
+served with `Content-Security-Policy: default-src 'none'; script-src
+<plugin UI origin>; connect-src 'none'; … sandbox allow-scripts
+allow-forms`, so a page opened on its own is sandboxed too, can't run
+inline or foreign scripts, and has no network. Data comes only through the
+desk: `POST /api/plugins/<plugin>/bridge` runs the same host calls as the
+plugin's server code (documents only), acting as the signed-in person
+within the plugin's grant. The desk hands the bridge to a frame once; if the
+frame reloads or navigates, it gets nothing more. Tested in
+`plugin_ui.rs` (headers, both sides of the permission intersection) and
+`frontend/e2e/plugin-ui.spec.ts` (in a browser: theme, refusals, the CSP in
+the null-origin frame).
+
+What is left: a page can navigate its own frame to another site and carry
+data it was given in the URL (CSP has no working `navigate-to`), so a
+page's data is as exposed as its plugin's server code with an `http:`
+permission. Approving `ui:page` deserves the same care as approving
+network access. A separate `plugin_ui_origin` keeps plugin files off the
+site's origin entirely.
+
 ## Residual risks and recommendations
 
 - **Session cache lag.** Disabling a user, changing their roles or their

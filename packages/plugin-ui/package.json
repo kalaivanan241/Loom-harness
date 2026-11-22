@@ -1,0 +1,10 @@
+{
+  "name": "@loom/plugin-ui",
+  "version": "1.0.0",
+  "description": "The desk bridge for a Loom plugin's pages and widgets (sandboxed iframes)",
+  "license": "AGPL-3.0-only",
+  "type": "module",
+  "main": "index.js",
+  "types": "index.d.ts",
+  "files": ["index.js", "index.d.ts"]
+}

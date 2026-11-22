@@ -1,0 +1,7 @@
+{
+  "name": "SHOPUI Item",
+  "module": "Shop UI",
+  "naming_rule": "hash",
+  "fields": [{ "fieldname": "title", "fieldtype": "Data", "label": "Title", "in_list_view": true }],
+  "permissions": [{ "role": "System Manager", "read": true, "write": true, "create": true, "delete": true }]
+}

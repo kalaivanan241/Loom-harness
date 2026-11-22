@@ -38,3 +38,4 @@ sites/uploads/
 # OS
 .DS_Store
 Thumbs.db
+/frontend/e2e/fixtures/*/dist

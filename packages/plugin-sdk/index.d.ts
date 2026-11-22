@@ -259,6 +259,23 @@ export interface NotifyChannel {
   send(message: { to: string; title: string; body: string | null; link: string | null }): Promise<unknown>;
 }
 
+export interface UiPage {
+  /** Under /app/p/<namespace>/: lowercase words, e.g. "orders" or "orders/late". */
+  route: string;
+  title: string;
+  /** An HTML file in dist/ui, e.g. "index.html" (built from ui/index.html). */
+  entry: string;
+}
+
+export interface UiWidget {
+  /** Lowercase letters, digits and -. */
+  name: string;
+  title: string;
+  entry: string;
+  /** "medium" by default. */
+  size?: "small" | "medium" | "large";
+}
+
 export interface KvEntry<V = unknown> {
   key: string;
   value: V;
@@ -468,6 +485,15 @@ export interface RealtimeService {
   publish(topic: string, payload?: unknown, options?: { users?: string[] }): Promise<void>;
 }
 
+export interface UiService {
+  /** A page in the desk at /app/p/<namespace>/<route>: an HTML file from dist/ui, shown in a sandboxed iframe. It gets data only through @loom/plugin-ui, as the person using it, within this plugin's permissions. Needs ui:page. */
+  /** Registers: only during setup. */
+  page(page: UiPage): Disposable;
+  /** A widget on the desk's home page, like a page but sized small, medium or large. Needs ui:widget. */
+  /** Registers: only during setup. */
+  widget(widget: UiWidget): Disposable;
+}
+
 export interface Context {
   readonly plugin: PluginInfo;
   /** Read-only. New settings run setup again. */
@@ -491,6 +517,7 @@ export interface Context {
   readonly email: EmailService;
   readonly notify: NotifyService;
   readonly realtime: RealtimeService;
+  readonly ui: UiService;
   /** Provide a service other plugins `use`. Every method takes and returns JSON; it runs in this plugin's runtime with its own permissions (see `ctx.caller`). Needs the key in provides. */
   provide<K extends string>(key: K, implementation: K extends keyof Services ? Services[K] : K extends `llm.provider.${string}` ? LlmProvider : K extends `notify.channel.${string}` ? NotifyChannel : Record<string, (...args: any[]) => unknown>): Disposable;
   /** Hear when a service this plugin uses optionally comes or goes. Needs the key in optional. */

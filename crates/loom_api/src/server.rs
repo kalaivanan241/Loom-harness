@@ -143,6 +143,11 @@ pub fn build_router(state: AppState, frontend_dir: Option<String>) -> Router {
         .route("/api/auth/signup", post(routes::auth::signup))
         // Theme config is public (read-only)
         .route("/api/config/theme", get(config::get_theme))
+        // Plugin pages' files: public and versioned
+        .route(
+            "/api/plugin-ui/:namespace/:version/*path",
+            get(routes::plugin_ui::file),
+        )
         // Plugin routes with auth: "public" (webhooks)
         .route(
             "/api/public/:namespace/*path",
@@ -249,6 +254,8 @@ pub fn build_router(state: AppState, frontend_dir: Option<String>) -> Router {
         .route("/api/plugins/pages", get(settings::get_plugin_pages))
         // Plugin administration (System Managers)
         .route("/api/plugins", get(routes::plugins_admin::list))
+        .route("/api/plugins/ui", get(routes::plugin_ui::list))
+        .route("/api/plugins/:name/bridge", post(routes::plugin_ui::bridge))
         .route(
             "/api/plugins/packages",
             post(routes::plugins_admin::upload).layer(axum::extract::DefaultBodyLimit::max(

@@ -10,10 +10,14 @@
 //    Node built-ins are refused, and so is any package that isn't in the
 //    admin's allowlist directory (there is no npm install at build time).
 //
+// 3. ui/*.html (pages and widgets, ctx.ui) → dist/ui/: the module scripts
+//    each references are type-checked against the DOM and bundled for the
+//    browser with @loom/plugin-ui; other files are copied as they are.
+//
 // With --json the result is one line on stdout:
 //   { "ok": bool, "errors": [{ file, line, col, code, message }], "outputs": [...] }
 
-import { existsSync, readdirSync, statSync } from "node:fs";
+import { copyFileSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { builtinModules } from "node:module";
 import { dirname, join, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -25,6 +29,8 @@ const here = dirname(fileURLToPath(import.meta.url));
 const packages = process.env.LOOM_PACKAGES_DIR ?? resolve(here, "..");
 const SDK_TYPES = join(packages, "plugin-sdk", "index.d.ts");
 const TEST_TYPES = join(packages, "plugin-test", "index.d.ts");
+const UI_TYPES = join(packages, "plugin-ui", "index.d.ts");
+const UI_LIB = join(packages, "plugin-ui", "index.js");
 const VIRTUAL = new Set(["@loom/plugin-sdk", "@loom/plugin-test", "@loom/plugin-test/runner"]);
 const BUILTINS = new Set([...builtinModules, ...builtinModules.map((m) => `node:${m}`)]);
 
@@ -87,13 +93,17 @@ function typecheck(dir, deps) {
 }
 
 /** Only the language and allowed pure-JS packages get into a bundle. */
-function sandbox(deps) {
+function sandbox(deps, ui = false) {
   return {
     name: "loom-sandbox",
     setup(b) {
       b.onResolve({ filter: /.*/ }, (a) => {
         if (a.kind === "entry-point") return undefined;
         const p = a.path;
+        if (ui && p === "@loom/plugin-ui") return { path: UI_LIB };
+        if (ui && VIRTUAL.has(p)) {
+          return { errors: [{ text: `"${p}" is for the plugin's server code; a page talks to the desk through @loom/plugin-ui` }] };
+        }
         if (VIRTUAL.has(p)) return { path: p, external: true };
         if (BUILTINS.has(p) || p.startsWith("node:")) {
           return { errors: [{ text: `"${p}" is a Node.js module; plugins run in Loom's sandbox, which has none` }] };
@@ -139,6 +149,113 @@ async function bundle(dir, deps, entry, outfile, write = true) {
   }
 }
 
+function diagnostics(dir, program) {
+  return ts.getPreEmitDiagnostics(program).map((d) => {
+    const at = d.file && d.start !== undefined ? d.file.getLineAndCharacterOfPosition(d.start) : null;
+    return {
+      file: d.file ? relative(dir, d.file.fileName) : null,
+      line: at ? at.line + 1 : null,
+      col: at ? at.character + 1 : null,
+      code: `TS${d.code}`,
+      message: ts.flattenDiagnosticMessageText(d.messageText, "\n"),
+    };
+  });
+}
+
+const SCRIPT = /<script\b([^>]*)>([\s\S]*?)<\/script>/gi;
+const SOURCE = /\.(tsx?|jsx?)$/;
+
+/** ui/ → dist/ui/. Returns errors and the files written. */
+async function buildUi(dir, deps) {
+  const uiDir = join(dir, "ui");
+  const out = join(dir, "dist", "ui");
+  if (!existsSync(uiDir)) return { errors: [], outputs: [] };
+  const errors = [];
+  const entries = new Set();
+  const pages = files(uiDir, (n) => n.endsWith(".html"));
+  const rewritten = new Map();
+  for (const page of pages) {
+    const html = readFileSync(page, "utf8").replace(SCRIPT, (tag, attrs, body) => {
+      const src = attrs.match(/\bsrc\s*=\s*["']([^"']+)["']/)?.[1];
+      if (!src) {
+        if (body.trim()) {
+          errors.push({ file: relative(dir, page), line: null, col: null, code: "INLINE", message: "inline scripts are blocked by the page's CSP; use <script type=\"module\" src=\"./page.ts\">" });
+        }
+        return tag;
+      }
+      if (/^[a-z]+:|^\/\//i.test(src)) {
+        errors.push({ file: relative(dir, page), line: null, col: null, code: "REMOTE", message: `${src}: a page loads only its own files` });
+        return tag;
+      }
+      if (!SOURCE.test(src)) return tag;
+      entries.add(resolve(dirname(page), src));
+      return tag.replace(src, src.replace(SOURCE, ".js"));
+    });
+    rewritten.set(page, html);
+  }
+  const sources = files(uiDir, (n) => /\.tsx?$/.test(n) && !n.endsWith(".d.ts"));
+  if (sources.length > 0) {
+    const program = ts.createProgram([...sources, ...files(dir, (n) => n === "loom-site.d.ts").slice(0, 1)], {
+      strict: true,
+      noEmit: true,
+      target: ts.ScriptTarget.ES2022,
+      module: ts.ModuleKind.ESNext,
+      moduleResolution: ts.ModuleResolutionKind.Bundler,
+      lib: ["lib.es2022.d.ts", "lib.dom.d.ts", "lib.dom.iterable.d.ts"],
+      types: [],
+      jsx: ts.JsxEmit.ReactJSX,
+      skipLibCheck: true,
+      allowImportingTsExtensions: true,
+      paths: { "@loom/plugin-ui": [UI_TYPES], "@loom/plugin-sdk": [SDK_TYPES] },
+      typeRoots: deps ? [join(deps, "node_modules", "@types")] : [],
+    });
+    errors.push(...diagnostics(dir, program));
+  }
+  for (const e of entries) {
+    if (!existsSync(e)) errors.push({ file: relative(dir, e), line: null, col: null, code: "MISSING", message: "a page's script is missing" });
+  }
+  if (errors.length > 0) return { errors, outputs: [] };
+
+  rmSync(out, { recursive: true, force: true });
+  mkdirSync(out, { recursive: true });
+  try {
+    await build({
+      entryPoints: [...entries],
+      outbase: uiDir,
+      outdir: out,
+      absWorkingDir: dir,
+      bundle: true,
+      format: "esm",
+      platform: "browser",
+      target: "es2022",
+      jsx: "automatic",
+      nodePaths: deps ? [join(deps, "node_modules")] : [],
+      legalComments: "inline",
+      logLevel: "silent",
+      plugins: [sandbox(deps, true)],
+    });
+  } catch (e) {
+    return {
+      errors: (e.errors ?? [{ text: String(e) }]).map((m) => ({
+        file: m.location ? relative(dir, resolve(dir, m.location.file)) : null,
+        line: m.location?.line ?? null,
+        col: m.location ? m.location.column + 1 : null,
+        code: "BUNDLE",
+        message: m.text,
+      })),
+      outputs: [],
+    };
+  }
+  for (const f of files(uiDir, () => true)) {
+    const rel = relative(uiDir, f);
+    if (SOURCE.test(f) && (entries.has(f) || !f.endsWith(".js"))) continue;
+    mkdirSync(dirname(join(out, rel)), { recursive: true });
+    if (rewritten.has(f)) writeFileSync(join(out, rel), rewritten.get(f));
+    else copyFileSync(f, join(out, rel));
+  }
+  return { errors: [], outputs: files(out, () => true).map((f) => relative(dir, f)) };
+}
+
 async function main() {
   const { dir, deps, json } = args();
   const server = ["ts", "js"].map((e) => join(dir, "src", `server.${e}`)).find(existsSync);
@@ -182,6 +299,11 @@ async function main() {
       ].join("\n");
       errors = await bundle(dir, deps, { stdin: { contents, resolveDir: dir, loader: "ts", sourcefile: "tests" } }, join(dir, "dist", "tests.js"));
       outputs.push("dist/tests.js");
+    }
+    if (errors.length === 0) {
+      const ui = await buildUi(dir, deps);
+      errors = ui.errors;
+      outputs.push(...ui.outputs);
     }
   }
   const ok = errors.length === 0;

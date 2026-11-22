@@ -157,6 +157,11 @@ pub const API: &[Method] = &[
     // realtime@1
     m("realtime", "publish", Async, "(topic: string, payload?: unknown, options?: { users?: string[] }): Promise<void>", "", false,
       "Send a message on the plugin's topic (plugin:<namespace>:<topic>) to desk sessions and this plugin's pages listening to it: everyone signed in, or only `users`. 64 KB at most."),
+    // ui@1
+    m("ui", "page", Registration, "(page: UiPage): Disposable", "ui:page", false,
+      "A page in the desk at /app/p/<namespace>/<route>: an HTML file from dist/ui, shown in a sandboxed iframe. It gets data only through @loom/plugin-ui, as the person using it, within this plugin's permissions."),
+    m("ui", "widget", Registration, "(widget: UiWidget): Disposable", "ui:widget", false,
+      "A widget on the desk's home page, like a page but sized small, medium or large."),
     // ctx itself
     m("ctx", "provide", Registration, "<K extends string>(key: K, implementation: K extends keyof Services ? Services[K] : K extends `llm.provider.${string}` ? LlmProvider : K extends `notify.channel.${string}` ? NotifyChannel : Record<string, (...args: any[]) => unknown>): Disposable", "the key in provides", false,
       "Provide a service other plugins `use`. Every method takes and returns JSON; it runs in this plugin's runtime with its own permissions (see `ctx.caller`)."),

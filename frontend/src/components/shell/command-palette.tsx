@@ -10,6 +10,7 @@ import {
   CommandItem,
   CommandList,
 } from "@/components/ui/command";
+import { pluginUiQuery } from "@/features/plugins/ui-api";
 import { appsQuery, doctypesQuery } from "@/lib/api/queries";
 import { useUi } from "@/stores/ui";
 import { useSession, isSystemManager } from "@/stores/session";
@@ -22,6 +23,7 @@ export function CommandPalette() {
   const { user, roles } = useSession();
   const apps = useQuery({ ...appsQuery, enabled: open });
   const doctypes = useQuery({ ...doctypesQuery, enabled: open });
+  const pluginPages = useQuery({ ...pluginUiQuery, enabled: open });
 
   useEffect(() => {
     function onKey(e: KeyboardEvent) {
@@ -52,6 +54,21 @@ export function CommandPalette() {
             </CommandItem>
           ))}
         </CommandGroup>
+        {(pluginPages.data?.data ?? []).some((e) => e.kind === "page") && (
+          <CommandGroup heading="Plugin pages">
+            {(pluginPages.data?.data ?? [])
+              .filter((e) => e.kind === "page")
+              .map((e) => (
+                <CommandItem
+                  key={`${e.plugin}/${e.key}`}
+                  value={`page ${e.title} ${e.plugin}`}
+                  onSelect={() => go(() => navigate({ to: "/app/p/$namespace/$", params: { namespace: e.namespace, _splat: e.key } }))}
+                >
+                  <Puzzle /> {e.title}
+                </CommandItem>
+              ))}
+          </CommandGroup>
+        )}
         <CommandGroup heading="Lists">
           {lists.map((d) => (
             <CommandItem key={d.name} value={`list ${d.name}`} onSelect={() => go(() => navigate({ to: "/app/$doctype", params: { doctype: d.name } }))}>

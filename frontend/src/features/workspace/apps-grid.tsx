@@ -3,6 +3,7 @@ import { Link } from "@tanstack/react-router";
 import { LayoutGrid } from "lucide-react";
 import { AppIcon, APP_COLORS } from "@/components/shell/icons";
 import { Spinner } from "@/components/shell/spinner";
+import { PluginWidgets } from "@/features/plugins/plugin-ui-page";
 import { appsQuery } from "@/lib/api/queries";
 
 /** Home: one tile per installed app. */
@@ -17,6 +18,9 @@ export function AppsGrid() {
         <p className="text-sm text-muted-foreground">
           Run <code className="rounded border bg-muted px-1.5 py-0.5 font-mono text-xs">loom new-app my_app</code> or ask the assistant to build one.
         </p>
+        <div className="mt-6 w-full max-w-4xl text-left">
+          <PluginWidgets />
+        </div>
       </div>
     );
   }
@@ -41,6 +45,9 @@ export function AppsGrid() {
             </span>
           </Link>
         ))}
+      </div>
+      <div className="mx-auto mt-6 max-w-4xl">
+        <PluginWidgets />
       </div>
     </div>
   );
