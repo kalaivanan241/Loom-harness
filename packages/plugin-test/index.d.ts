@@ -69,6 +69,10 @@ export interface TestContext {
    * test reaches the network.
    */
   mockHttp(host: string, responses: MockResponse | MockResponse[]): Promise<void>;
+  /** Emails this plugin queued (ctx.email.send), oldest first. Nothing is sent. */
+  emails(): Promise<{ to: string[]; cc: string[]; bcc: string[]; subject: string; text: string | null; html: string | null; replyTo: string | null }[]>;
+  /** In-app notifications (ctx.notify.send), oldest first. */
+  notifications(): Promise<{ to: string; title: string; body: string; link: string | null }[]>;
   /** The requests the plugin sent, in order. */
   httpRequests(): Promise<{ method: string; url: string; headers: Record<string, string>; body: string }[]>;
   /** What the plugin registered. */

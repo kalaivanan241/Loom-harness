@@ -217,11 +217,24 @@ async fn build_and_test(db: &TestDb, packages: &Path, dir: &Path) {
         .unwrap();
     assert!(built.success(), "{} didn't build", dir.display());
     let read = |p: &str| std::fs::read_to_string(dir.join(p)).unwrap();
-    let doctypes = std::fs::read_dir(dir.join("doctypes"))
-        .map(|d| d.flatten().collect::<Vec<_>>())
-        .unwrap_or_default()
-        .into_iter()
-        .map(|e| serde_json::from_str(&std::fs::read_to_string(e.path()).unwrap()).unwrap())
+    let doctype_files: Vec<_> = std::fs::read_dir(dir.join("doctypes"))
+        .map(|d| d.flatten().map(|e| e.path()).collect())
+        .unwrap_or_default();
+    // It packs: the package's own checks (DocType names and so on) pass.
+    let mut files = std::collections::BTreeMap::new();
+    for f in ["plugin.json", "dist/server.js", "dist/tests.js"] {
+        files.insert(f.to_string(), std::fs::read(dir.join(f)).unwrap());
+    }
+    for path in &doctype_files {
+        let name = format!("doctypes/{}", path.file_name().unwrap().to_string_lossy());
+        files.insert(name, std::fs::read(path).unwrap());
+    }
+    if let Err(errors) = loom_plugin::package::read(&loom_plugin::package::write(&files)) {
+        panic!("{} doesn't pack: {errors:?}", dir.display());
+    }
+    let doctypes = doctype_files
+        .iter()
+        .map(|p| serde_json::from_str(&std::fs::read_to_string(p).unwrap()).unwrap())
         .collect();
     let report = harness::run(
         &db.pool,

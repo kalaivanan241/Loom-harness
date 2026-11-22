@@ -1,0 +1,14 @@
+{
+  "name": "EMAILCH Settings",
+  "module": "Email notifications",
+  "is_single": true,
+  "fields": [
+    {
+      "fieldname": "site_url",
+      "fieldtype": "Data",
+      "label": "Site URL",
+      "description": "The desk's address, e.g. https://erp.example.com. Links in notifications point here; without it, emails leave desk links out."
+    }
+  ],
+  "permissions": [{ "role": "System Manager", "read": true, "write": true }]
+}

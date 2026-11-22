@@ -233,6 +233,43 @@ export interface LlmResponse {
   usage: { inputTokens: number; outputTokens: number };
 }
 
+export interface EmailMessage {
+  /** One address or several; "Ann <ann@example.com>" works too. */
+  to: string | string[];
+  cc?: string | string[];
+  bcc?: string | string[];
+  /** One line. */
+  subject: string;
+  /** Plain text, HTML, or both. */
+  text?: string;
+  html?: string;
+  replyTo?: string;
+}
+
+export interface Notification {
+  /** Users, by email. */
+  to?: string | string[];
+  /** Everyone with this role (as well as `to`). */
+  role?: string;
+  /** "inapp" by default; needs "notify:<channel>" in permissions. */
+  channel?: string;
+  title: string;
+  body?: string;
+  /** A desk path ("/app/…") or an https URL. */
+  link?: string;
+}
+
+export interface NotifyResult {
+  sent: number;
+  /** People the channel couldn't reach. */
+  failed: { to: string; error: string }[];
+}
+
+/** What a provider of `notify.channel.<name>` implements: tell one person. */
+export interface NotifyChannel {
+  send(message: { to: string; title: string; body: string | null; link: string | null }): Promise<unknown>;
+}
+
 export interface KvEntry<V = unknown> {
   key: string;
   value: V;

@@ -220,10 +220,14 @@ pub async fn run(args: ServeArgs) -> anyhow::Result<()> {
     }
 
     // Start one worker per queue
+    let email_jobs = crate::site_config::load_site_config(args.site.as_deref())
+        .map(|c| c.email_jobs(pool.clone()))
+        .unwrap_or_else(|| Arc::new(loom_queue::email::EmailJobs::new(pool.clone(), None)));
     for queue_name in &queues {
         let worker = Worker::new(Arc::new(pool.clone()), registry.clone(), queue_name)
             .with_hooks(hook_runner.clone(), limits)
-            .with_external(plugin_jobs.clone());
+            .with_external(plugin_jobs.clone())
+            .with_external(email_jobs.clone());
         tokio::spawn(async move { worker.run().await });
     }
     tracing::info!("Started workers for queues: {}", queues.join(", "));

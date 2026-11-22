@@ -87,11 +87,20 @@ pub async fn run(args: WorkerArgs) -> anyhow::Result<()> {
         args.queue
     );
 
+    let email_jobs = crate::site_config::load_site_config(args.site.as_deref())
+        .map(|c| c.email_jobs(pool.as_ref().clone()))
+        .unwrap_or_else(|| {
+            Arc::new(loom_queue::email::EmailJobs::new(
+                pool.as_ref().clone(),
+                None,
+            ))
+        });
     let mut handles = Vec::new();
     for i in 0..args.concurrency {
         let worker = Worker::new(pool.clone(), registry.clone(), &args.queue)
             .with_hooks(hooks.clone(), hooks.limits())
-            .with_external(plugin_jobs.clone());
+            .with_external(plugin_jobs.clone())
+            .with_external(email_jobs.clone());
         let handle = tokio::spawn(async move {
             tracing::info!("Worker {}/{} started", i + 1, args.concurrency);
             worker.run().await;

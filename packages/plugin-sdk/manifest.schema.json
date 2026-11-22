@@ -4,6 +4,14 @@
       "additionalProperties": false,
       "description": "Quotas, enforced from P2. P1 accepts and stores them.",
       "properties": {
+        "emails_per_day": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
         "http_calls_per_minute": {
           "format": "uint64",
           "minimum": 0,

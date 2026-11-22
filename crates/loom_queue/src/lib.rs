@@ -1,4 +1,5 @@
 pub mod clock;
+pub mod email;
 pub mod error;
 pub mod outbox;
 pub mod queue;

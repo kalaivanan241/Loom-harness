@@ -222,6 +222,43 @@ export interface LlmResponse {
   usage: { inputTokens: number; outputTokens: number };
 }
 
+export interface EmailMessage {
+  /** One address or several; "Ann <ann@example.com>" works too. */
+  to: string | string[];
+  cc?: string | string[];
+  bcc?: string | string[];
+  /** One line. */
+  subject: string;
+  /** Plain text, HTML, or both. */
+  text?: string;
+  html?: string;
+  replyTo?: string;
+}
+
+export interface Notification {
+  /** Users, by email. */
+  to?: string | string[];
+  /** Everyone with this role (as well as `to`). */
+  role?: string;
+  /** "inapp" by default; needs "notify:<channel>" in permissions. */
+  channel?: string;
+  title: string;
+  body?: string;
+  /** A desk path ("/app/…") or an https URL. */
+  link?: string;
+}
+
+export interface NotifyResult {
+  sent: number;
+  /** People the channel couldn't reach. */
+  failed: { to: string; error: string }[];
+}
+
+/** What a provider of `notify.channel.<name>` implements: tell one person. */
+export interface NotifyChannel {
+  send(message: { to: string; title: string; body: string | null; link: string | null }): Promise<unknown>;
+}
+
 export interface KvEntry<V = unknown> {
   key: string;
   value: V;
@@ -413,6 +450,18 @@ export interface LlmService {
   run<S = unknown>(options: LlmRunOptions<S>): Promise<LlmResult>;
 }
 
+export interface EmailService {
+  /** Send an email from the site's address (`email` in site_config.json). It is sent in the background, with retries. 50 addresses and 1 MB at most; counts towards the plugin's daily quota (emails_per_day, 500 by default). Needs email:send. */
+  /** Not inside a document's transaction. */
+  send(message: EmailMessage): Promise<{ id: number }>;
+}
+
+export interface NotifyService {
+  /** Tell people something: in the desk (channel "inapp", the default), or through a channel a plugin provides as notify.channel.<name> ("email", say). 200 people at most. Needs notify:<channel>. */
+  /** Not inside a document's transaction. */
+  send(notification: Notification): Promise<NotifyResult>;
+}
+
 export interface Context {
   readonly plugin: PluginInfo;
   /** Read-only. New settings run setup again. */
@@ -433,8 +482,10 @@ export interface Context {
   readonly date: DateService;
   readonly ai: AiService;
   readonly llm: LlmService;
+  readonly email: EmailService;
+  readonly notify: NotifyService;
   /** Provide a service other plugins `use`. Every method takes and returns JSON; it runs in this plugin's runtime with its own permissions (see `ctx.caller`). Needs the key in provides. */
-  provide<K extends string>(key: K, implementation: K extends keyof Services ? Services[K] : K extends `llm.provider.${string}` ? LlmProvider : Record<string, (...args: any[]) => unknown>): Disposable;
+  provide<K extends string>(key: K, implementation: K extends keyof Services ? Services[K] : K extends `llm.provider.${string}` ? LlmProvider : K extends `notify.channel.${string}` ? NotifyChannel : Record<string, (...args: any[]) => unknown>): Disposable;
   /** Hear when a service this plugin uses optionally comes or goes. Needs the key in optional. */
   on(event: ServiceEventName, handler: (event: ServiceEvent) => unknown): Disposable;
   /** Whether a provider of `key` is active now. Needs the key in requires or optional. */

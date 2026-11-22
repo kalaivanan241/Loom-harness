@@ -336,6 +336,25 @@ pub async fn migrate_system_tables(pool: &PgPool) -> LoomResult<()> {
             created TIMESTAMPTZ NOT NULL DEFAULT NOW()
         )",
         "CREATE INDEX IF NOT EXISTS idx_notification_user ON \"__notification\" (user_email, seen, id)",
+        // Email waiting to be sent, and what became of it. A queue job
+        // (`email:deliver`) sends each one.
+        "CREATE TABLE IF NOT EXISTS \"__email_queue\" (
+            id BIGSERIAL PRIMARY KEY,
+            plugin VARCHAR(64),
+            user_email VARCHAR(140) NOT NULL,
+            recipients JSONB NOT NULL,
+            subject TEXT NOT NULL,
+            text_body TEXT,
+            html_body TEXT,
+            reply_to TEXT,
+            status VARCHAR(10) NOT NULL DEFAULT 'queued',
+            attempts INT NOT NULL DEFAULT 0,
+            error TEXT,
+            message_id TEXT,
+            created TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+            sent_at TIMESTAMPTZ
+        )",
+        "CREATE INDEX IF NOT EXISTS idx_email_queue_plugin ON \"__email_queue\" (plugin, created)",
         // What each plugin used, per minute (observability, quotas).
         "CREATE TABLE IF NOT EXISTS \"__plugin_usage\" (
             plugin VARCHAR(64) NOT NULL,

@@ -1,4 +1,5 @@
 import type { QueryClient } from "@tanstack/react-query";
+import { toast } from "sonner";
 import { docKeys } from "./keys";
 
 /** A document change broadcast by the server over `/ws`. */
@@ -55,8 +56,9 @@ export class Realtime {
     };
     this.ws.onmessage = (event) => {
       try {
-        const msg = JSON.parse(String(event.data)) as { event?: string; data?: DocUpdate };
-        if (msg.event === "doc_update" && msg.data?.doctype) this.handle(msg.data);
+        const msg = JSON.parse(String(event.data)) as { event?: string; data?: unknown };
+        if (msg.event === "doc_update" && (msg.data as DocUpdate | undefined)?.doctype) this.handle(msg.data as DocUpdate);
+        if (msg.event === "notification") this.notify(msg.data as { subject?: string; message?: string });
       } catch {
         // ignore malformed messages
       }
@@ -74,6 +76,12 @@ export class Realtime {
       this.connect();
     }, this.retry);
     this.retry = Math.min(this.retry * 2, 30_000);
+  }
+
+  /** Someone (a plugin, the circuit breaker) told this person something. */
+  private notify(notice: { subject?: string; message?: string }) {
+    void this.queryClient.invalidateQueries({ queryKey: ["notifications"] });
+    if (notice.subject) toast(notice.subject, { description: notice.message || undefined });
   }
 
   private handle(update: DocUpdate) {

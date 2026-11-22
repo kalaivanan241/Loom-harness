@@ -70,8 +70,11 @@ schema, with the plugin installed and its permissions, so they go through
 the real hooks and checks. `t` can `insert`, `list`, `fire` hooks without
 saving, `request` routes, `runJob`, `advance` the clock (schedules and
 queued jobs run), set `secrets`, act `as` another user, and show the
-`calls` the plugin made. The report lists the hooks, routes and jobs no
-test ran.
+`calls` the plugin made. `mockHttp` answers outbound requests (and
+`httpRequests` shows them), `callTool` and `callService` call the
+plugin's tools and the services it provides, and `emails` and
+`notifications` show what it sent; nothing leaves the machine. The report
+lists the hooks, routes, jobs and services no test ran.
 
 ## Run it while you work
 
@@ -106,3 +109,34 @@ printf %s "$TOKEN" | loom plugin secret hooks-in webhook_secret --site mysite
 The plugin reads it with `ctx.secrets.get("webhook_secret")` (it needs
 `secret:webhook_secret`). Values are encrypted under the site's
 `encryption_key` and scrubbed from the plugin's logs and errors.
+
+## Email and notifications
+
+`ctx.email.send` (with `email:send`) sends from the site's address,
+through the SMTP server in `site_config.json`:
+
+```json
+"email": {
+  "smtp_host": "smtp.example.com",
+  "smtp_port": 587,
+  "security": "starttls",
+  "username": "loom",
+  "password": "…",
+  "from": "Acme <noreply@example.com>"
+}
+```
+
+`security` is `starttls` (the default), `tls` (port 465) or `none` (a
+relay on the same network). Mail is queued with the change that sent it
+and delivered in the background; a failed delivery is tried again after
+1, 2, 4 and 8 minutes. Without `email`, messages wait in `__email_queue`
+and each delivery says why it failed.
+
+`ctx.notify.send` tells people something. The channel `inapp` (the
+default, with `notify:inapp`) puts it in the desk's notifications. Other
+channels are plugins that provide `notify.channel.<name>`; the
+first-party `email-channel` plugin provides `email`:
+
+```ts
+await ctx.notify.send({ channel: "email", role: "Stock Manager", title: "Stock is low", link: "/app/item/BOLT" });
+```

@@ -301,6 +301,8 @@ pub async fn serve(
         "queue" => queue(conn, env, method, args).await,
         "secrets" => secret(conn, env, method, args).await,
         "llm" if method == "run" => crate::llm::run(conn, env, args).await,
+        "email" => crate::notify::email(env, args).await,
+        "notify" => crate::notify::send(conn, env, args).await,
         "http" => {
             let a = Args {
                 call: "http.fetch".into(),

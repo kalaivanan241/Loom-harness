@@ -44,7 +44,7 @@ pub struct Worker {
     queue_name: String,
     hooks: Arc<dyn HookRunner>,
     limits: ScriptLimits,
-    external: Option<Arc<dyn ExternalJobs>>,
+    external: Vec<Arc<dyn ExternalJobs>>,
 }
 
 impl Worker {
@@ -59,7 +59,7 @@ impl Worker {
             queue_name: queue_name.to_string(),
             hooks: Arc::new(NoopHookRunner),
             limits: ScriptLimits::default(),
-            external: None,
+            external: Vec::new(),
         }
     }
 
@@ -73,7 +73,7 @@ impl Worker {
 
     /// Hand jobs `external` recognises to it.
     pub fn with_external(mut self, external: Arc<dyn ExternalJobs>) -> Self {
-        self.external = Some(external);
+        self.external.push(external);
         self
     }
 
@@ -221,7 +221,7 @@ impl Worker {
     }
 
     async fn execute_job(&self, job: &queue::Job) {
-        if let Some(external) = &self.external {
+        for external in &self.external {
             if let Some(outcome) = external.run(job).await {
                 let _ = match outcome {
                     JobOutcome::Done => queue::mark_completed(&self.pool, job.id).await,

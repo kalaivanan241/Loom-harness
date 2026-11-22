@@ -148,8 +148,14 @@ pub const API: &[Method] = &[
       "A tool ctx.llm.run may give the model. It runs as the same person as the run, and gets the run's scope, which the model can't change."),
     m("llm", "run", Async, "<S = unknown>(options: LlmRunOptions<S>): Promise<LlmResult>", "llm:use", false,
       "Talk to the site's language model (a plugin providing llm.provider.<name>), letting it call the tools named in options.tools until it answers. Counts towards the plugin's daily token quota."),
+    // email@1
+    m("email", "send", Async, "(message: EmailMessage): Promise<{ id: number }>", "email:send", false,
+      "Send an email from the site's address (`email` in site_config.json). It is sent in the background, with retries. 50 addresses and 1 MB at most; counts towards the plugin's daily quota (emails_per_day, 500 by default)."),
+    // notify@1
+    m("notify", "send", Async, "(notification: Notification): Promise<NotifyResult>", "notify:<channel>", false,
+      "Tell people something: in the desk (channel \"inapp\", the default), or through a channel a plugin provides as notify.channel.<name> (\"email\", say). 200 people at most."),
     // ctx itself
-    m("ctx", "provide", Registration, "<K extends string>(key: K, implementation: K extends keyof Services ? Services[K] : K extends `llm.provider.${string}` ? LlmProvider : Record<string, (...args: any[]) => unknown>): Disposable", "the key in provides", false,
+    m("ctx", "provide", Registration, "<K extends string>(key: K, implementation: K extends keyof Services ? Services[K] : K extends `llm.provider.${string}` ? LlmProvider : K extends `notify.channel.${string}` ? NotifyChannel : Record<string, (...args: any[]) => unknown>): Disposable", "the key in provides", false,
       "Provide a service other plugins `use`. Every method takes and returns JSON; it runs in this plugin's runtime with its own permissions (see `ctx.caller`)."),
     m("ctx", "on", Registration, "(event: ServiceEventName, handler: (event: ServiceEvent) => unknown): Disposable", "the key in optional", false,
       "Hear when a service this plugin uses optionally comes or goes."),

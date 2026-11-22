@@ -18,6 +18,8 @@ function testContext(host, as) {
     registrations: () => host.registrations(),
     calls: () => host.calls(),
     mockHttp: (hostname, responses) => host.mockHttp(hostname, responses),
+    emails: () => host.emails(),
+    notifications: () => host.notifications(),
     httpRequests: () => host.httpRequests(),
   };
 }

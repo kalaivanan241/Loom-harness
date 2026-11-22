@@ -68,7 +68,7 @@ clap = { version = "4", features = ["derive"] }
 fred = { version = "9", features = ["subscriber-client"] }
 
 # Email
-lettre = { version = "0.11", default-features = false, features = ["tokio1-rustls-tls", "builder", "hostname"] }
+lettre = { version = "0.11", default-features = false, features = ["tokio1-rustls-tls", "builder", "hostname", "smtp-transport"] }
 
 # REPL
 rustyline = "15"

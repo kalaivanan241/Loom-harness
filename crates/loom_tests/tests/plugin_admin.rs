@@ -251,6 +251,20 @@ async fn a_plugin_that_keeps_failing_is_disabled_and_the_admins_are_told() {
     .unwrap();
     assert_eq!(audit, "circuit_breaker");
 
+    // The admin sees it in the desk, and marks it seen.
+    let (status, mine) = s.get("/api/notifications").await;
+    assert_eq!(status, StatusCode::OK, "{mine}");
+    assert_eq!(mine["unseen"], 1);
+    assert_eq!(mine["data"][0]["subject"], "The flaky plugin was disabled");
+    assert_eq!(mine["data"][0]["link"], "/app/plugins/flaky");
+    let req = Request::post("/api/notifications/seen")
+        .header("cookie", &s.cookie)
+        .header("content-type", "application/json")
+        .body(Body::from("{}"))
+        .unwrap();
+    assert_eq!(s.send(req).await.1["marked"], 1);
+    assert_eq!(s.get("/api/notifications").await.1["unseen"], 0);
+
     // Every process stops it.
     s.plugins.sync().await.unwrap();
     assert!(s.plugins.active("flaky").await.is_none());

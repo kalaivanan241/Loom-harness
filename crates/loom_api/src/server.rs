@@ -257,6 +257,8 @@ pub fn build_router(state: AppState, frontend_dir: Option<String>) -> Router {
             "/api/role-permission-by-role/:role",
             get(customize::get_permissions_by_role),
         )
+        .route("/api/notifications", get(routes::notifications::list))
+        .route("/api/notifications/seen", post(routes::notifications::seen))
         // Activity / audit trail
         .route("/api/activity/:doctype/:name", get(activity::get_activity))
         .route(

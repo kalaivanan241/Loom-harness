@@ -15,6 +15,7 @@ use crate::registry::ActivePlugin;
 /// Quotas when neither the manifest nor the site sets one.
 pub const DEFAULT_HTTP_CALLS_PER_MINUTE: u64 = 300;
 pub const DEFAULT_LLM_TOKENS_PER_DAY: u64 = 200_000;
+pub const DEFAULT_EMAILS_PER_DAY: u64 = 500;
 
 #[derive(Default)]
 pub struct Usage {
@@ -101,6 +102,27 @@ pub async fn tokens_left(pool: &PgPool, plugin: &ActivePlugin) -> Result<u64, Ho
     match (used as u64) < limit {
         true => Ok(limit - used as u64),
         false => Err(quota("llm_tokens_per_day", limit)),
+    }
+}
+
+/// Refuse an email beyond the plugin's daily quota.
+pub async fn check_email_quota(pool: &PgPool, plugin: &ActivePlugin) -> Result<(), HostError> {
+    let limit = plugin
+        .manifest
+        .manifest
+        .limits
+        .emails_per_day
+        .unwrap_or(DEFAULT_EMAILS_PER_DAY);
+    let sent: i64 = sqlx::query_scalar(
+        "SELECT COUNT(*) FROM \"__email_queue\" WHERE plugin = $1 AND created >= date_trunc('day', NOW())",
+    )
+    .bind(plugin.name())
+    .fetch_one(pool)
+    .await
+    .map_err(|e| HostError::new("Error", e.to_string()))?;
+    match (sent as u64) < limit {
+        true => Ok(()),
+        false => Err(quota("emails_per_day", limit)),
     }
 }
 

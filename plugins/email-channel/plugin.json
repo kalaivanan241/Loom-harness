@@ -1,0 +1,12 @@
+{
+  "name": "email-channel",
+  "version": "1.0.0",
+  "title": "Email notifications",
+  "description": "Sends notifications by email: the notify channel \"email\".",
+  "loom_api": "^1.0",
+  "namespace": "emailch",
+  "requires": ["email@1"],
+  "provides": [{ "key": "notify.channel.email", "version": "1.0.0" }],
+  "permissions": ["email:send"],
+  "settings": "doctypes/emailch_settings.json"
+}

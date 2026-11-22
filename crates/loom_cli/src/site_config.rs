@@ -32,12 +32,32 @@ pub struct SiteConfig {
     /// The in-app assistant (provider, model, limits).
     pub assistant: Option<loom_api::assistant::AssistantSettings>,
 
+    /// The SMTP server email is sent through. Without it, email waits in
+    /// the queue and each delivery fails with a message saying so.
+    pub email: Option<loom_queue::email::EmailConfig>,
+
     /// Base64 of 32 bytes: the key plugin secrets are encrypted with.
     /// Generated the first time it's needed; see [`encryption_key`].
     pub encryption_key: Option<String>,
 }
 
 impl SiteConfig {
+    /// What sends `email:deliver` jobs.
+    pub fn email_jobs(&self, pool: sqlx::PgPool) -> std::sync::Arc<loom_queue::email::EmailJobs> {
+        let mailer = self.email.as_ref().and_then(|c| {
+            match loom_queue::email::SmtpMailer::new(c) {
+                Ok(m) => {
+                    Some(std::sync::Arc::new(m) as std::sync::Arc<dyn loom_queue::email::Mailer>)
+                }
+                Err(e) => {
+                    tracing::error!("email isn't sent: {e}");
+                    None
+                }
+            }
+        });
+        std::sync::Arc::new(loom_queue::email::EmailJobs::new(pool, mailer))
+    }
+
     /// Script limits from this config, falling back to the defaults.
     pub fn script_limits(&self) -> loom_core::script::ScriptLimits {
         let d = loom_core::script::ScriptLimits::default();

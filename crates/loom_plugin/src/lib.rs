@@ -26,6 +26,7 @@ pub mod llm;
 pub mod manager;
 pub mod manifest;
 pub mod migrate;
+pub mod notify;
 pub mod outbound;
 pub mod package;
 pub mod permission;

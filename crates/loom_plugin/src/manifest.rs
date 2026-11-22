@@ -29,6 +29,8 @@ pub const CORE_SERVICES: &[(&str, u64)] = &[
     ("http", 1),
     ("ai", 1),
     ("llm", 1),
+    ("email", 1),
+    ("notify", 1),
 ];
 
 /// Interfaces the core defines and any plugin may implement:
@@ -89,6 +91,8 @@ pub struct Limits {
     pub llm_tokens_per_day: Option<u64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub http_calls_per_minute: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub emails_per_day: Option<u64>,
 }
 
 /// `key@major`.

@@ -429,6 +429,9 @@ impl Harness<'_> {
             "__outbox",
             "__plugin_log",
             "__scheduler_run",
+            "__email_queue",
+            "__notification",
+            "__plugin_usage",
             "__user",
         ] {
             tables.push(format!("\"{system}\""));
@@ -627,6 +630,43 @@ impl Harness<'_> {
                     None,
                 )
                 .await
+            }
+            "emails" => {
+                type Row = (
+                    Value,
+                    String,
+                    Option<String>,
+                    Option<String>,
+                    Option<String>,
+                );
+                let rows: Vec<Row> = sqlx::query_as(
+                    "SELECT recipients, subject, text_body, html_body, reply_to FROM \"__email_queue\" \
+                     WHERE plugin = $1 ORDER BY id",
+                )
+                .bind(plugin)
+                .fetch_all(&self.pool)
+                .await
+                .map_err(|e| HostError::new("Error", e.to_string()))?;
+                Ok(rows
+                    .into_iter()
+                    .map(|(r, subject, text, html, reply_to)| {
+                        json!({ "to": r["to"], "cc": r["cc"], "bcc": r["bcc"], "subject": subject,
+                                "text": text, "html": html, "replyTo": reply_to })
+                    })
+                    .collect())
+            }
+            "notifications" => {
+                type Row = (String, String, String, Option<String>);
+                let rows: Vec<Row> = sqlx::query_as(
+                    "SELECT user_email, subject, message, link FROM \"__notification\" ORDER BY id",
+                )
+                .fetch_all(&self.pool)
+                .await
+                .map_err(|e| HostError::new("Error", e.to_string()))?;
+                Ok(rows
+                    .into_iter()
+                    .map(|(to, title, body, link)| json!({ "to": to, "title": title, "body": body, "link": link }))
+                    .collect())
             }
             "mockHttp" => {
                 let list = match arg(1) {
