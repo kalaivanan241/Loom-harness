@@ -172,6 +172,33 @@ async fn legacy_password_hashes_are_upgraded_on_login() {
     );
 }
 
+/// The desk sends no id: a user is named by their email, which is what
+/// sign-in looks up.
+#[tokio::test]
+async fn a_user_created_without_an_id_is_named_by_email_and_can_sign_in() {
+    skip_without_db!();
+    let s = site().await;
+    let (_, admin) = login(&s.app, "Administrator", "admin").await;
+    let auth = [("cookie", admin.as_str())];
+    let (status, _, created) = send(
+        &s.app,
+        "POST",
+        "/api/resource/User",
+        &auth,
+        Some(json!({
+            "email": "dana@site.test", "full_name": "Dana", "enabled": 1,
+            "roles_json": ["All"], "new_password": "dana-pass-1"
+        })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{created}");
+    assert_eq!(created["data"]["id"], "dana@site.test");
+    assert_eq!(
+        login(&s.app, "dana@site.test", "dana-pass-1").await.0,
+        StatusCode::OK
+    );
+}
+
 #[tokio::test]
 async fn passwords_are_write_only_and_hashed() {
     skip_without_db!();

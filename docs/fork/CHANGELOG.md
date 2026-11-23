@@ -3,6 +3,15 @@
 All changes on top of upstream Loom (`08d59c2`, AGPL-3.0, by Shridar
 Patil). Newest phase first.
 
+## Creating users and roles in the desk
+
+- Creating a User in the desk failed ("DocType 'User' requires a name to
+  be provided"): User and Role used `prompt` naming, and the desk never
+  asked for a name. Users are now named by their email (what sign-in
+  looks up) and roles by `role_name`.
+- Any other DocType with `prompt` naming gets a required name field on
+  its new-document form.
+
 ## The Vue desk removed
 
 - Every item in `FRONTEND_PARITY.md` now has a test (`e2e/parity-shell`,
