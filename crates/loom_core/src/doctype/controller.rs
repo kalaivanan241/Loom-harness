@@ -192,9 +192,8 @@ pub async fn insert_in(
     hooks: &dyn HookRunner,
 ) -> LoomResult<Value> {
     crate::perms::access::check_changeset_writer(ctx, meta)?;
-    if !ctx.ignore_permissions() {
-        sanitize_new_doc(meta, doc)?;
-    }
+    // Integrity, not permission: Administrator too.
+    sanitize_new_doc(meta, doc)?;
     prepare_passwords(ctx, meta, doc);
     insert_unchecked_fields(conn, ctx, meta, doc, hooks).await
 }
@@ -221,19 +220,64 @@ fn apply_defaults(meta: &Meta, doc: &mut Value) {
     }
 }
 
+/// A docstatus as a caller sent it, in whatever form (`1`, `"1"`, `1.0`,
+/// `true`): 0, 1 or 2, or refused.
+fn sent_docstatus(meta: &Meta, value: &Value) -> LoomResult<i64> {
+    let n = match value {
+        Value::Null => Some(0),
+        Value::Bool(b) => Some(*b as i64),
+        Value::Number(n) => n
+            .as_i64()
+            .or_else(|| n.as_f64().filter(|f| f.fract() == 0.0).map(|f| f as i64)),
+        Value::String(s) => s.trim().parse().ok(),
+        _ => None,
+    };
+    match n {
+        Some(n @ 0..=2) => Ok(n),
+        _ => Err(LoomError::Validation(format!(
+            "{}: docstatus must be 0, 1 or 2",
+            meta.name
+        ))),
+    }
+}
+
+/// The DocType's workflow, if one is active.
+fn active_workflow(meta: &Meta) -> Option<&crate::doctype::workflow::Workflow> {
+    meta.workflow.as_ref().filter(|w| w.is_active)
+}
+
+fn text_of(v: Option<&Value>) -> &str {
+    v.and_then(Value::as_str).unwrap_or_default()
+}
+
 /// Fields the server owns on a new document. A caller may not choose its
-/// owner, creation time, docstatus or the document it amends.
+/// owner, creation time, docstatus or the document it amends, and under a
+/// workflow it starts in the initial state.
 fn sanitize_new_doc(meta: &Meta, doc: &mut Value) -> LoomResult<()> {
     let Some(obj) = doc.as_object_mut() else {
         return Err(LoomError::Validation(
             "Document must be a JSON object".into(),
         ));
     };
-    if obj.get("docstatus").and_then(|v| v.as_i64()).unwrap_or(0) != 0 {
+    if sent_docstatus(meta, obj.get("docstatus").unwrap_or(&Value::Null))? != 0 {
         return Err(LoomError::Validation(format!(
             "{}: a new document must be a draft; submit it after saving",
             meta.name
         )));
+    }
+    obj.insert("docstatus".into(), Value::from(0));
+    if let Some(initial) = active_workflow(meta).and_then(|w| w.initial_state()) {
+        let sent = text_of(obj.get("workflow_state"));
+        if !sent.is_empty() && sent != initial.state {
+            return Err(LoomError::Validation(format!(
+                "{}: a new document starts in the workflow's first state ({}); workflow actions move it on",
+                meta.name, initial.state
+            )));
+        }
+        obj.insert(
+            "workflow_state".into(),
+            Value::String(initial.state.clone()),
+        );
     }
     for key in [
         "owner",
@@ -595,6 +639,10 @@ pub async fn update_in(
 
     child::load_children(conn, meta, &mut existing, &ctx.registry).await?;
     check_update_allowed(meta, &existing, doc)?;
+    // Checked equal to the stored value; the stored one (a number) stands.
+    if let Some(obj) = doc.as_object_mut() {
+        obj.remove("docstatus");
+    }
 
     // Build change details: field name, old value, new value
     let changed_details: Vec<Value> = doc
@@ -687,13 +735,31 @@ const BOOKKEEPING_KEYS: &[&str] = &[
 /// The docstatus itself only changes through submit and cancel.
 fn check_update_allowed(meta: &Meta, existing: &Value, incoming: &Value) -> LoomResult<()> {
     let docstatus = docstatus_of(existing);
-    if let Some(new_status) = incoming.get("docstatus").and_then(|v| v.as_i64()) {
-        if new_status != docstatus {
+    if let Some(sent) = incoming.get("docstatus") {
+        if sent_docstatus(meta, sent)? != docstatus {
             return Err(LoomError::Validation(format!(
                 "{}: docstatus changes only through submit, cancel and amend",
                 meta.name
             )));
         }
+    }
+    // Fields only actions change: a client may send them back unchanged.
+    if incoming.get("amended_from").is_some()
+        && text_of(incoming.get("amended_from")) != text_of(existing.get("amended_from"))
+    {
+        return Err(LoomError::Validation(format!(
+            "{}: amended_from is set by amending, not by editing",
+            meta.name
+        )));
+    }
+    if active_workflow(meta).is_some()
+        && incoming.get("workflow_state").is_some()
+        && text_of(incoming.get("workflow_state")) != text_of(existing.get("workflow_state"))
+    {
+        return Err(LoomError::Validation(format!(
+            "{}: workflow_state changes only through workflow actions",
+            meta.name
+        )));
     }
     match docstatus {
         0 => Ok(()),

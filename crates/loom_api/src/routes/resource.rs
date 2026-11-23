@@ -386,6 +386,44 @@ pub async fn submit_doc(
     Ok(Json(json!({ "data": doc })))
 }
 
+#[derive(serde::Deserialize)]
+pub struct WorkflowAction {
+    action: String,
+}
+
+/// POST /api/resource/:doctype/:name/workflow `{ "action": "Approve" }` —
+/// take a workflow action: the transition and its role are checked, and it
+/// submits or cancels when the next state says so. The only way
+/// `workflow_state` changes.
+pub async fn workflow_action(
+    State(state): State<AppState>,
+    Extension(ctx): Extension<RequestContext>,
+    Path((doctype, name)): Path<(String, String)>,
+    Json(body): Json<WorkflowAction>,
+) -> Result<Json<Value>, (StatusCode, Json<Value>)> {
+    let meta = state
+        .cache
+        .get_effective_meta(&state.registry, &state.pool, &doctype)
+        .await
+        .map_err(|e| (StatusCode::NOT_FOUND, Json(json!({"error": e.to_string()}))))?;
+
+    let doc = controller::apply_workflow_action(
+        &ctx,
+        &meta,
+        &name,
+        &body.action,
+        state.hook_runner.as_ref(),
+    )
+    .await
+    .map_err(|e| error_response(&e))?;
+
+    state
+        .realtime
+        .publish_doc_update(&doctype, &name, "updated");
+
+    Ok(Json(json!({ "data": doc })))
+}
+
 /// POST /api/resource/:doctype/:name/cancel — cancel a submitted document
 pub async fn cancel_doc(
     State(state): State<AppState>,

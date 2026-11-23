@@ -78,6 +78,7 @@ pub async fn insert_children(
     user: &str,
     registry: &crate::doctype::DocTypeRegistry,
 ) -> LoomResult<()> {
+    let parent_docstatus = doc.get("docstatus").and_then(Value::as_i64).unwrap_or(0);
     for field in parent_meta.fields.iter().filter(|f| f.fieldtype.is_table()) {
         let mut rows = extract_child_rows(doc, &field.fieldname);
         if rows.is_empty() {
@@ -93,6 +94,7 @@ pub async fn insert_children(
             parent_name,
             &field.fieldname,
             &mut rows,
+            parent_docstatus,
             user,
             registry,
         )
@@ -112,6 +114,7 @@ async fn write_rows(
     parent_name: &str,
     fieldname: &str,
     rows: &mut [Value],
+    docstatus: i64,
     user: &str,
     registry: &crate::doctype::DocTypeRegistry,
 ) -> LoomResult<()> {
@@ -119,6 +122,10 @@ async fn write_rows(
     for row in rows.iter_mut() {
         set_standard_fields(row, user);
         generate_child_id(row);
+        // A row is as submitted as its parent: never what the client sent.
+        if let Some(obj) = row.as_object_mut() {
+            obj.insert("docstatus".into(), json!(docstatus));
+        }
     }
     insert_child_rows(conn, child_meta, rows).await?;
 
@@ -150,6 +157,7 @@ pub async fn update_children(
     user: &str,
     registry: &crate::doctype::DocTypeRegistry,
 ) -> LoomResult<()> {
+    let parent_docstatus = doc.get("docstatus").and_then(Value::as_i64).unwrap_or(0);
     for field in parent_meta.fields.iter().filter(|f| f.fieldtype.is_table()) {
         if !doc
             .as_object()
@@ -178,6 +186,7 @@ pub async fn update_children(
             parent_name,
             &field.fieldname,
             &mut rows,
+            parent_docstatus,
             user,
             registry,
         )

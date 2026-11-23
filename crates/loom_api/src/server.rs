@@ -203,6 +203,10 @@ pub fn build_router(state: AppState, frontend_dir: Option<String>) -> Router {
             "/api/resource/:doctype/:name/amend",
             post(resource::amend_doc),
         )
+        .route(
+            "/api/resource/:doctype/:name/workflow",
+            post(resource::workflow_action),
+        )
         // Counts and sums for dashboards
         .route("/api/aggregate/:doctype", get(resource::aggregate))
         // Changeset review

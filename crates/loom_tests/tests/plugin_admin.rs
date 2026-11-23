@@ -484,3 +484,85 @@ async fn the_plugin_page_shows_what_it_does_and_uses() {
     );
     assert_eq!(s.get("/api/plugins/nope").await.0, StatusCode::NOT_FOUND);
 }
+
+/// A plugin's state, trust, version and disabled reason change only through
+/// their actions (changesets, disable now, trust), never by writing them:
+/// they aren't documents, and the settings route keeps to settings.
+#[tokio::test]
+async fn plugin_state_and_trust_change_only_through_their_actions() {
+    skip_without_db!();
+    let s = site().await;
+    s.install_flaky().await;
+    let json_req = |method: &str, uri: &str, body: Value| {
+        Request::builder()
+            .method(method)
+            .uri(uri)
+            .header("cookie", &s.cookie)
+            .header("content-type", "application/json")
+            .body(Body::from(body.to_string()))
+            .unwrap()
+    };
+    let forged = json!({ "state": "disabled", "trusted": true, "disabled_reason": "x", "version": "9.9.9", "approved_permissions": ["doc:write:*"] });
+    async fn detail(s: &Site) -> (Value, Value, Value) {
+        let (_, d) = s.get("/api/plugins/flaky").await;
+        (
+            d["state"].clone(),
+            d["trusted"].clone(),
+            d["version"].clone(),
+        )
+    }
+    let before = detail(&s).await;
+    assert_eq!(before, (json!("enabled"), json!(false), json!("1.0.0")));
+
+    // Not through the document API: the plugin table isn't a DocType.
+    for (method, uri) in [
+        ("PUT", "/api/resource/__plugin/flaky"),
+        ("POST", "/api/resource/__plugin"),
+        ("DELETE", "/api/resource/__plugin/flaky"),
+        ("PUT", "/api/resource/Plugin/flaky"),
+    ] {
+        let (status, out) = s.send(json_req(method, uri, forged.clone())).await;
+        assert!(status.is_client_error(), "{method} {uri}: {out}");
+    }
+    // Nor the plugin's own routes: its page is read-only, and settings are
+    // only settings.
+    for method in ["PUT", "PATCH", "POST"] {
+        let (status, _) = s
+            .send(json_req(method, "/api/plugins/flaky", forged.clone()))
+            .await;
+        assert!(status.is_client_error(), "{method} /api/plugins/flaky");
+    }
+    let mut settings = forged.clone();
+    settings["greeting"] = json!("hi");
+    s.send(json_req("PUT", "/api/plugins/flaky/settings", settings))
+        .await;
+    assert_eq!(detail(&s).await, before);
+    let approved: Value =
+        sqlx::query_scalar("SELECT approved_permissions FROM \"__plugin\" WHERE name = 'flaky'")
+            .fetch_one(&s.db.pool)
+            .await
+            .unwrap();
+    assert!(!approved.to_string().contains("doc:write:*"), "{approved}");
+
+    // Through the actions, they change.
+    let (status, _) = s
+        .send(json_req(
+            "POST",
+            "/api/plugins/flaky/trust",
+            json!({ "trusted": true }),
+        ))
+        .await;
+    assert_eq!(status, StatusCode::OK);
+    let (status, _) = s
+        .send(json_req(
+            "POST",
+            "/api/plugins/flaky/disable",
+            json!({ "reason": "test" }),
+        ))
+        .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(
+        detail(&s).await,
+        (json!("disabled"), json!(true), json!("1.0.0"))
+    );
+}
