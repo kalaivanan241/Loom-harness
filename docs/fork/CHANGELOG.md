@@ -3,6 +3,19 @@
 All changes on top of upstream Loom (`08d59c2`, AGPL-3.0, by Shridar
 Patil). Newest phase first.
 
+## OpenRouter and DeepInfra providers
+
+Two first-party plugins serve `ctx.llm` with other models:
+`plugins/openrouter` (`llm.provider.openrouter`, any model on OpenRouter)
+and `plugins/deepinfra` (`llm.provider.deepinfra`, open models on
+DeepInfra). Both call an OpenAI-compatible chat completions API: tool uses
+become `tool_calls`, tool results `tool` messages, and OpenRouter's
+`reasoning_details` go back to the model with its answer. The model is a
+setting and the API key a secret; the site setting `llm_provider` picks
+between active providers. They share `src/chat.ts`, and
+`example_plugins.rs` builds and tests both and checks the two copies match.
+The assistant and Plugin Studio still use the built-in Anthropic client.
+
 ## Plugins P4 — benchmarks
 
 `crates/loom_tests/benches/plugins.rs`, with results in

@@ -1,0 +1,31 @@
+import { definePlugin, type LlmRequest, type LlmResponse } from "@loom/plugin-sdk";
+import { chatBody, fromChat, ProviderError } from "./chat";
+
+const API = "https://openrouter.ai/api/v1/chat/completions";
+
+interface Settings {
+  model?: string;
+}
+
+export default definePlugin({
+  setup(ctx) {
+    const settings = ctx.settings as Settings;
+
+    ctx.provide("llm.provider.openrouter", {
+      async complete(req: LlmRequest): Promise<LlmResponse> {
+        const key = await ctx.secrets.get("api_key");
+        if (!key) throw new ProviderError("set the API key: loom plugin secret openrouter api_key", 0);
+        const model = req.model ?? settings.model;
+        if (!model) throw new ProviderError("choose a model in OpenRouter Settings, such as anthropic/claude-opus-5.5", 0);
+
+        const res = await ctx.http.fetch(API, {
+          method: "POST",
+          headers: { authorization: `Bearer ${key}`, "content-type": "application/json" },
+          body: chatBody(req, model),
+          timeout: 120,
+        });
+        return fromChat("OpenRouter", res);
+      },
+    });
+  },
+});

@@ -176,9 +176,26 @@ async fn the_tutorials_plugin_builds_and_its_tests_pass() {
 async fn the_first_party_plugins_build_and_their_tests_pass() {
     skip_without_db!();
     skip_without_builder!();
-    for folder in ["plugins/anthropic", "plugins/email-channel"] {
+    for folder in [
+        "plugins/anthropic",
+        "plugins/openrouter",
+        "plugins/deepinfra",
+        "plugins/email-channel",
+    ] {
         build_and_test(folder, vec![]).await;
     }
+}
+
+/// The OpenRouter and DeepInfra plugins each carry the OpenAI-compatible
+/// chat code (a plugin builds only from its own folder): one copy, twice.
+#[test]
+fn the_openai_compatible_providers_share_their_chat_code() {
+    let read = |p: &str| std::fs::read_to_string(repo().join(p)).unwrap();
+    assert_eq!(
+        read("plugins/openrouter/src/chat.ts"),
+        read("plugins/deepinfra/src/chat.ts"),
+        "plugins/openrouter/src/chat.ts and plugins/deepinfra/src/chat.ts differ: change both"
+    );
 }
 
 /// docs/plugins/tutorial.md shows the payment-reminders plugin: every JSON

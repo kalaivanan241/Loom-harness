@@ -1,0 +1,14 @@
+{
+  "name": "DEEPINFRA Settings",
+  "module": "DeepInfra",
+  "is_single": true,
+  "fields": [
+    {
+      "fieldname": "model",
+      "fieldtype": "Data",
+      "label": "Model",
+      "description": "The model's name on deepinfra.com/models, such as Qwen/Qwen3-Coder-480B-A35B-Instruct. Pick one that supports function calling. Used when a plugin doesn't ask for one."
+    }
+  ],
+  "permissions": [{ "role": "System Manager", "read": true, "write": true }]
+}
