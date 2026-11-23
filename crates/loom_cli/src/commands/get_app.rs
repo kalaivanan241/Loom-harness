@@ -144,12 +144,34 @@ fn extract_tar_gz(archive_path: &Path, target: &Path) -> anyhow::Result<()> {
     Ok(())
 }
 
+/// Extract a downloaded archive, trusting nothing in it: every name must
+/// stay inside `target`, symbolic links are refused, and files get default
+/// permissions (no set-user-ID or other bits from the archive).
 fn extract_zip(archive_path: &Path, target: &Path) -> anyhow::Result<()> {
     let file = std::fs::File::open(archive_path)?;
     let mut archive = zip::ZipArchive::new(file)?;
 
     std::fs::create_dir_all(target)?;
-    archive.extract(target)?;
+    for i in 0..archive.len() {
+        let mut entry = archive.by_index(i)?;
+        let raw = entry.name()?.to_string();
+        let Some(name) = entry.enclosed_name() else {
+            anyhow::bail!("the archive has an entry outside its folder: {raw}");
+        };
+        if entry.is_symlink() {
+            anyhow::bail!("the archive has a symbolic link: {raw}");
+        }
+        let path = target.join(name);
+        if entry.is_dir() {
+            std::fs::create_dir_all(&path)?;
+            continue;
+        }
+        if let Some(parent) = path.parent() {
+            std::fs::create_dir_all(parent)?;
+        }
+        let mut out = std::fs::File::create(&path)?;
+        std::io::copy(&mut entry, &mut out)?;
+    }
 
     Ok(())
 }
@@ -177,4 +199,68 @@ fn find_app_toml(dir: &Path) -> Option<PathBuf> {
     }
 
     None
+}
+
+#[cfg(test)]
+mod tests {
+    use std::io::Write;
+
+    use super::extract_zip;
+
+    /// A zip with `entries`: (name, contents, a symlink?).
+    fn zip(path: &std::path::Path, entries: &[(&str, &str, bool)]) {
+        let mut w = zip::ZipWriter::new(std::fs::File::create(path).unwrap());
+        let opts = zip::write::SimpleFileOptions::default()
+            .compression_method(zip::CompressionMethod::Stored);
+        for (name, body, link) in entries {
+            if *link {
+                w.add_symlink(*name, *body, opts).unwrap();
+            } else {
+                w.start_file(*name, opts.unix_permissions(0o4755)).unwrap();
+                w.write_all(body.as_bytes()).unwrap();
+            }
+        }
+        w.finish().unwrap();
+    }
+
+    #[test]
+    fn a_downloaded_zip_cannot_reach_outside_its_folder() {
+        let dir = std::env::temp_dir().join(format!("loom-zip-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let (archive, target) = (dir.join("app.zip"), dir.join("out"));
+
+        zip(
+            &archive,
+            &[
+                ("app/loom_app.toml", "name = 'x'", false),
+                ("app/hooks/a.rhai", "1", false),
+            ],
+        );
+        extract_zip(&archive, &target).unwrap();
+        assert_eq!(
+            std::fs::read_to_string(target.join("app/loom_app.toml")).unwrap(),
+            "name = 'x'"
+        );
+        // No set-user-ID or other bits from the archive.
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let mode = std::fs::metadata(target.join("app/hooks/a.rhai"))
+                .unwrap()
+                .permissions()
+                .mode();
+            assert_eq!(mode & 0o7000, 0, "{mode:o}");
+        }
+
+        zip(&archive, &[("../escaped.txt", "x", false)]);
+        let err = extract_zip(&archive, &dir.join("out2")).unwrap_err();
+        assert!(err.to_string().contains("outside its folder"), "{err}");
+        assert!(!dir.join("escaped.txt").exists());
+
+        zip(&archive, &[("app/link", "/etc", true)]);
+        let err = extract_zip(&archive, &dir.join("out3")).unwrap_err();
+        assert!(err.to_string().contains("symbolic link"), "{err}");
+
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
 }

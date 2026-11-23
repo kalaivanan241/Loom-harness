@@ -1,0 +1,61 @@
+# cargo-deny: licenses compatible with distributing Loom under AGPL-3.0,
+# security advisories, and where crates come from. `cargo deny check` in CI.
+
+[graph]
+all-features = true
+
+[advisories]
+# RustSec advisories: vulnerabilities fail the check, as do unmaintained or
+# unsound crates in our own dependency tree. Exceptions go below with a reason.
+version = 2
+yanked = "deny"
+ignore = [
+    # "chrono is unmaintained": a notice, not a vulnerability. chrono is
+    # used throughout (dates, sqlx, the scheduler); replacing it is its own
+    # piece of work, tracked for P4. Revisit if an actual advisory lands.
+    { id = "RUSTSEC-2026-0543", reason = "unmaintained notice only; replacement tracked for P4" },
+]
+
+[licenses]
+version = 2
+# Each is compatible with AGPL-3.0 (the FSF's list). Permissive ones
+# (MIT, Apache-2.0, BSD, ISC, Zlib…) can be combined freely; MPL-2.0 and
+# LGPL through their GPL compatibility; GPL-3.0 and AGPL-3.0 directly.
+# Anything else (GPL-2.0-only, SSPL, BUSL, OpenSSL, proprietary) fails.
+allow = [
+    "MIT",
+    "MIT-0",
+    "Apache-2.0",
+    "Apache-2.0 WITH LLVM-exception",
+    "BSD-2-Clause",
+    "BSD-3-Clause",
+    "ISC",
+    "Zlib",
+    "0BSD",
+    "BSL-1.0",
+    "CC0-1.0",
+    "Unlicense",
+    "Unicode-3.0",
+    "Unicode-DFS-2016",
+    "CDLA-Permissive-2.0",
+    "MPL-2.0",
+    "LGPL-2.1-or-later",
+    "LGPL-3.0-or-later",
+    "GPL-3.0-or-later",
+    "AGPL-3.0-only",
+    "AGPL-3.0-or-later",
+]
+confidence-threshold = 0.9
+unused-allowed-license = "allow"
+# Our own crates are AGPL-3.0, like upstream.
+private = { ignore = true }
+
+[bans]
+multiple-versions = "allow"
+wildcards = "deny"
+allow-wildcard-paths = true
+
+[sources]
+unknown-registry = "deny"
+unknown-git = "deny"
+allow-registry = ["https://github.com/rust-lang/crates.io-index"]

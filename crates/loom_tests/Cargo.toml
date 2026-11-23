@@ -6,6 +6,7 @@ rust-version.workspace = true
 publish = false
 
 # This crate is only for integration tests — never published or used as a dep.
+license.workspace = true
 
 [dependencies]
 loom_core.workspace = true
