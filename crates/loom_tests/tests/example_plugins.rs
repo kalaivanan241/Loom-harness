@@ -53,6 +53,8 @@ struct Built {
     report: Report,
     /// Paths under dist/ the build wrote.
     dist: Vec<String>,
+    /// What its package holds, by path.
+    files: BTreeMap<String, Vec<u8>>,
 }
 
 /// Build a temporary copy of the plugin in `folder` (relative to the repo)
@@ -96,13 +98,8 @@ async fn build_and_test(folder: &str, site: Vec<Meta>) -> Built {
         .unwrap_or_else(|_| panic!("{name}: {}", String::from_utf8_lossy(&out.stderr)));
     assert_eq!(result["ok"], true, "{name}: {:#}", result["errors"]);
 
-    let mut files = BTreeMap::new();
-    for f in ["plugin.json", "dist/server.js", "dist/tests.js"] {
-        files.insert(f.to_string(), std::fs::read(dir.join(f)).unwrap());
-    }
-    for (rel, text) in &own {
-        files.insert(rel.clone(), text.clone().into_bytes());
-    }
+    // What `loom plugin pack` packs.
+    let files = loom_plugin::package::collect(&dir).unwrap();
     if let Err(errors) = loom_plugin::package::read(&loom_plugin::package::write(&files)) {
         panic!("{name} doesn't pack: {errors:?}");
     }
@@ -141,7 +138,11 @@ async fn build_and_test(folder: &str, site: Vec<Meta>) -> Built {
     let _ = std::fs::remove_dir_all(&dir);
     assert!(report.passed(), "{name}: {report:#?}");
     assert!(report.not_covered.is_empty(), "{name}: {report:#?}");
-    Built { report, dist }
+    Built {
+        report,
+        dist,
+        files,
+    }
 }
 
 #[tokio::test]
@@ -176,14 +177,41 @@ async fn the_tutorials_plugin_builds_and_its_tests_pass() {
 async fn the_first_party_plugins_build_and_their_tests_pass() {
     skip_without_db!();
     skip_without_builder!();
-    for folder in [
-        "plugins/anthropic",
-        "plugins/openrouter",
-        "plugins/deepinfra",
-        "plugins/email-channel",
-    ] {
-        build_and_test(folder, vec![]).await;
+    for name in loom_plugin::catalog::PLUGINS {
+        let built = build_and_test(&format!("plugins/{name}"), vec![]).await;
+        catalog_is_current(name, &built.files);
     }
+}
+
+/// Every first-party plugin is in the catalog built into Loom, and its
+/// package there holds what the plugin builds to now.
+/// `LOOM_UPDATE_CATALOG=1` repacks it.
+fn catalog_is_current(name: &str, files: &BTreeMap<String, Vec<u8>>) {
+    let path = repo().join(format!("crates/loom_plugin/catalog/{name}.loomplugin"));
+    if std::env::var("LOOM_UPDATE_CATALOG").is_ok() {
+        std::fs::write(&path, loom_plugin::package::write(files)).unwrap();
+        return;
+    }
+    let hint = format!(
+        "crates/loom_plugin/catalog/{name}.loomplugin is out of date with plugins/{name}: \
+         run `LOOM_UPDATE_CATALOG=1 cargo test -p loom_tests --test example_plugins first_party`"
+    );
+    let bytes = std::fs::read(&path).unwrap();
+    let packed = loom_plugin::package::read(&bytes).unwrap_or_else(|e| panic!("{hint}: {e:?}"));
+    let mut packed_files = packed.files.clone();
+    packed_files.remove("CHECKSUMS");
+    assert_eq!(
+        packed_files.keys().collect::<Vec<_>>(),
+        files.keys().collect::<Vec<_>>(),
+        "{hint}"
+    );
+    for (file, body) in files {
+        assert!(packed_files[file] == *body, "{hint} ({file} differs)");
+    }
+    assert!(
+        loom_plugin::catalog::get(packed.manifest.name()).is_some(),
+        "{name} isn't in loom_plugin::catalog"
+    );
 }
 
 /// The OpenRouter and DeepInfra plugins each carry the OpenAI-compatible

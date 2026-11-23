@@ -9,6 +9,8 @@
 # Plugin tooling
 /packages/*/node_modules
 *.loomplugin
+# The first-party plugins built into Loom (loom_plugin::catalog).
+!crates/loom_plugin/catalog/*.loomplugin
 /plugins/*/dist
 
 # Sites (per-site data, not framework)

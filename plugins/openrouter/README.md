@@ -5,6 +5,9 @@ model. Plugins that use `ctx.llm` (and require `llm@1`) get it through this
 plugin, which provides `llm.provider.openrouter` and calls OpenRouter's
 OpenAI-compatible chat completions API.
 
+It's built into Loom: install it from **Plugins → Available** in the desk,
+then set the API key under **Secrets** on its page. Or from a package:
+
 ```sh
 loom plugin install openrouter-1.0.0.loomplugin --site <site>
 loom plugin secret openrouter api_key --site <site>

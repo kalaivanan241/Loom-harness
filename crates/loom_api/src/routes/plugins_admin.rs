@@ -21,6 +21,14 @@ fn refuse(status: StatusCode, error: impl Into<String>, error_type: &str) -> Res
         .into_response()
 }
 
+fn db(e: sqlx::Error) -> Response {
+    refuse(
+        StatusCode::INTERNAL_SERVER_ERROR,
+        e.to_string(),
+        "DatabaseError",
+    )
+}
+
 /// The refusal for anyone but a System Manager.
 fn not_a_manager(ctx: &RequestContext) -> Option<Response> {
     (!ctx.has_role("System Manager")).then(|| {
@@ -61,25 +69,10 @@ pub async fn upload(
             )
         }
     };
-    let m = &pkg.manifest;
-    let permissions: Vec<Value> = m
-        .permissions
-        .iter()
-        .map(|p| json!({ "permission": p.to_string(), "description": p.describe() }))
-        .collect();
-    (
-        StatusCode::CREATED,
-        Json(json!({
-            "sha256": sha,
-            "name": m.name(),
-            "version": m.version.to_string(),
-            "title": m.manifest.title,
-            "doctypes": pkg.doctype_names(),
-            "permissions": permissions,
-            "signature": pkg.signature.describe(&loom_plugin::signature::trusted()),
-        })),
-    )
-        .into_response()
+    let mut out = describe(&pkg);
+    out["sha256"] = json!(sha);
+    out["signature"] = json!(pkg.signature.describe(&loom_plugin::signature::trusted()));
+    (StatusCode::CREATED, Json(out)).into_response()
 }
 
 /// GET /api/plugins/:name: one plugin, for its page: what it is and may
@@ -170,6 +163,21 @@ pub async fn detail(
         Ok(a) => a,
         Err(e) => return db(e),
     };
+    let set: Vec<String> = match loom_plugin::secrets::names(&state.pool, &name).await {
+        Ok(n) => n,
+        Err(e) => return db(e),
+    };
+    let secrets: Vec<Value> = loom_plugin::admin::declared_secrets(&manifest)
+        .into_iter()
+        .map(|s| json!({ "name": s, "set": set.contains(&s) }))
+        .collect();
+    let settings_fields = match versions.first() {
+        Some((_, sha, _, _)) => match settings_fields_of(&state.pool, sha).await {
+            Ok(f) => f,
+            Err(e) => return db(e),
+        },
+        None => json!([]),
+    };
     let here = match &state.plugins {
         None => Value::Null,
         Some(plugins) => {
@@ -201,6 +209,8 @@ pub async fn detail(
         "manifest": manifest,
         "permissions": permissions,
         "settings": settings.unwrap_or_else(|| json!({})),
+        "settings_fields": settings_fields,
+        "secrets": secrets,
         "trusted": trusted,
         "quotas": quotas,
         "here": here,
@@ -534,5 +544,254 @@ pub async fn log(
             e.to_string(),
             "DatabaseError",
         ),
+    }
+}
+
+/// The fields of the settings DocType in the package `sha256`, for the
+/// desk's settings form: none if it has no settings.
+async fn settings_fields_of(pool: &sqlx::PgPool, sha256: &str) -> sqlx::Result<Value> {
+    let mut conn = pool.acquire().await?;
+    let Some(bytes) = package::load(&mut conn, sha256).await? else {
+        return Ok(json!([]));
+    };
+    let Ok(pkg) = package::read(&bytes) else {
+        return Ok(json!([]));
+    };
+    let manifest = String::from_utf8_lossy(
+        pkg.files
+            .get("plugin.json")
+            .map(Vec::as_slice)
+            .unwrap_or_default(),
+    )
+    .into_owned();
+    let meta = loom_plugin::sdk::settings_meta(&manifest, |p| {
+        pkg.files.get(p).and_then(|b| std::str::from_utf8(b).ok())
+    });
+    Ok(meta
+        .map(|m| serde_json::to_value(&m.fields).unwrap_or_else(|_| json!([])))
+        .unwrap_or_else(|| json!([])))
+}
+
+/// What the desk shows of a package before it's installed.
+fn describe(pkg: &package::Package) -> Value {
+    let m = &pkg.manifest;
+    json!({
+        "name": m.name(),
+        "version": m.version.to_string(),
+        "title": m.manifest.title,
+        "description": m.manifest.description,
+        "requires": m.manifest.requires,
+        "provides": m.manifest.provides,
+        "doctypes": pkg.doctype_names(),
+        "permissions": m.permissions.iter()
+            .map(|p| json!({ "permission": p.to_string(), "description": p.describe() }))
+            .collect::<Vec<_>>(),
+        "readme": pkg.files.get("README.md").map(|b| String::from_utf8_lossy(b).into_owned()),
+    })
+}
+
+/// GET /api/plugins/catalog: the first-party plugins built into Loom,
+/// with what's installed of each and any install waiting for approval.
+pub async fn catalog(
+    State(state): State<AppState>,
+    Extension(ctx): Extension<RequestContext>,
+) -> Response {
+    if let Some(r) = not_a_manager(&ctx) {
+        return r;
+    }
+    let installed: Vec<(String, String)> =
+        match sqlx::query_as("SELECT name, version FROM \"__plugin\"")
+            .fetch_all(&state.pool)
+            .await
+        {
+            Ok(rows) => rows,
+            Err(e) => return db(e),
+        };
+    let mut conn = match state.pool.acquire().await {
+        Ok(c) => c,
+        Err(e) => return db(e),
+    };
+    let mut data = Vec::new();
+    for entry in loom_plugin::catalog::entries() {
+        let pkg = &entry.package;
+        let have = installed
+            .iter()
+            .find(|(n, _)| n == pkg.manifest.name())
+            .map(|(_, v)| v.clone());
+        let action = match have.as_deref().and_then(|v| semver::Version::parse(v).ok()) {
+            None if have.is_none() => "install",
+            Some(v) if v < pkg.manifest.version => "upgrade",
+            _ => "installed",
+        };
+        let pending =
+            match loom_plugin::changeset_ops::pending_install(&mut conn, &pkg.sha256).await {
+                Ok(p) => p,
+                Err(e) => {
+                    return refuse(
+                        StatusCode::INTERNAL_SERVER_ERROR,
+                        e.to_string(),
+                        "DatabaseError",
+                    )
+                }
+            };
+        let mut row = describe(pkg);
+        row["installed"] = json!(have);
+        row["action"] = json!(action);
+        row["pending"] = json!(pending);
+        data.push(row);
+    }
+    Json(json!({ "data": data })).into_response()
+}
+
+fn drafted(d: loom_plugin::changeset_ops::DraftedInstall) -> Response {
+    (
+        StatusCode::CREATED,
+        Json(json!({ "changeset": d.changeset, "title": d.title, "upgrades": d.upgrades })),
+    )
+        .into_response()
+}
+
+fn not_drafted(e: loom_core::error::LoomError) -> Response {
+    let status = match &e {
+        loom_core::error::LoomError::Validation(_) => StatusCode::BAD_REQUEST,
+        loom_core::error::LoomError::PermissionDenied(_) => StatusCode::FORBIDDEN,
+        _ => StatusCode::INTERNAL_SERVER_ERROR,
+    };
+    refuse(status, e.to_string(), e.error_type())
+}
+
+/// POST /api/plugins/catalog/:name/install: draft the changeset that
+/// installs (or upgrades to) the built-in package.
+pub async fn install_from_catalog(
+    State(state): State<AppState>,
+    Extension(ctx): Extension<RequestContext>,
+    Path(name): Path<String>,
+) -> Response {
+    if let Some(r) = not_a_manager(&ctx) {
+        return r;
+    }
+    let Some(entry) = loom_plugin::catalog::get(&name) else {
+        return refuse(
+            StatusCode::NOT_FOUND,
+            format!("Loom has no built-in plugin called {name}"),
+            "NotFound",
+        );
+    };
+    let installed: Option<String> =
+        match sqlx::query_scalar("SELECT version FROM \"__plugin\" WHERE name = $1")
+            .bind(&name)
+            .fetch_optional(&state.pool)
+            .await
+        {
+            Ok(v) => v,
+            Err(e) => return db(e),
+        };
+    if let Some(v) = installed
+        .as_deref()
+        .and_then(|v| semver::Version::parse(v).ok())
+    {
+        if v >= entry.package.manifest.version {
+            return refuse(
+                StatusCode::CONFLICT,
+                format!(
+                    "{} {v} is already installed",
+                    entry.package.manifest.manifest.title
+                ),
+                "Conflict",
+            );
+        }
+    }
+    match loom_plugin::changeset_ops::draft_install(&state.pool, &ctx, entry.bytes).await {
+        Ok(d) => drafted(d),
+        Err(e) => not_drafted(e),
+    }
+}
+
+/// POST /api/plugins/packages/:sha256/install: draft the changeset that
+/// installs (or upgrades to) a package uploaded before.
+pub async fn install_package(
+    State(state): State<AppState>,
+    Extension(ctx): Extension<RequestContext>,
+    Path(sha): Path<String>,
+) -> Response {
+    if let Some(r) = not_a_manager(&ctx) {
+        return r;
+    }
+    let mut conn = match state.pool.acquire().await {
+        Ok(c) => c,
+        Err(e) => return db(e),
+    };
+    let bytes = match package::load(&mut conn, &sha).await {
+        Ok(Some(b)) => b,
+        Ok(None) => {
+            return refuse(
+                StatusCode::NOT_FOUND,
+                "no package was uploaded with that SHA-256",
+                "NotFound",
+            )
+        }
+        Err(e) => return db(e),
+    };
+    drop(conn);
+    match loom_plugin::changeset_ops::draft_install(&state.pool, &ctx, &bytes).await {
+        Ok(d) => drafted(d),
+        Err(e) => not_drafted(e),
+    }
+}
+
+/// PUT /api/plugins/:name/secrets/:secret { value }: set one of the
+/// secrets the plugin declares. The value never comes back out.
+pub async fn set_secret(
+    State(state): State<AppState>,
+    Extension(ctx): Extension<RequestContext>,
+    Path((name, secret)): Path<(String, String)>,
+    Json(body): Json<Value>,
+) -> Response {
+    let Some(value) = body["value"].as_str() else {
+        return refuse(
+            StatusCode::BAD_REQUEST,
+            "send { \"value\": \"...\" }",
+            "ValidationError",
+        );
+    };
+    change_secret(&state, &ctx, &name, &secret, Some(value)).await
+}
+
+/// DELETE /api/plugins/:name/secrets/:secret: clear it.
+pub async fn clear_secret(
+    State(state): State<AppState>,
+    Extension(ctx): Extension<RequestContext>,
+    Path((name, secret)): Path<(String, String)>,
+) -> Response {
+    change_secret(&state, &ctx, &name, &secret, None).await
+}
+
+async fn change_secret(
+    state: &AppState,
+    ctx: &RequestContext,
+    name: &str,
+    secret: &str,
+    value: Option<&str>,
+) -> Response {
+    if let Some(r) = not_a_manager(ctx) {
+        return r;
+    }
+    let Some(key) = state.plugins.as_ref().and_then(|p| p.secret_key().cloned()) else {
+        return refuse(
+            StatusCode::SERVICE_UNAVAILABLE,
+            "this site has no encryption_key for secrets: start `loom serve` once to create one, or set LOOM_ENCRYPTION_KEY",
+            "NotConfigured",
+        );
+    };
+    match loom_plugin::admin::set_secret(&state.pool, &key, name, secret, &ctx.user, value).await {
+        Ok(()) => Json(json!({
+            "message": match value {
+                Some(_) => format!("{name}'s {secret} is set"),
+                None => format!("{name}'s {secret} is cleared"),
+            }
+        }))
+        .into_response(),
+        Err(e) if e.ends_with("is not installed") => refuse(StatusCode::NOT_FOUND, e, "NotFound"),
+        Err(e) => refuse(StatusCode::BAD_REQUEST, e, "ValidationError"),
     }
 }

@@ -260,6 +260,58 @@ fn clean_path(raw: &str) -> Option<String> {
     ok.then(|| parts.join("/"))
 }
 
+/// What `loom plugin pack` puts in a package from a built plugin folder:
+/// `plugin.json`, the README, the built code and tests, and `src/`,
+/// `tests/`, `doctypes/`, `migrations/`, `assets/`, by path.
+pub fn collect(dir: &std::path::Path) -> std::io::Result<BTreeMap<String, Vec<u8>>> {
+    let mut files = BTreeMap::new();
+    let mut add = |path: &std::path::Path| -> std::io::Result<()> {
+        let rel = path
+            .strip_prefix(dir)
+            .map_err(std::io::Error::other)?
+            .to_string_lossy()
+            .replace('\\', "/");
+        files.insert(rel, std::fs::read(path)?);
+        Ok(())
+    };
+    for file in [
+        "plugin.json",
+        "README.md",
+        "dist/server.js",
+        "dist/tests.js",
+    ] {
+        let path = dir.join(file);
+        if path.exists() {
+            add(&path)?;
+        }
+    }
+    for sub in [
+        "src",
+        "tests",
+        "doctypes",
+        "migrations",
+        "assets",
+        "dist/migrations",
+        "dist/ui",
+    ] {
+        let mut stack = vec![dir.join(sub)];
+        while let Some(d) = stack.pop() {
+            let Ok(entries) = std::fs::read_dir(&d) else {
+                continue;
+            };
+            for entry in entries.flatten() {
+                let path = entry.path();
+                if path.is_dir() {
+                    stack.push(path);
+                } else {
+                    add(&path)?;
+                }
+            }
+        }
+    }
+    Ok(files)
+}
+
 /// Build a package from `files`, adding `CHECKSUMS`. The same files always
 /// give the same bytes (sorted, no timestamps or owners).
 pub fn write(files: &BTreeMap<String, Vec<u8>>) -> Vec<u8> {

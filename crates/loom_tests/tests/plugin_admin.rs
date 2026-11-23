@@ -84,6 +84,7 @@ async fn site_with(dev: bool) -> Site {
             window: Duration::from_secs(300),
         },
         dev,
+        secret_key: Some(Arc::new(loom_plugin::secrets::SecretKey::generate().0)),
         ..ManagerConfig::default()
     };
     let plugins = Arc::new(PluginManager::new(host, db.pool.clone(), config));
@@ -201,6 +202,36 @@ impl Site {
         tx.commit().await.unwrap();
         self.plugins.sync().await.unwrap();
         assert!(self.plugins.active("flaky").await.is_some());
+    }
+
+    async fn call(&self, method: &str, uri: &str, body: Option<Value>) -> (StatusCode, Value) {
+        let req = Request::builder()
+            .method(method)
+            .uri(uri)
+            .header("cookie", &self.cookie)
+            .header("content-type", "application/json");
+        let body = body
+            .map(|b| Body::from(b.to_string()))
+            .unwrap_or_else(Body::empty);
+        self.send(req.body(body).unwrap()).await
+    }
+
+    /// Test, approve and apply the changeset `name`, as the desk's buttons do.
+    async fn approve_and_apply(&self, name: &str) {
+        let admin = system_ctx(&self.db.pool, self.registry.clone());
+        let mut conn = self.db.pool.acquire().await.unwrap();
+        let limits = loom_core::script::ScriptLimits::default();
+        let (cs, _) = changeset::run_tests(&mut conn, &admin, name, limits)
+            .await
+            .unwrap();
+        assert!(cs.tests_passed, "{name}'s tests failed");
+        changeset::approve(&mut conn, &admin, name).await.unwrap();
+        let mut tx = self.db.pool.begin().await.unwrap();
+        changeset::apply(&mut tx, &admin, name, false, false)
+            .await
+            .unwrap();
+        tx.commit().await.unwrap();
+        self.plugins.sync().await.unwrap();
     }
 
     async fn state(&self) -> (String, Option<String>, Value) {
@@ -636,5 +667,168 @@ async fn huge_log_lines_are_cut() {
         fields.to_string().len() <= 16 * 1024 + 64,
         "{}",
         fields.to_string().len()
+    );
+}
+
+/// The first-party plugins are built in: a System Manager sees them in the
+/// catalog, installs one with a changeset, and sets its API key and model
+/// from the desk.
+#[tokio::test]
+async fn built_in_plugins_install_from_the_catalog() {
+    skip_without_db!();
+    let s = site().await;
+    let (status, out) = s.get("/api/plugins/catalog").await;
+    assert_eq!(status, StatusCode::OK, "{out}");
+    let names: Vec<&str> = out["data"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|p| p["name"].as_str().unwrap())
+        .collect();
+    assert_eq!(
+        names,
+        ["anthropic", "openrouter", "deepinfra", "email-channel"]
+    );
+    let row = |out: &Value| out["data"][1].clone();
+    let openrouter = row(&out);
+    assert_eq!(openrouter["action"], "install");
+    assert_eq!(openrouter["installed"], Value::Null);
+    assert_eq!(openrouter["pending"], Value::Null);
+    assert!(openrouter["readme"]
+        .as_str()
+        .unwrap()
+        .starts_with("# OpenRouter"));
+    assert!(
+        openrouter["permissions"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|p| p["permission"] == "http:openrouter.ai"),
+        "{openrouter}"
+    );
+
+    // Install drafts a changeset; asking again returns the same one.
+    let (status, drafted) = s
+        .call("POST", "/api/plugins/catalog/openrouter/install", None)
+        .await;
+    assert_eq!(status, StatusCode::CREATED, "{drafted}");
+    assert_eq!(drafted["title"], "Install OpenRouter 1.0.0");
+    let cs = drafted["changeset"].as_str().unwrap().to_string();
+    let (_, again) = s
+        .call("POST", "/api/plugins/catalog/openrouter/install", None)
+        .await;
+    assert_eq!(again["changeset"], cs.as_str());
+    assert_eq!(
+        row(&s.get("/api/plugins/catalog").await.1)["pending"],
+        cs.as_str()
+    );
+    assert!(s.plugins.active("openrouter").await.is_none());
+
+    s.approve_and_apply(&cs).await;
+    assert!(s.plugins.active("openrouter").await.is_some());
+    let after = row(&s.get("/api/plugins/catalog").await.1);
+    assert_eq!(after["action"], "installed");
+    assert_eq!(after["installed"], "1.0.0");
+    assert_eq!(after["pending"], Value::Null);
+    let (status, out) = s
+        .call("POST", "/api/plugins/catalog/openrouter/install", None)
+        .await;
+    assert_eq!(status, StatusCode::CONFLICT, "{out}");
+    let (status, _) = s
+        .call("POST", "/api/plugins/catalog/nope/install", None)
+        .await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+
+    // Its page has the settings form's fields and its secrets, unset.
+    let (_, page) = s.get("/api/plugins/openrouter").await;
+    assert_eq!(
+        page["secrets"],
+        json!([{ "name": "api_key", "set": false }])
+    );
+    assert_eq!(page["settings_fields"][0]["fieldname"], "model");
+
+    let (status, out) = s
+        .call(
+            "PUT",
+            "/api/plugins/openrouter/secrets/api_key",
+            Some(json!({ "value": "sk-or-1" })),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{out}");
+    assert_eq!(
+        s.get("/api/plugins/openrouter").await.1["secrets"][0]["set"],
+        true
+    );
+    let key = s.plugins.secret_key().unwrap().clone();
+    let mut conn = s.db.pool.acquire().await.unwrap();
+    assert_eq!(
+        loom_plugin::secrets::get(&mut conn, &key, "openrouter", "api_key")
+            .await
+            .unwrap()
+            .as_deref(),
+        Some("sk-or-1")
+    );
+    for (secret, value) in [("api_key", ""), ("other", "x")] {
+        let uri = format!("/api/plugins/openrouter/secrets/{secret}");
+        let (status, out) = s.call("PUT", &uri, Some(json!({ "value": value }))).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{secret}: {out}");
+    }
+    let (status, _) = s
+        .call(
+            "PUT",
+            "/api/plugins/nope/secrets/api_key",
+            Some(json!({ "value": "x" })),
+        )
+        .await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    let (status, _) = s
+        .call("DELETE", "/api/plugins/openrouter/secrets/api_key", None)
+        .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(
+        s.get("/api/plugins/openrouter").await.1["secrets"][0]["set"],
+        false
+    );
+
+    // The value is never in the audit trail or the page.
+    let audit: Vec<(String, Value)> = sqlx::query_as(
+        "SELECT action, detail FROM \"__plugin_audit\" WHERE plugin = 'openrouter' ORDER BY id",
+    )
+    .fetch_all(&s.db.pool)
+    .await
+    .unwrap();
+    assert_eq!(
+        audit.iter().map(|(a, _)| a.as_str()).collect::<Vec<_>>(),
+        ["install", "secret_set", "secret_cleared"]
+    );
+    assert!(!format!("{audit:?}{page}").contains("sk-or-1"));
+}
+
+/// A package uploaded in the desk installs the same way.
+#[tokio::test]
+async fn an_uploaded_package_installs_with_a_changeset() {
+    skip_without_db!();
+    let s = site().await;
+    let req = Request::post("/api/plugins/packages")
+        .header("cookie", &s.cookie)
+        .body(Body::from(flaky_package()))
+        .unwrap();
+    let (status, uploaded) = s.send(req).await;
+    assert_eq!(status, StatusCode::CREATED);
+    let uri = format!(
+        "/api/plugins/packages/{}/install",
+        uploaded["sha256"].as_str().unwrap()
+    );
+    let (status, drafted) = s.call("POST", &uri, None).await;
+    assert_eq!(status, StatusCode::CREATED, "{drafted}");
+    assert_eq!(drafted["title"], "Install Flaky 1.0.0");
+    s.approve_and_apply(drafted["changeset"].as_str().unwrap())
+        .await;
+    assert!(s.plugins.active("flaky").await.is_some());
+
+    let missing = format!("/api/plugins/packages/{}/install", "0".repeat(64));
+    assert_eq!(
+        s.call("POST", &missing, None).await.0,
+        StatusCode::NOT_FOUND
     );
 }
