@@ -357,6 +357,38 @@ mod tests {
     }
 
     #[test]
+    fn an_upgrade_locks_the_tables_it_changes_and_pauses_writes_to_those_it_checks() {
+        let item = |fields: serde_json::Value| -> loom_core::doctype::meta::Meta {
+            serde_json::from_value(json!({ "name": "WW Item", "module": "W", "naming_rule": "hash", "fields": fields })).unwrap()
+        };
+        let tag = |options: &str| -> loom_core::doctype::meta::Meta {
+            serde_json::from_value(
+                json!({ "name": "WW Tag", "module": "W", "naming_rule": "hash",
+                "fields": [{ "fieldname": "kind", "fieldtype": "Select", "options": options }] }),
+            )
+            .unwrap()
+        };
+        let old = vec![
+            item(json!([{ "fieldname": "a", "fieldtype": "Data" }])),
+            tag("x\ny"),
+        ];
+        // Options dropped: checked (writes paused), but no column changes.
+        // A new column: reads and writes wait.
+        let new = vec![
+            item(
+                json!([{ "fieldname": "a", "fieldtype": "Data" }, { "fieldname": "b", "fieldtype": "Int" }]),
+            ),
+            tag("x"),
+        ];
+        assert_eq!(
+            super::locks(&old, &new),
+            (vec!["WW Item".to_string()], vec!["WW Tag".to_string()])
+        );
+        // Nothing changes: nothing locked.
+        assert_eq!(super::locks(&old, &old), (vec![], vec![]));
+    }
+
+    #[test]
     fn a_build_warns_of_changes_that_need_a_migration_on_a_site_with_data() {
         let old = pkg(
             "1.0.0",
@@ -389,4 +421,42 @@ mod tests {
         );
         assert!(build_warnings(&old, &moved).is_empty());
     }
+}
+
+/// The installed tables an upgrade from `old` to `new` locks while it
+/// applies: `locked` (columns or constraints change, so reads and writes
+/// wait for the whole apply) and `writes_paused` (only checked for
+/// existing data under a SHARE lock, so reads go on). Each is sorted.
+pub fn locks(old: &[Meta], new: &[Meta]) -> (Vec<String>, Vec<String>) {
+    // What the schema change looks at for a column.
+    let signature = |m: &Meta| -> Vec<String> {
+        let mut cols: Vec<String> = columns(m)
+            .iter()
+            .map(|f| {
+                format!(
+                    "{}:{:?}:{}:{}:{:?}:{:?}",
+                    f.fieldname, f.fieldtype, f.unique, f.reqd, f.precision, f.length
+                )
+            })
+            .collect();
+        cols.sort();
+        cols
+    };
+    let mut locked: Vec<String> = old
+        .iter()
+        .filter(|was| match new.iter().find(|d| d.name == was.name) {
+            None => true,
+            Some(now) => signature(was) != signature(now),
+        })
+        .map(|m| m.name.clone())
+        .collect();
+    locked.sort();
+    let mut paused: Vec<String> = risks(old, new)
+        .into_iter()
+        .map(|r| r.doctype)
+        .filter(|d| !locked.contains(d))
+        .collect();
+    paused.sort();
+    paused.dedup();
+    (locked, paused)
 }
