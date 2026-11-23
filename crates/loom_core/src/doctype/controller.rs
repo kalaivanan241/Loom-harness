@@ -28,6 +28,8 @@ use super::crud::{self, ListArgs};
 use super::hooks::HookEvent;
 use super::meta::{FieldType, Meta};
 use super::naming::resolve_name;
+use super::workflow::WorkflowStatus;
+use crate::script::convert::CurrencyMap;
 
 /// Trait for executing hooks during the document lifecycle.
 /// Implemented by RhaiHookRunner (and potentially WASM/compiled hook runners).
@@ -913,24 +915,9 @@ async fn submit_by(
         )));
     }
 
-    let mut next_workflow_state: Option<String> = None;
-    if let Some(ref workflow) = meta.workflow {
-        if workflow.is_active {
-            let current_state = doc
-                .get("workflow_state")
-                .and_then(|v| v.as_str())
-                .unwrap_or_else(|| {
-                    workflow
-                        .initial_state()
-                        .map(|s| s.state.as_str())
-                        .unwrap_or("")
-                });
-            let transition = workflow.validate_transition(current_state, action, &ctx.roles)?;
-            next_workflow_state = Some(transition.next_state.clone());
-        }
-    }
-
     child::load_children(conn, meta, &mut doc, &ctx.registry).await?;
+    let next_workflow_state = workflow_transition(ctx, meta, &doc, action).await?;
+
     run(hooks, HookEvent::BeforeSubmit, meta, &mut doc, ctx, conn).await?;
     run(hooks, HookEvent::Validate, meta, &mut doc, ctx, conn).await?;
 
@@ -1008,19 +995,9 @@ async fn cancel_by(
         )));
     }
 
-    let mut next_workflow_state: Option<String> = None;
-    if let Some(ref workflow) = meta.workflow {
-        if workflow.is_active {
-            let current_state = doc
-                .get("workflow_state")
-                .and_then(|v| v.as_str())
-                .unwrap_or("");
-            let transition = workflow.validate_transition(current_state, action, &ctx.roles)?;
-            next_workflow_state = Some(transition.next_state.clone());
-        }
-    }
-
     child::load_children(conn, meta, &mut doc, &ctx.registry).await?;
+    let next_workflow_state = workflow_transition(ctx, meta, &doc, action).await?;
+
     run(hooks, HookEvent::BeforeCancel, meta, &mut doc, ctx, conn).await?;
 
     let mut update_doc = serde_json::json!({ "docstatus": 2 });
@@ -1051,6 +1028,72 @@ async fn cancel_by(
 // Workflow actions
 // ---------------------------------------------------------------------------
 
+/// The next workflow state for `action` on `doc` (with its child rows), as
+/// [`Workflow::check`](super::workflow::Workflow::check) allows it for
+/// `ctx`; `None` when the DocType has no active workflow.
+async fn workflow_transition(
+    ctx: &RequestContext,
+    meta: &Meta,
+    doc: &Value,
+    action: &str,
+) -> LoomResult<Option<String>> {
+    let Some(workflow) = active_workflow(meta) else {
+        return Ok(None);
+    };
+    let currency = CurrencyMap::for_meta(meta, &ctx.registry).await;
+    let transition = workflow.check(doc, &currency, action, &ctx.user, &ctx.roles)?;
+    Ok(Some(transition.next_state.clone()))
+}
+
+/// A document's workflow state and the actions `ctx`'s user can take on it
+/// now: the transitions from its state that allow one of their roles, whose
+/// condition holds, that aren't a refused self-approval, and that their
+/// document permissions allow (submit to submit, cancel to cancel, write
+/// or submit to move the state). The desk shows these; applying one checks
+/// it again.
+pub async fn workflow_status_in(
+    conn: &mut PgConnection,
+    ctx: &RequestContext,
+    meta: &Meta,
+    name: &str,
+) -> LoomResult<WorkflowStatus> {
+    let workflow = require_workflow(meta)?;
+    let mut doc = crud::get_doc(conn, meta, name).await?;
+    check_doc_access(conn, ctx, meta, &doc, PermType::Read).await?;
+    child::load_children(conn, meta, &mut doc, &ctx.registry).await?;
+    let docstatus = docstatus_of(&doc);
+    let currency = CurrencyMap::for_meta(meta, &ctx.registry).await;
+    let mut transitions = Vec::new();
+    for t in workflow.available(&doc, &currency, &ctx.user, &ctx.roles) {
+        let perm = match (docstatus, i64::from(t.next_doc_status)) {
+            (0, 1) => PermType::Submit,
+            (1, 2) => PermType::Cancel,
+            (0, 0) => PermType::Write,
+            (1, 1) => PermType::Submit,
+            _ => continue,
+        };
+        if check_doc_access(conn, ctx, meta, &doc, perm).await.is_ok() {
+            transitions.push(t);
+        }
+    }
+    Ok(WorkflowStatus {
+        workflow: workflow.name.clone(),
+        state: workflow.current_state(&doc),
+        doc_status: docstatus.clamp(0, 2) as u8,
+        transitions,
+    })
+}
+
+fn require_workflow(meta: &Meta) -> LoomResult<&super::workflow::Workflow> {
+    match &meta.workflow {
+        Some(w) if w.is_active => Ok(w),
+        _ => Err(LoomError::Validation(format!(
+            "{} has no active workflow",
+            meta.name
+        ))),
+    }
+}
+
 /// Apply the workflow action `action` (e.g. "Approve") to a document in its
 /// own transaction.
 pub async fn apply_workflow_action(
@@ -1058,50 +1101,46 @@ pub async fn apply_workflow_action(
     meta: &Meta,
     name: &str,
     action: &str,
+    comment: Option<&str>,
     hooks: &dyn HookRunner,
 ) -> LoomResult<Value> {
     let mut tx = ctx.pool().begin().await?;
-    let result = apply_workflow_action_in(&mut tx, ctx, meta, name, action, hooks).await?;
+    let result = apply_workflow_action_in(&mut tx, ctx, meta, name, action, comment, hooks).await?;
     tx.commit().await?;
     Ok(result)
 }
 
-/// Apply a workflow action on `conn`: the transition from the document's
-/// state named `action` must exist and allow one of the user's roles. A
-/// transition to a submitted state submits the draft, one to a cancelled
-/// state cancels it (with their hooks and permissions); one that keeps
-/// the docstatus only moves `workflow_state` (needing write on a draft,
-/// submit on a submitted document). Transition conditions are not
-/// evaluated, as for Submit and Cancel.
+/// Apply a workflow action on `conn`: [`Workflow::check`] must allow it
+/// (the transition exists from the document's state, allows one of the
+/// user's roles, its condition holds, and it isn't a refused
+/// self-approval). A transition to a submitted state submits the draft,
+/// one to a cancelled state cancels it (with their hooks and permissions);
+/// one that keeps the docstatus only moves `workflow_state` (needing write
+/// on a draft, submit on a submitted document). Every action is recorded
+/// in the document's activity with the optional `comment`.
+///
+/// The desk, `POST /api/resource/:doctype/:name/workflow` and plugins'
+/// `ctx.docs.applyWorkflowAction` all come here.
+///
+/// [`Workflow::check`]: super::workflow::Workflow::check
 pub async fn apply_workflow_action_in(
     conn: &mut PgConnection,
     ctx: &RequestContext,
     meta: &Meta,
     name: &str,
     action: &str,
+    comment: Option<&str>,
     hooks: &dyn HookRunner,
 ) -> LoomResult<Value> {
     crate::perms::access::check_changeset_writer(ctx, meta)?;
-    let workflow = match &meta.workflow {
-        Some(w) if w.is_active => w,
-        _ => {
-            return Err(LoomError::Validation(format!(
-                "{} has no active workflow",
-                meta.name
-            )))
-        }
-    };
-    let doc = crud::get_doc_for_update(conn, meta, name).await?;
+    let workflow = require_workflow(meta)?;
+    let mut doc = crud::get_doc_for_update(conn, meta, name).await?;
     check_doc_access(conn, ctx, meta, &doc, PermType::Read).await?;
+    child::load_children(conn, meta, &mut doc, &ctx.registry).await?;
     let docstatus = docstatus_of(&doc);
-    let current = doc
-        .get("workflow_state")
-        .and_then(|v| v.as_str())
-        .filter(|s| !s.is_empty())
-        .map(String::from)
-        .or_else(|| workflow.initial_state().map(|s| s.state.clone()))
-        .unwrap_or_default();
-    let transition = workflow.validate_transition(&current, action, &ctx.roles)?;
+    let current = workflow.current_state(&doc);
+    let currency = CurrencyMap::for_meta(meta, &ctx.registry).await;
+    let transition = workflow.check(&doc, &currency, action, &ctx.user, &ctx.roles)?;
     let next = workflow
         .states
         .iter()
@@ -1112,9 +1151,9 @@ pub async fn apply_workflow_action_in(
                 workflow.name, transition.next_state
             ))
         })?;
-    match (docstatus, next.doc_status as i64) {
-        (0, 1) => submit_by(conn, ctx, meta, name, hooks, action).await,
-        (1, 2) => cancel_by(conn, ctx, meta, name, hooks, action).await,
+    let result = match (docstatus, next.doc_status as i64) {
+        (0, 1) => submit_by(conn, ctx, meta, name, hooks, action).await?,
+        (1, 2) => cancel_by(conn, ctx, meta, name, hooks, action).await?,
         (from, to) if from == to && from < 2 => {
             let perm = if from == 0 {
                 PermType::Write
@@ -1125,22 +1164,21 @@ pub async fn apply_workflow_action_in(
             let mut update = serde_json::json!({ "workflow_state": next.state });
             let mut result = crud::update_doc(conn, meta, name, &mut update, &ctx.user).await?;
             child::load_children(conn, meta, &mut result, &ctx.registry).await?;
-            activity::log_activity(
-                conn,
-                &meta.name,
-                name,
-                "Workflow",
-                &ctx.user,
-                &serde_json::json!({ "action": action, "from": current, "to": next.state }),
-            )
-            .await?;
             strip_for_reader(ctx, meta, &mut result);
-            Ok(result)
+            result
         }
-        (from, to) => Err(LoomError::Validation(format!(
+        (from, to) => {
+            return Err(LoomError::Validation(format!(
             "'{action}' would move {name} from docstatus {from} to {to}, which a workflow can't do"
-        ))),
+        )))
+        }
+    };
+    let mut entry = serde_json::json!({ "action": action, "from": current, "to": next.state });
+    if let Some(comment) = comment.map(str::trim).filter(|c| !c.is_empty()) {
+        entry["comment"] = Value::String(comment.to_string());
     }
+    activity::log_activity(conn, &meta.name, name, "Workflow", &ctx.user, &entry).await?;
+    Ok(result)
 }
 
 // ---------------------------------------------------------------------------

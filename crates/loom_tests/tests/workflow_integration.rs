@@ -90,6 +90,7 @@ fn workflow_doctype() -> Meta {
                     next_state: "Pending Approval".into(),
                     allowed: "Administrator".into(),
                     condition: None,
+                    allow_self_approval: None,
                 },
                 WorkflowTransition {
                     state: "Pending Approval".into(),
@@ -97,6 +98,7 @@ fn workflow_doctype() -> Meta {
                     next_state: "Approved".into(),
                     allowed: "Approver".into(),
                     condition: None,
+                    allow_self_approval: None,
                 },
                 WorkflowTransition {
                     state: "Approved".into(),
@@ -104,6 +106,7 @@ fn workflow_doctype() -> Meta {
                     next_state: "Cancelled".into(),
                     allowed: "Administrator".into(),
                     condition: None,
+                    allow_self_approval: None,
                 },
             ],
         }),

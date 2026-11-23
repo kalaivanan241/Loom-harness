@@ -1,4 +1,5 @@
 import { request } from "./client";
+import type { WorkflowStatus } from "./generated/WorkflowStatus";
 import type {
   ActivityEntry,
   AggregateRow,
@@ -108,6 +109,18 @@ export const api = {
           field: params.field,
           filters: params.filters ? JSON.stringify(params.filters) : undefined,
         },
+      })
+    ).data,
+
+  /** The workflow state and the actions this user can take now. */
+  workflowStatus: async (doctype: string, name: string) =>
+    (await request<{ data: WorkflowStatus }>(`/api/resource/${enc(doctype)}/${enc(name)}/workflow`)).data,
+
+  workflowAction: async (doctype: string, name: string, action: string, comment?: string) =>
+    (
+      await request<{ data: Doc }>(`/api/resource/${enc(doctype)}/${enc(name)}/workflow`, {
+        method: "POST",
+        body: { action, comment },
       })
     ).data,
 
