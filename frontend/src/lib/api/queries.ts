@@ -61,10 +61,10 @@ export function useDocList(doctype: string, params: ListParams, enabled = true) 
   return useQuery({ ...listQuery(doctype, params), enabled });
 }
 
-export function useCount(doctype: string, filters?: Filter[] | Record<string, unknown>) {
+export function useCount(doctype: string, filters?: Filter[] | Record<string, unknown>, search?: string) {
   return useQuery({
-    queryKey: docKeys.count(doctype, filters ?? null),
-    queryFn: () => api.count(doctype, filters),
+    queryKey: [...docKeys.count(doctype, filters ?? null), search ?? null],
+    queryFn: () => api.count(doctype, filters, search),
   });
 }
 

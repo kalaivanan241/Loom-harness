@@ -283,8 +283,17 @@ async fn a_plugin_without_a_grant_is_refused_at_every_entry_point() {
             "count",
         );
         not_granted(
-            controller::aggregate_in(&mut conn, &ctx, &note, None, None, Aggregate::Count, None)
-                .await,
+            controller::aggregate_in(
+                &mut conn,
+                &ctx,
+                &note,
+                None,
+                None,
+                None,
+                Aggregate::Count,
+                None,
+            )
+            .await,
             "doc:read:Pg Note",
             "aggregate",
         );

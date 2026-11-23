@@ -78,14 +78,39 @@ async fn counts_and_exact_sums() {
     let mut conn = db.pool.acquire().await.unwrap();
 
     // if_owner: user a only aggregates their own three payments.
-    let total = controller::aggregate_in(&mut conn, &a, &meta, None, None, Aggregate::Count, None)
-        .await
-        .unwrap();
+    let total = controller::aggregate_in(
+        &mut conn,
+        &a,
+        &meta,
+        None,
+        None,
+        None,
+        Aggregate::Count,
+        None,
+    )
+    .await
+    .unwrap();
     assert_eq!(total[0].1, "3");
+    // A list's search box narrows the count the same way it narrows the
+    // list (plan is a text field, so it's searched).
+    let silver = controller::aggregate_in(
+        &mut conn,
+        &a,
+        &meta,
+        None,
+        Some("silv"),
+        None,
+        Aggregate::Count,
+        None,
+    )
+    .await
+    .unwrap();
+    assert_eq!(silver[0].1, "1");
     let sum = controller::aggregate_in(
         &mut conn,
         &a,
         &meta,
+        None,
         None,
         None,
         Aggregate::Sum,
@@ -107,6 +132,7 @@ async fn counts_and_exact_sums() {
         &a,
         &meta,
         Some(&json!([["amount", ">", "0.15"]])),
+        None,
         Some("plan"),
         Aggregate::Count,
         None,
@@ -121,6 +147,7 @@ async fn counts_and_exact_sums() {
         &mut conn,
         &admin,
         &meta,
+        None,
         None,
         Some("plan"),
         Aggregate::Sum,
@@ -141,6 +168,7 @@ async fn counts_and_exact_sums() {
         &meta,
         None,
         None,
+        None,
         Aggregate::Sum,
         Some("margin"),
     )
@@ -152,6 +180,7 @@ async fn counts_and_exact_sums() {
         &mut conn,
         &admin,
         &meta,
+        None,
         None,
         None,
         Aggregate::Sum,

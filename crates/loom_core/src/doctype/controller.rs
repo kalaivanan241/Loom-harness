@@ -460,11 +460,13 @@ pub async fn count_in(
 
 /// Aggregate on `conn` with the same permission rules as [`get_list_in`];
 /// grouping or summing a field the user cannot read is refused.
+#[allow(clippy::too_many_arguments)]
 pub async fn aggregate_in(
     conn: &mut PgConnection,
     ctx: &RequestContext,
     meta: &Meta,
     filters: Option<&Value>,
+    search: Option<&str>,
     group_by: Option<&str>,
     agg: crud::Aggregate,
     field: Option<&str>,
@@ -495,6 +497,7 @@ pub async fn aggregate_in(
         conn,
         meta,
         effective.as_ref().or(filters),
+        search,
         group_by,
         agg,
         field,
