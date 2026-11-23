@@ -21,6 +21,8 @@ function testContext(host, as) {
     emails: () => host.emails(),
     notifications: () => host.notifications(),
     httpRequests: () => host.httpRequests(),
+    mockLlm: (replies) => host.mockLlm(replies),
+    llmRequests: () => host.llmRequests(),
   };
 }
 

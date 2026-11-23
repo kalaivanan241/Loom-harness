@@ -345,6 +345,7 @@ impl Harness<'_> {
             .execute(&self.sb.pool)
             .await?;
         self.sb.mocks.clear();
+        self.sb.llm.clear();
         Ok(())
     }
 
@@ -517,6 +518,15 @@ impl Harness<'_> {
                 self.sb.mocks.set(&text(0), responses);
                 Ok(Value::Null)
             }
+            "mockLlm" => {
+                let list = match arg(0) {
+                    Value::Array(items) => items,
+                    one => vec![one],
+                };
+                self.sb.llm.set(list);
+                Ok(Value::Null)
+            }
+            "llmRequests" => Ok(Value::Array(self.sb.llm.seen())),
             "httpRequests" => Ok(self
                 .sb
                 .mocks

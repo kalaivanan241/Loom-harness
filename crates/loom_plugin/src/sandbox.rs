@@ -51,6 +51,8 @@ pub struct Sandbox {
     pub key: Arc<SecretKey>,
     /// Canned HTTP responses; `http` is what plugins' fetches go through.
     pub mocks: Arc<Mocks>,
+    /// Scripted model replies (`t.mockLlm`).
+    pub llm: Arc<crate::llm::LlmMocks>,
     /// The DocTypes in the schema.
     pub tables: std::sync::Mutex<Vec<String>>,
 }
@@ -119,8 +121,10 @@ impl Sandbox {
 
         let host = Arc::new(PluginHost::new(Default::default()).map_err(|e| e.to_string())?);
         let key = Arc::new(SecretKey::generate().0);
+        let llm = Arc::new(crate::llm::LlmMocks::default());
         let config = ManagerConfig {
             http: http.unwrap_or_else(|| mocks.clone()),
+            llm: Some(llm.clone()),
             record: true,
             // Studio reloads its plugin in place, as `loom plugin dev` does.
             dev: true,
@@ -164,6 +168,7 @@ impl Sandbox {
             clock,
             key,
             mocks,
+            llm,
             tables: std::sync::Mutex::new(tables),
         })
     }
