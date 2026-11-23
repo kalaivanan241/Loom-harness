@@ -1,0 +1,70 @@
+# The demo app's workspace and dashboard, for the parity tests.
+
+[[workspace]]
+icon = "users"
+label = "Customers"
+route = "/app/Demo Customer"
+
+[[workspace]]
+icon = "document"
+label = "Invoices"
+route = "/app/Demo Invoice"
+
+[[workspace]]
+display = "sidebar"
+icon = "settings"
+label = "Kitchen sink"
+route = "/app/Demo Kitchen Sink"
+
+[[workspace]]
+display = "icons"
+icon = "bolt"
+label = "New customer"
+route = "/app/Demo Customer/new"
+
+[[dashboard]]
+doctype = "Demo Customer"
+label = "Customers"
+type = "number"
+
+[[dashboard]]
+chart_type = "bar"
+direction = "horizontal"
+doctype = "Demo Invoice"
+field = "status"
+label = "Invoices by status (bar)"
+span = 2
+type = "chart"
+
+[[dashboard]]
+chart_type = "bar"
+direction = "vertical"
+doctype = "Demo Customer"
+field = "status"
+label = "Customers by status (columns)"
+span = 2
+type = "chart"
+
+[[dashboard]]
+chart_type = "line"
+doctype = "Demo Invoice"
+field = "status"
+label = "Invoices by status (line)"
+span = 2
+type = "chart"
+
+[[dashboard]]
+chart_type = "donut"
+doctype = "Demo Customer"
+field = "status"
+label = "Customers by status (donut)"
+span = 2
+type = "chart"
+
+# An app page: a bundle exporting mount(el, { navigate }). A data: module
+# keeps the fixture self-contained.
+[[pages]]
+bundle = "data:text/javascript,export function mount(el){el.innerHTML='<p data-testid=demo-page>Hello from the demo page</p>';return()=>{el.innerHTML='';};}"
+component = "mount"
+label = "Demo page"
+route = "/app/demo-hello"

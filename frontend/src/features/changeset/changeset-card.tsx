@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
-import { AlertTriangle, CheckCircle2, ExternalLink, FlaskConical, Pencil, RotateCcw, ThumbsDown, ThumbsUp, Upload, XCircle } from "lucide-react";
+import { AlertTriangle, CheckCircle2, ExternalLink, FlaskConical, Lock, Pencil, RotateCcw, ThumbsDown, ThumbsUp, Upload, XCircle } from "lucide-react";
 import { toast } from "sonner";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
@@ -16,6 +16,7 @@ import { errorMessage } from "@/lib/api/client";
 import { appKeys, metaKeys } from "@/lib/api/keys";
 import { cn } from "@/lib/utils";
 import { isSystemManager, useSession } from "@/stores/session";
+import { lockNotices } from "./locks";
 import { useUi } from "@/stores/ui";
 
 const STATUS_STYLE: Record<ChangesetView["status"], string> = {
@@ -121,6 +122,20 @@ export function ChangesetCard({ name, compact = false }: { name: string; compact
             </Badge>
           )}
         </div>
+
+        {(cs.status === "Draft" || cs.status === "Approved") && lockNotices(cs.diff).length > 0 && (
+          <Alert data-testid="changeset-locks">
+            <Lock className="size-4" />
+            <AlertDescription>
+              <ul className="space-y-0.5">
+                {lockNotices(cs.diff).map((line) => (
+                  <li key={line}>{line}.</li>
+                ))}
+              </ul>
+              <span className="text-xs">Apply it when the site is quiet.</span>
+            </AlertDescription>
+          </Alert>
+        )}
 
         <Tabs defaultValue="diff">
           <TabsList>

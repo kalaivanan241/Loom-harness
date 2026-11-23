@@ -1,0 +1,49 @@
+{
+  "name": "Demo Kitchen Sink",
+  "module": "Demo",
+  "naming_rule": "hash",
+  "is_submittable": true,
+  "title_field": "title",
+  "fields": [
+    { "fieldname": "title", "fieldtype": "Data", "label": "Title", "reqd": true, "in_list_view": true },
+    { "fieldname": "priority", "fieldtype": "Select", "label": "Priority", "options": "Low\nHigh", "default": "Low", "in_list_view": true },
+    { "fieldname": "is_urgent", "fieldtype": "Check", "label": "Urgent" },
+    { "fieldname": "urgent_reason", "fieldtype": "Data", "label": "Urgent reason", "depends_on": "is_urgent" },
+    { "fieldname": "cb_1", "fieldtype": "ColumnBreak" },
+    { "fieldname": "customer", "fieldtype": "Link", "label": "Customer", "options": "Demo Customer" },
+    { "fieldname": "customer_email", "fieldtype": "Data", "label": "Customer email", "fetch_from": "customer.email", "read_only": true },
+    { "fieldname": "notes", "fieldtype": "SmallText", "label": "Notes", "read_only_depends_on": "priority == 'High'" },
+    { "fieldname": "code_once", "fieldtype": "Data", "label": "Code (set once)", "set_only_once": true },
+    { "fieldname": "internal_note", "fieldtype": "Data", "label": "Internal note", "permlevel": 1 },
+    { "fieldname": "status_note", "fieldtype": "Data", "label": "Status note", "allow_on_submit": true },
+
+    { "fieldname": "sb_numbers", "fieldtype": "SectionBreak", "label": "Numbers" },
+    { "fieldname": "qty", "fieldtype": "Int", "label": "Quantity" },
+    { "fieldname": "ratio", "fieldtype": "Float", "label": "Ratio" },
+    { "fieldname": "discount", "fieldtype": "Percent", "label": "Discount" },
+    { "fieldname": "amount", "fieldtype": "Currency", "label": "Amount" },
+
+    { "fieldname": "sb_more", "fieldtype": "SectionBreak", "label": "More", "collapsible": true },
+    { "fieldname": "description", "fieldtype": "Text", "label": "Description" },
+    { "fieldname": "snippet", "fieldtype": "Code", "label": "Snippet" },
+    { "fieldname": "settings_json", "fieldtype": "JSON", "label": "Settings" },
+
+    { "fieldname": "tab_when", "fieldtype": "TabBreak", "label": "When and where" },
+    { "fieldname": "due_date", "fieldtype": "Date", "label": "Due date" },
+    { "fieldname": "starts_at", "fieldtype": "Datetime", "label": "Starts at" },
+    { "fieldname": "alarm", "fieldtype": "Time", "label": "Alarm" },
+    { "fieldname": "colour", "fieldtype": "Color", "label": "Colour" },
+    { "fieldname": "secret_word", "fieldtype": "Password", "label": "Secret word" },
+    { "fieldname": "attachment", "fieldtype": "Attach", "label": "Attachment" },
+    { "fieldname": "picture", "fieldtype": "AttachImage", "label": "Picture" },
+    { "fieldname": "ref_doctype", "fieldtype": "Data", "label": "Reference type" },
+    { "fieldname": "ref_name", "fieldtype": "DynamicLink", "label": "Reference", "options": "ref_doctype" }
+  ],
+  "permissions": [
+    { "role": "System Manager", "permlevel": 0, "read": true, "write": true, "create": true, "delete": true, "submit": true, "cancel": true, "amend": true },
+    { "role": "System Manager", "permlevel": 1, "read": true, "write": true },
+    { "role": "Demo Clerk", "permlevel": 0, "read": true, "write": true, "create": true },
+    { "role": "Demo Clerk", "permlevel": 1, "read": true },
+    { "role": "Demo Viewer", "permlevel": 0, "read": true }
+  ]
+}

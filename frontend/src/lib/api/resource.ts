@@ -84,10 +84,10 @@ export const api = {
       })
     ).data,
 
-  count: async (doctype: string, filters?: Filter[] | Record<string, unknown>) =>
+  count: async (doctype: string, filters?: Filter[] | Record<string, unknown>, search?: string) =>
     (
       await request<{ data: { value: string } }>(`/api/aggregate/${enc(doctype)}`, {
-        query: { filters: filters ? JSON.stringify(filters) : undefined },
+        query: { filters: filters ? JSON.stringify(filters) : undefined, search },
       })
     ).data,
 

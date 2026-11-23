@@ -20,6 +20,10 @@ use crate::error::LoomResult;
 /// it and refuses if it differs.
 pub const DATA_REVIEW: &str = "Existing data";
 
+/// Starts the review lines naming the tables a changeset locks while it
+/// applies; the desk shows them as a notice on the changeset.
+pub const LOCKS_REVIEW: &str = "While this applies";
+
 /// What a changeset's plugin operations will do.
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct PluginPlan {

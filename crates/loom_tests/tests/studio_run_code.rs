@@ -1,8 +1,6 @@
 //! P3.2: Studio's run_code runs a snippet as the loaded plugin, through the
 //! same permission checks: it can do only what the plugin could.
 
-use std::path::Path;
-
 use loom_core::doctype::meta::Meta;
 use loom_plugin::studio::{workspace, OpenOptions, Studio, StudioConfig};
 use loom_tests::*;
@@ -36,11 +34,8 @@ export default definePlugin({ setup() {} });
 "#;
 
 async fn loaded() -> Option<(TestDb, Studio, String)> {
-    if !Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../../packages/plugin-builder/node_modules/esbuild")
-        .exists()
-    {
-        eprintln!("Skipping: run npm ci in packages/plugin-builder");
+    if !builder_installed() {
+        skip("run npm ci in packages/plugin-builder");
         return None;
     }
     let (db, registry) = TestDb::with_doctypes(metas()).await;

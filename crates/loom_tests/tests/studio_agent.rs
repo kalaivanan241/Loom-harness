@@ -1,7 +1,6 @@
 //! P3.3: the Studio agent gets Studio's tools and no others, and never sees
 //! a secret's value, not even the session's fake one.
 
-use std::path::Path;
 use std::sync::Arc;
 
 use loom_api::assistant::agent::AgentEvent;
@@ -106,13 +105,7 @@ fn transcript() -> Vec<LlmResponse> {
 #[tokio::test]
 async fn the_agent_never_sees_a_secret_and_has_only_studios_tools() {
     skip_without_db!();
-    if !Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../../packages/plugin-builder/node_modules/esbuild")
-        .exists()
-    {
-        eprintln!("Skipping: run npm ci in packages/plugin-builder");
-        return;
-    }
+    skip_without_builder!();
     let (db, registry) = TestDb::with_doctypes(metas()).await;
     let studio = Arc::new(Studio::new(
         db.pool.clone(),

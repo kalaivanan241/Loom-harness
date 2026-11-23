@@ -361,6 +361,13 @@ async fn apply_refuses_when_the_sites_data_changed_since_review() {
     let v2 = json!([{ "fieldname": "title", "fieldtype": "Data" }, { "fieldname": "dimensions", "fieldtype": "Data" }]);
     let (up, diff) = approved(pkg("1.1.0", v2.clone(), false), true).await;
     assert!(diff.contains("Existing data: nothing to move"), "{diff}");
+    // The review names the table it locks, for the changeset page.
+    assert!(
+        diff.contains(
+            "While this applies, reads and writes to UR Thing wait: their columns change"
+        ),
+        "{diff}"
+    );
     // …then a row arrives before it's applied: refused, and nothing changed.
     controller::insert(
         &admin,

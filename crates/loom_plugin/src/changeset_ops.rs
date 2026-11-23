@@ -358,6 +358,21 @@ impl PluginOps for PluginChangesetOps {
                             format!("to move, by its migrations: {}", changes.join("; "))
                         }
                     ));
+                    // The tables it locks, so the reviewer can pick a quiet time.
+                    let (locked, paused) = crate::upgrade::locks(&installed_metas, &pkg.doctypes);
+                    let marker = loom_core::changeset::plugins::LOCKS_REVIEW;
+                    if !locked.is_empty() {
+                        plan.review.push(format!(
+                            "  {marker}, reads and writes to {} wait: their columns change",
+                            locked.join(", ")
+                        ));
+                    }
+                    if !paused.is_empty() {
+                        plan.review.push(format!(
+                            "  {marker}, writes to {} are paused while existing data is checked; reads go on",
+                            paused.join(", ")
+                        ));
+                    }
                     describe_dependencies(m, &rows, &mut plan.review);
                     describe_permissions(
                         Some(&old.manifest.permissions),

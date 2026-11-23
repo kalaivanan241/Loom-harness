@@ -2,7 +2,6 @@
 //! changeset with the permission diff, its own test run and a week's dry
 //! run, which installs the plugin when approved.
 
-use std::path::Path;
 use std::sync::Arc;
 
 use loom_core::changeset::{self, ChangesetOp, Status};
@@ -98,13 +97,7 @@ it("emails about overdue invoices each morning", async (t) => {
 #[tokio::test]
 async fn a_tested_covered_plugin_is_proposed_with_its_reports_and_installs_when_approved() {
     skip_without_db!();
-    if !Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../../packages/plugin-builder/node_modules/esbuild")
-        .exists()
-    {
-        eprintln!("Skipping: run npm ci in packages/plugin-builder");
-        return;
-    }
+    skip_without_builder!();
     loom_plugin::register_changeset_ops();
     let (db, registry) = TestDb::with_doctypes(metas()).await;
     let admin = system_ctx(&db.pool, registry.clone());

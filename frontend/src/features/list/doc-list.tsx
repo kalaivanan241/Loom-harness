@@ -141,7 +141,8 @@ function DocListInner({ doctype, meta, search, onSearchChange }: DocListProps & 
     search: search.q,
   };
   const list = useQuery(listQuery(doctype, params));
-  const count = useCount(doctype, filters.length ? filters : undefined);
+  // Counted with the search too, so the total and the pages match the rows.
+  const count = useCount(doctype, filters.length ? filters : undefined, search.q);
   const total = count.data ? Number(count.data.value) : undefined;
   const pages = total !== undefined ? Math.max(1, Math.ceil(total / size)) : undefined;
   const rows = list.data ?? [];

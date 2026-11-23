@@ -136,50 +136,17 @@ pub struct ListArgs<'a> {
     pub search: Option<&'a str>,
 }
 
-/// Fetch a list of documents with optional filters, fields, ordering, pagination, and search.
-pub async fn get_list(
-    conn: &mut PgConnection,
+/// The WHERE clause for a list's search box: `term` in the id, the title
+/// field, the search fields (or, without those, the text-like fields).
+/// Binds its pattern onto `bind_values`.
+fn search_clause(
     meta: &Meta,
-    args: &ListArgs<'_>,
-) -> LoomResult<Vec<Value>> {
-    let ListArgs {
-        filters,
-        fields,
-        order_by,
-        limit,
-        offset,
-        search: search_text,
-    } = *args;
-    let table = meta.table_name();
-
-    let select_cols = match fields {
-        Some(f) if !f.is_empty() => {
-            let mut cols = Vec::with_capacity(f.len());
-            for name in f {
-                check_column(meta, name)?;
-                cols.push(quote_ident(name));
-            }
-            cols.join(", ")
-        }
-        _ => "*".to_string(),
-    };
-
-    let mut sql = format!(
-        "SELECT {} FROM (SELECT {} FROM {}",
-        row_json_sql(meta, "t", fields),
-        select_cols,
-        quote_ident(&table)
-    );
-    let mut bind_values: Vec<Option<String>> = Vec::new();
-    let mut where_clauses: Vec<String> = Vec::new();
-
-    if let Some(filters) = filters {
-        parse_filters_into(filters, meta, &mut bind_values, &mut where_clauses)?;
-    }
-
-    // Full-text search on name, title_field, search_fields, and text-like fields
-    if let Some(term) = search_text {
-        if !term.is_empty() {
+    search_text: Option<&str>,
+    bind_values: &mut Vec<Option<String>>,
+) -> Option<String> {
+    let term = search_text.filter(|t| !t.is_empty())?;
+    {
+        {
             let pattern = format!("%{}%", term);
             bind_values.push(Some(pattern));
             let param_idx = bind_values.len();
@@ -223,8 +190,58 @@ pub async fn get_list(
                 .filter(|col| crate::ident::is_column(meta, col))
                 .map(|col| format!("{}::TEXT ILIKE ${}", quote_ident(col), param_idx))
                 .collect();
-            where_clauses.push(format!("({})", search_parts.join(" OR ")));
+            if search_parts.is_empty() {
+                return None;
+            }
+            Some(format!("({})", search_parts.join(" OR ")))
         }
+    }
+}
+
+/// Fetch a list of documents with optional filters, fields, ordering, pagination, and search.
+pub async fn get_list(
+    conn: &mut PgConnection,
+    meta: &Meta,
+    args: &ListArgs<'_>,
+) -> LoomResult<Vec<Value>> {
+    let ListArgs {
+        filters,
+        fields,
+        order_by,
+        limit,
+        offset,
+        search: search_text,
+    } = *args;
+    let table = meta.table_name();
+
+    let select_cols = match fields {
+        Some(f) if !f.is_empty() => {
+            let mut cols = Vec::with_capacity(f.len());
+            for name in f {
+                check_column(meta, name)?;
+                cols.push(quote_ident(name));
+            }
+            cols.join(", ")
+        }
+        _ => "*".to_string(),
+    };
+
+    let mut sql = format!(
+        "SELECT {} FROM (SELECT {} FROM {}",
+        row_json_sql(meta, "t", fields),
+        select_cols,
+        quote_ident(&table)
+    );
+    let mut bind_values: Vec<Option<String>> = Vec::new();
+    let mut where_clauses: Vec<String> = Vec::new();
+
+    if let Some(filters) = filters {
+        parse_filters_into(filters, meta, &mut bind_values, &mut where_clauses)?;
+    }
+
+    // Full-text search on name, title_field, search_fields, and text-like fields
+    if let Some(clause) = search_clause(meta, search_text, &mut bind_values) {
+        where_clauses.push(clause);
     }
 
     if !where_clauses.is_empty() {
@@ -390,6 +407,7 @@ pub async fn aggregate(
     conn: &mut PgConnection,
     meta: &Meta,
     filters: Option<&Value>,
+    search: Option<&str>,
     group_by: Option<&str>,
     agg: Aggregate,
     field: Option<&str>,
@@ -418,12 +436,16 @@ pub async fn aggregate(
     };
     let mut where_sql = String::new();
     let mut bind_values: Vec<Option<String>> = Vec::new();
+    let mut where_clauses = Vec::new();
     if let Some(filters) = filters {
-        let mut where_clauses = Vec::new();
         parse_filters_into(filters, meta, &mut bind_values, &mut where_clauses)?;
-        if !where_clauses.is_empty() {
-            where_sql = format!(" WHERE {}", where_clauses.join(" AND "));
-        }
+    }
+    // The same search a list makes, so its count matches.
+    if let Some(clause) = search_clause(meta, search, &mut bind_values) {
+        where_clauses.push(clause);
+    }
+    if !where_clauses.is_empty() {
+        where_sql = format!(" WHERE {}", where_clauses.join(" AND "));
     }
     let table = quote_ident(&meta.table_name());
     let sql = match group_by {

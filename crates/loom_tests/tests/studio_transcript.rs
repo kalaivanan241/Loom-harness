@@ -236,13 +236,7 @@ impl Site {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn overdue_invoices_from_a_prompt() {
     skip_without_db!();
-    if !repo()
-        .join("packages/plugin-builder/node_modules/esbuild")
-        .exists()
-    {
-        eprintln!("Skipping: run npm ci in packages/plugin-builder");
-        return;
-    }
+    skip_without_builder!();
     let s = site().await;
     let (status, opened) = s
         .call(

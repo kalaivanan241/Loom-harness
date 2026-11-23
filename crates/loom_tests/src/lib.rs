@@ -18,10 +18,56 @@ use loom_core::doctype::DocTypeRegistry;
 macro_rules! skip_without_db {
     () => {
         if std::env::var("TEST_DATABASE_URL").is_err() {
-            eprintln!("Skipping: TEST_DATABASE_URL not set");
+            $crate::skip("TEST_DATABASE_URL not set");
             return;
         }
     };
+}
+
+/// Skip a test that needs the plugin builder's npm dependencies when they
+/// aren't installed.
+#[macro_export]
+macro_rules! skip_without_builder {
+    () => {
+        if !$crate::builder_installed() {
+            $crate::skip("run npm ci in packages/plugin-builder");
+            return;
+        }
+    };
+}
+
+/// Skip a test that needs unprivileged user namespaces (the build sandbox)
+/// when the host has them off.
+#[macro_export]
+macro_rules! skip_without_namespaces {
+    () => {
+        if !loom_plugin::studio::build::namespace_available() {
+            $crate::skip("no unprivileged user namespaces here");
+            return;
+        }
+    };
+}
+
+/// Whether skipping is a failure: `LOOM_NO_SKIPS=1` (CI sets it) turns
+/// every skip above into a panic, so a missing database, builder or
+/// sandbox can't pass unnoticed.
+pub fn no_skips() -> bool {
+    std::env::var("LOOM_NO_SKIPS").is_ok_and(|v| !v.is_empty() && v != "0")
+}
+
+/// Report a skip, or fail when skips aren't allowed.
+pub fn skip(why: &str) {
+    if no_skips() {
+        panic!("this test would be skipped ({why}), and LOOM_NO_SKIPS is set");
+    }
+    eprintln!("Skipping: {why}");
+}
+
+/// Whether the plugin builder's npm dependencies are installed.
+pub fn builder_installed() -> bool {
+    std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../packages/plugin-builder/node_modules/esbuild")
+        .exists()
 }
 
 /// Create an isolated test database and return a pool connected to it.

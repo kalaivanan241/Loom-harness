@@ -450,6 +450,8 @@ pub async fn cancel_doc(
 #[derive(Debug, Deserialize)]
 pub struct AggregateParams {
     pub filters: Option<String>,
+    /// The list's search box: counted the way the list searches.
+    pub search: Option<String>,
     pub group_by: Option<String>,
     /// `count` (default) or `sum`
     pub aggregate: Option<String>,
@@ -498,6 +500,7 @@ pub async fn aggregate(
         &ctx,
         &meta,
         filters.as_ref(),
+        params.search.as_deref(),
         params.group_by.as_deref(),
         agg,
         params.field.as_deref(),

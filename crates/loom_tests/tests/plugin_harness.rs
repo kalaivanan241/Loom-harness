@@ -163,13 +163,7 @@ async fn a_plugin_that_fails_to_load_is_reported() {
 async fn the_templates_tests_pass() {
     skip_without_db!();
     let packages = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../packages");
-    if !packages
-        .join("plugin-builder/node_modules/esbuild")
-        .exists()
-    {
-        eprintln!("Skipping: run npm ci in packages/plugin-builder");
-        return;
-    }
+    skip_without_builder!();
     let db = TestDb::migrated().await;
     // First-party plugins, as they are.
     for entry in std::fs::read_dir(packages.join("../plugins"))
