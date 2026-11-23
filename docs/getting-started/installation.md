@@ -2,14 +2,14 @@
 
 ## Prerequisites
 
-- **Rust** 1.75+ (only for building the framework itself)
+- **Rust** 1.87+ (only for building the framework itself)
 - **PostgreSQL** 14+
-- **Node.js** 18+ (for building the frontend)
+- **Node.js** 22 (for the desk and the plugin builder)
 
 ## Build from Source
 
 ```bash
-git clone https://github.com/anthropics/loom.git
+git clone git@github.com:kalaivanan241/Loom-harness.git loom
 cd loom
 
 # Build the CLI
