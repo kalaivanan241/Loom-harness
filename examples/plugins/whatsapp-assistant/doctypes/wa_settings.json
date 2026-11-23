@@ -1,0 +1,19 @@
+{
+  "name": "WA Settings",
+  "module": "WhatsApp Assistant",
+  "naming_rule": "hash",
+  "is_single": true,
+  "fields": [
+    { "fieldname": "phone_number_id", "fieldtype": "Data", "label": "Business number ID", "description": "From Meta's WhatsApp Manager. Replies go from the number a message came to; this is for messages the site starts." },
+    { "fieldname": "graph_version", "fieldtype": "Data", "label": "Graph API version", "default": "v21.0" },
+    { "fieldname": "bot_enabled", "fieldtype": "Check", "label": "Answer with the AI assistant", "default": "1" },
+    { "fieldname": "business_name", "fieldtype": "Data", "label": "Business name", "description": "How the assistant introduces the business." },
+    { "fieldname": "bot_instructions", "fieldtype": "Text", "label": "Extra instructions for the assistant", "description": "Opening hours, return policy and so on. It can't widen what the assistant can see." },
+    { "fieldname": "max_bot_replies_per_hour", "fieldtype": "Int", "label": "Most assistant replies per conversation per hour", "default": "10" },
+    { "fieldname": "max_reply_tokens", "fieldtype": "Int", "label": "Most tokens per assistant reply", "default": "1000" },
+    { "fieldname": "staff_role", "fieldtype": "Data", "label": "Role told when a conversation is handed over", "default": "WhatsApp Agent" }
+  ],
+  "permissions": [
+    { "role": "System Manager", "read": true, "write": true }
+  ]
+}

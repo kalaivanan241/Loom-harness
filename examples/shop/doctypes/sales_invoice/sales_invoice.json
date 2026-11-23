@@ -1,0 +1,16 @@
+{
+  "name": "Sales Invoice",
+  "module": "Shop",
+  "naming_rule": "series",
+  "autoname": "SINV-#####",
+  "fields": [
+    { "fieldname": "customer", "fieldtype": "Link", "label": "Customer", "options": "Customer", "reqd": true, "in_list_view": true, "in_standard_filter": true },
+    { "fieldname": "sales_order", "fieldtype": "Link", "label": "Sales Order", "options": "Sales Order" },
+    { "fieldname": "posting_date", "fieldtype": "Date", "label": "Date", "in_list_view": true },
+    { "fieldname": "due_date", "fieldtype": "Date", "label": "Due Date" },
+    { "fieldname": "status", "fieldtype": "Select", "label": "Status", "options": "Unpaid\nPaid", "default": "Unpaid", "in_list_view": true },
+    { "fieldname": "grand_total", "fieldtype": "Currency", "label": "Grand Total", "in_list_view": true },
+    { "fieldname": "outstanding_amount", "fieldtype": "Currency", "label": "Outstanding" }
+  ],
+  "permissions": [{ "role": "System Manager", "read": true, "write": true, "create": true, "delete": true, "submit": true, "cancel": true, "amend": true }, { "role": "Sales User", "read": true, "write": true, "create": true }]
+}

@@ -3,6 +3,38 @@
 All changes on top of upstream Loom (`08d59c2`, AGPL-3.0, by Shridar
 Patil). Newest phase first.
 
+## Plugins P4 — the reference plugin
+
+- **WhatsApp Assistant** (`examples/plugins/whatsapp-assistant`), built
+  through Plugin Studio from the brief's prompt. The recorded session is
+  `crates/loom_tests/fixtures/studio_whatsapp_transcript.json`, from
+  `scripts/studio-whatsapp-transcript.py`; `studio_whatsapp.rs` checks it
+  writes exactly the example's files, recovers from a build error, tests,
+  proposes, installs and disables cleanly.
+  - Meta's webhook is verified, and the HMAC is checked over the raw body.
+  - Messages are stored idempotently and processed in a queue job.
+  - Conversations are linked to customers by phone number, with the
+    24-hour window and bot/human/closed modes.
+  - The assistant's tools are scoped to the conversation's customer, under
+    reply and token limits.
+  - There's an Inbox page with live updates, a customer-form sidebar for
+    trusted installs, and the `messaging.whatsapp@1` service.
+  - Its tests cover signatures, duplicates, the window, handover and a
+    prompt-injection attempt; `whatsapp.spec.ts` covers the Inbox and the
+    sidebar in Chromium.
+- **`examples/shop`**: customers, items, sales orders and invoices, the site
+  the assistant answers about. The e2e site installs it.
+- **`examples/plugins/anthropic-provider`**: `llm.provider.anthropic`, so a
+  site has a model for `ctx.llm`.
+- Plugin SDK and harness:
+  - `t.mockLlm` and `t.llmRequests` script the model in plugin tests, and
+    `t.hmacSha256` signs test webhooks.
+  - Settings are typed from the plugin's settings DocType.
+  - `NewDoc` and the new `DocChanges` take child rows without the system
+    fields.
+  - A route that lets a host `PermissionDenied`, `NotFound` or
+    `ValidationError` through answers 403, 404 or 400 instead of 500.
+
 ## Creating users and roles in the desk
 
 - Creating a User in the desk failed ("DocType 'User' requires a name to

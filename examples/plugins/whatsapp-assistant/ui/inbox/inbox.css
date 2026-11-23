@@ -1,0 +1,38 @@
+/* The desk's theme variables (--background, --primary, …) are applied by connect(). */
+* { box-sizing: border-box; }
+body { margin: 0; font: 14px/1.45 var(--brand-font, system-ui, sans-serif); background: var(--background); color: var(--foreground); }
+.inbox { display: grid; grid-template-columns: minmax(220px, 320px) 1fr; height: 100vh; }
+.list { border-right: 1px solid var(--border); display: flex; flex-direction: column; min-height: 0; }
+.list-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 12px; border-bottom: 1px solid var(--border); }
+h1 { font-size: 16px; margin: 0; }
+select, input, textarea, button { font: inherit; color: inherit; }
+select, input, textarea { background: var(--background); border: 1px solid var(--input, var(--border)); border-radius: calc(var(--radius, 8px) - 2px); padding: 6px 8px; }
+ul { list-style: none; margin: 0; padding: 0; overflow-y: auto; }
+#conversations button { display: grid; gap: 2px; width: 100%; text-align: left; padding: 10px 12px; border: 0; border-bottom: 1px solid var(--border); background: none; cursor: pointer; }
+#conversations button:hover, #conversations button[aria-current="true"] { background: var(--muted); }
+.name { font-weight: 600; display: flex; justify-content: space-between; gap: 8px; }
+.preview { color: var(--muted-foreground); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.badge { font-size: 11px; font-weight: 500; padding: 1px 6px; border-radius: 999px; background: var(--secondary, var(--muted)); color: var(--secondary-foreground, var(--foreground)); white-space: nowrap; }
+.badge.human { background: var(--primary); color: var(--primary-foreground); }
+.badge.warn { background: var(--destructive, #b91c1c); color: #fff; }
+.thread { display: flex; flex-direction: column; min-height: 0; }
+.empty { margin: auto; color: var(--muted-foreground); }
+.thread-head { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 10px 14px; border-bottom: 1px solid var(--border); }
+.thread-head .who { font-weight: 600; margin-right: auto; }
+.link { background: none; border: 0; padding: 0; color: var(--primary); cursor: pointer; text-decoration: underline; }
+.actions { display: flex; gap: 6px; }
+button.act { border: 1px solid var(--border); background: var(--background); border-radius: calc(var(--radius, 8px) - 2px); padding: 5px 10px; cursor: pointer; }
+button.primary { background: var(--primary); color: var(--primary-foreground); border-color: var(--primary); }
+button:disabled { opacity: .5; cursor: default; }
+button:focus-visible, select:focus-visible, textarea:focus-visible, input:focus-visible { outline: 2px solid var(--ring, var(--primary)); outline-offset: 1px; }
+.messages { flex: 1; overflow-y: auto; padding: 14px; display: flex; flex-direction: column; gap: 8px; }
+.msg { max-width: 72%; padding: 7px 10px; border-radius: var(--radius, 8px); background: var(--muted); white-space: pre-wrap; overflow-wrap: anywhere; }
+.msg.out { align-self: flex-end; background: var(--primary); color: var(--primary-foreground); }
+.msg.system { align-self: center; background: none; color: var(--muted-foreground); font-size: 12px; }
+.msg .meta { display: block; font-size: 11px; opacity: .75; margin-top: 2px; }
+.msg.failed { outline: 2px solid var(--destructive, #b91c1c); }
+.composer { border-top: 1px solid var(--border); padding: 10px 14px; display: grid; gap: 6px; }
+.composer .row { display: flex; gap: 8px; }
+.composer textarea { flex: 1; resize: vertical; min-height: 40px; }
+.notice { color: var(--muted-foreground); font-size: 13px; }
+@media (max-width: 640px) { .inbox { grid-template-columns: 1fr; } .list { max-height: 40vh; } }

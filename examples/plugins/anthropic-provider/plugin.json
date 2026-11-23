@@ -1,0 +1,12 @@
+{
+  "name": "anthropic-provider",
+  "version": "1.0.0",
+  "title": "Anthropic",
+  "description": "Provides the site's language model to plugins (ctx.llm) through Anthropic's Messages API.",
+  "loom_api": "^1.0",
+  "namespace": "anthropic",
+  "requires": ["http@1", "secrets@1"],
+  "provides": [{ "key": "llm.provider.anthropic", "version": "1.0.0" }],
+  "permissions": ["http:api.anthropic.com", "secret:anthropic_api_key"],
+  "settings": "doctypes/anthropic_settings.json"
+}

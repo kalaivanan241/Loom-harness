@@ -1,0 +1,28 @@
+{
+  "name": "WA Conversation",
+  "module": "WhatsApp Assistant",
+  "naming_rule": "hash",
+  "title_field": "contact_name",
+  "search_fields": ["contact_name", "phone"],
+  "sort_field": "last_message_at",
+  "sort_order": "desc",
+  "fields": [
+    { "fieldname": "phone", "fieldtype": "Data", "label": "WhatsApp number", "reqd": true, "unique": true, "in_list_view": true },
+    { "fieldname": "contact_name", "fieldtype": "Data", "label": "Name", "in_list_view": true },
+    { "fieldname": "customer", "fieldtype": "Link", "label": "Customer", "options": "Customer", "in_list_view": true },
+    { "fieldname": "mode", "fieldtype": "Select", "label": "Mode", "options": "bot\nhuman\nclosed", "default": "bot", "in_list_view": true, "in_standard_filter": true },
+    { "fieldname": "assigned_to", "fieldtype": "Data", "label": "Assigned to" },
+    { "fieldname": "cb_1", "fieldtype": "ColumnBreak" },
+    { "fieldname": "phone_number_id", "fieldtype": "Data", "label": "Business number ID", "read_only": true },
+    { "fieldname": "last_inbound_at", "fieldtype": "Datetime", "label": "Last message from customer", "read_only": true },
+    { "fieldname": "window_expires_at", "fieldtype": "Datetime", "label": "Service window ends", "read_only": true },
+    { "fieldname": "needs_template", "fieldtype": "Check", "label": "Needs a template message", "read_only": true, "in_standard_filter": true },
+    { "fieldname": "last_message_at", "fieldtype": "Datetime", "label": "Last message", "read_only": true },
+    { "fieldname": "last_message", "fieldtype": "Data", "label": "Last message text", "read_only": true },
+    { "fieldname": "handoff_reason", "fieldtype": "Data", "label": "Why it was handed to a person", "read_only": true }
+  ],
+  "permissions": [
+    { "role": "System Manager", "read": true, "write": true, "create": true, "delete": true },
+    { "role": "WhatsApp Agent", "read": true, "write": true }
+  ]
+}
