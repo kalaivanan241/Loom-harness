@@ -18,6 +18,7 @@ import {
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";
+import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { PageHeader } from "@/components/shell/page-header";
@@ -548,6 +549,37 @@ function DocFormInner({ doctype, name, meta, childMetas, initial, newer, onReloa
               {initial.modified ? <span>Modified {String(initial.modified).slice(0, 19)}</span> : null}
               {initial.amended_from ? <span>Amended from {String(initial.amended_from)}</span> : null}
             </div>
+          )}
+
+          {isNew && meta.naming_rule === "prompt" && (
+            // Named by whoever creates it: ask for the name.
+            <form.Field
+              name="id"
+              validators={{ onSubmit: ({ value }) => (String(value ?? "").trim() ? undefined : `${doctype} name is required`) }}
+            >
+              {(fieldApi) => {
+                const error = fieldApi.state.meta.errors.filter(Boolean).map(String)[0];
+                return (
+                  <div className="max-w-md space-y-1.5" data-field="id">
+                    <Label htmlFor="f-id">
+                      {doctype} name<span className="text-destructive">*</span>
+                    </Label>
+                    <Input
+                      id="f-id"
+                      value={String(fieldApi.state.value ?? "")}
+                      onChange={(e) => fieldApi.handleChange(e.target.value)}
+                      onBlur={fieldApi.handleBlur}
+                      aria-invalid={error ? true : undefined}
+                    />
+                    {error ? (
+                      <p className="text-xs text-destructive">{error}</p>
+                    ) : (
+                      <p className="text-xs text-muted-foreground">Its name for good: it can't be changed later.</p>
+                    )}
+                  </div>
+                );
+              }}
+            </form.Field>
           )}
 
           {tabs.length > 1 ? (

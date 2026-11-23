@@ -1,0 +1,11 @@
+{
+  "name": "Demo Tag",
+  "module": "Demo",
+  "naming_rule": "prompt",
+  "fields": [
+    { "fieldname": "colour", "fieldtype": "Color", "label": "Colour", "in_list_view": true }
+  ],
+  "permissions": [
+    { "role": "System Manager", "read": true, "write": true, "create": true, "delete": true }
+  ]
+}

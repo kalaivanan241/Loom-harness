@@ -1,7 +1,8 @@
 {
   "name": "Role",
   "module": "Core",
-  "naming_rule": "prompt",
+  "naming_rule": "by_fieldname",
+  "autoname": "role_name",
   "sort_field": "creation",
   "sort_order": "asc",
   "fields": [
