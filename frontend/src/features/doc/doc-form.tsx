@@ -36,6 +36,7 @@ import { cn } from "@/lib/utils";
 import { useSession } from "@/stores/session";
 import { useUi } from "@/stores/ui";
 import { ActivityTimeline } from "./activity-timeline";
+import { WorkflowActions, WorkflowStateBadge, useWorkflowStatus } from "./workflow-actions";
 import { findFieldType, PluginMount, PluginSlot, usePluginUi } from "@/features/plugins/trusted";
 import { ChildTableGrid } from "./child-table-grid";
 import { loadClientScript, runOnChange, type ClientScript } from "./client-script";
@@ -135,6 +136,9 @@ function DocFormInner({ doctype, name, meta, childMetas, initial }: InnerProps) 
 
   const docstatus = docstatusOf(initial);
   const readOnlyDoc = docstatus !== 0;
+  // Under an active workflow, its actions take the place of Submit and Cancel.
+  const hasWorkflow = Boolean(meta.workflow?.is_active);
+  const workflow = useWorkflowStatus(doctype, name, hasWorkflow && !isNew);
   const perms = meta.permissions;
   const rLevels = useMemo(() => readLevels(perms, roles, user), [perms, roles, user]);
   const wLevels = useMemo(() => writeLevels(perms, roles, user), [perms, roles, user]);
@@ -253,6 +257,7 @@ function DocFormInner({ doctype, name, meta, childMetas, initial }: InnerProps) 
   const visible = (f: DocFieldMeta, doc: Doc) =>
     !f.hidden && rLevels.has(f.permlevel) && (!f.depends_on || evaluateCondition(f.depends_on, doc));
   const fieldReadOnly = (f: DocFieldMeta, doc: Doc) =>
+    (f.fieldname === "workflow_state" && hasWorkflow) ||
     (readOnlyDoc && !(docstatus === 1 && f.allow_on_submit)) ||
     f.read_only ||
     !wLevels.has(f.permlevel) ||
@@ -361,8 +366,8 @@ function DocFormInner({ doctype, name, meta, childMetas, initial }: InnerProps) 
   };
 
   const tabs = useMemo(() => buildLayout(meta.fields), [meta.fields]);
-  const canSubmit = meta.is_submittable && !isNew && docstatus === 0 && !dirty && can(perms, roles, user, "submit");
-  const canCancel = meta.is_submittable && docstatus === 1 && can(perms, roles, user, "cancel");
+  const canSubmit = !hasWorkflow && meta.is_submittable && !isNew && docstatus === 0 && !dirty && can(perms, roles, user, "submit");
+  const canCancel = !hasWorkflow && meta.is_submittable && docstatus === 1 && can(perms, roles, user, "cancel");
   const canAmend = meta.is_submittable && docstatus === 2 && can(perms, roles, user, "amend");
   const canDelete = !isNew && docstatus !== 1 && can(perms, roles, user, "delete");
   const canSave = docstatus === 0 || (docstatus === 1 && meta.fields.some((f) => f.allow_on_submit));
@@ -408,7 +413,8 @@ function DocFormInner({ doctype, name, meta, childMetas, initial }: InnerProps) 
         breadcrumb={{ label: doctype, to: "/app/$doctype", params: { doctype } }}
         badge={
           <>
-            {meta.is_submittable && !isNew && (
+            {hasWorkflow && !isNew && workflow.data && <WorkflowStateBadge state={workflow.data.state} docstatus={docstatus} />}
+            {!hasWorkflow && meta.is_submittable && !isNew && (
               <Badge variant="secondary" className={STATUS[docstatus].className} data-testid="docstatus">
                 {STATUS[docstatus].label}
               </Badge>
@@ -438,6 +444,15 @@ function DocFormInner({ doctype, name, meta, childMetas, initial }: InnerProps) 
               <Button type="button" size="sm" onClick={() => void runAction("amend")} disabled={busy}>
                 <Copy className="size-4" /> Amend
               </Button>
+            )}
+            {hasWorkflow && !isNew && workflow.data && (
+              <WorkflowActions
+                doctype={doctype}
+                name={name}
+                docstatus={docstatus}
+                transitions={workflow.data.transitions}
+                disabledReason={dirty ? "Save your changes first" : busy ? "Busy" : undefined}
+              />
             )}
             {canSubmit && (
               <Button type="button" size="sm" onClick={() => setConfirm("submit")} disabled={busy}>

@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { CheckCircle2, MessageSquare, Pencil, Plus, Trash2, XCircle, Copy } from "lucide-react";
+import { ArrowRightLeft, CheckCircle2, MessageSquare, Pencil, Plus, Trash2, XCircle, Copy } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
 import { errorMessage } from "@/lib/api/client";
@@ -18,10 +18,29 @@ const ICONS: Record<string, { icon: typeof Plus; className: string }> = {
   Amended: { icon: Copy, className: "text-violet-600" },
   Deleted: { icon: Trash2, className: "text-red-600" },
   Commented: { icon: MessageSquare, className: "text-muted-foreground" },
+  Workflow: { icon: ArrowRightLeft, className: "text-amber-600" },
 };
+
+/** "approved", "sent for review": a workflow entry's verb. */
+function verb(entry: ActivityEntry): string {
+  if (entry.action === "Workflow" && typeof entry.data.action === "string") return entry.data.action.toLowerCase();
+  return entry.action.toLowerCase();
+}
 
 function describe(entry: ActivityEntry): React.ReactNode {
   if (entry.action === "Commented") return <p className="whitespace-pre-wrap">{String(entry.data.comment ?? "")}</p>;
+  if (entry.action === "Workflow") {
+    return (
+      <div className="space-y-1" data-testid="workflow-entry">
+        <p className="text-muted-foreground">
+          {String(entry.data.from ?? "")} → <span className="font-medium text-foreground">{String(entry.data.to ?? "")}</span>
+        </p>
+        {typeof entry.data.comment === "string" && entry.data.comment && (
+          <p className="whitespace-pre-wrap rounded-md bg-muted px-2 py-1">{entry.data.comment}</p>
+        )}
+      </div>
+    );
+  }
   const changed = entry.data.changed;
   if (entry.action === "Updated" && Array.isArray(changed) && changed.length > 0) {
     return (
@@ -89,7 +108,7 @@ export function ActivityTimeline({ doctype, name }: { doctype: string; name: str
                 <div className="min-w-0 flex-1 space-y-1">
                   <p>
                     <span className="font-medium">{e.user}</span>{" "}
-                    <span className="text-muted-foreground">{e.action.toLowerCase()} · {relativeTime(e.timestamp)}</span>
+                    <span className="text-muted-foreground">{verb(e)} · {relativeTime(e.timestamp)}</span>
                   </p>
                   {describe(e)}
                 </div>

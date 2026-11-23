@@ -39,6 +39,7 @@ fn test_workflow() -> Workflow {
                 next_state: "Pending".into(),
                 allowed: "Employee".into(),
                 condition: None,
+                allow_self_approval: None,
             },
             WorkflowTransition {
                 state: "Pending".into(),
@@ -46,6 +47,7 @@ fn test_workflow() -> Workflow {
                 next_state: "Approved".into(),
                 allowed: "HR Manager".into(),
                 condition: None,
+                allow_self_approval: None,
             },
             WorkflowTransition {
                 state: "Pending".into(),
@@ -53,6 +55,7 @@ fn test_workflow() -> Workflow {
                 next_state: "Rejected".into(),
                 allowed: "HR Manager".into(),
                 condition: None,
+                allow_self_approval: None,
             },
             WorkflowTransition {
                 state: "Approved".into(),
@@ -60,6 +63,7 @@ fn test_workflow() -> Workflow {
                 next_state: "Cancelled".into(),
                 allowed: "HR Manager".into(),
                 condition: None,
+                allow_self_approval: None,
             },
         ],
     }

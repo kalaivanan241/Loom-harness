@@ -10,6 +10,7 @@ export const docKeys = {
   aggregate: (doctype: string, params: unknown) => ["doc", doctype, "aggregate", params] as const,
   doc: (doctype: string, name: string) => ["doc", doctype, "one", name] as const,
   activity: (doctype: string, name: string) => ["doc", doctype, "activity", name] as const,
+  workflow: (doctype: string, name: string) => ["doc", doctype, "workflow", name] as const,
 };
 
 export const metaKeys = {

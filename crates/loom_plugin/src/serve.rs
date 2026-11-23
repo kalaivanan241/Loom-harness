@@ -476,8 +476,12 @@ async fn docs(
                 "cancel" => controller::cancel_in(c, ctx, &meta, &name, env.hooks).await,
                 "applyWorkflowAction" => {
                     let action = a.text(2, "the action")?;
-                    controller::apply_workflow_action_in(c, ctx, &meta, &name, &action, env.hooks)
-                        .await
+                    let options = a.get(3);
+                    let comment = options.get("comment").and_then(Value::as_str);
+                    controller::apply_workflow_action_in(
+                        c, ctx, &meta, &name, &action, comment, env.hooks,
+                    )
+                    .await
                 }
                 _ => controller::delete_in(c, ctx, &meta, &name, env.hooks)
                     .await

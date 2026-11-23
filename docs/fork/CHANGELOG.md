@@ -3,6 +3,23 @@
 All changes on top of upstream Loom (`08d59c2`, AGPL-3.0, by Shridar
 Patil). Newest phase first.
 
+## Workflow actions in the desk
+
+- Under an active workflow, the form's **Actions** menu replaces Submit and
+  Cancel, and the workflow state is a badge in the header. The server lists
+  the actions the user can take (`GET /api/resource/:doctype/:name/workflow`),
+  and the desk only displays them.
+- Transition rules are now enforced everywhere: the role, the transition's
+  `condition` (a Rhai expression over `doc` and `user`, no longer ignored),
+  and the new `allow_self_approval: false`, under which the creator can't
+  take the transition. One check (`Workflow::check`) serves listing,
+  `POST …/workflow`, `ctx.docs.applyWorkflowAction`, and plain Submit and
+  Cancel through a workflow.
+- Actions that submit or cancel ask for confirmation. Every action takes an
+  optional comment (`{ "action", "comment" }`, and
+  `applyWorkflowAction(doctype, name, action, { comment })` for plugins).
+  Each one is recorded in the timeline, submits and cancels included.
+
 ## Plugins P3.1 — after the P3 review
 
 - Upgrades apply only as their data review said. The review states what
