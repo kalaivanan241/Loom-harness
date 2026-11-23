@@ -231,8 +231,7 @@ locked dependencies. They were cleared by updating (`rustls`, `webpki`,
 unused SQLite driver, and by moving `zip` 2 → 9 with `loom get-app`
 extracting downloaded archives by hand (names kept inside the folder, no
 symlinks, no permission bits). `chrono`'s "unmaintained" notice is the one
-ignored entry, with its reason in `deny.toml`. `frontend-vue/` (the
-retired Vue desk, not built or served) isn't audited and has findings.
+ignored entry, with its reason in `deny.toml`.
 
 ## Plugin Studio's editor: Monaco and DOMPurify
 

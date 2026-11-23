@@ -2,7 +2,6 @@ target/
 **/node_modules/
 frontend/dist/
 frontend/test-results/
-frontend-vue/
 eval-results/
 sites/
 .git/
