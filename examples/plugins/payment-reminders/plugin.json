@@ -1,0 +1,19 @@
+{
+  "name": "payment-reminders",
+  "version": "1.0.0",
+  "title": "Payment reminders",
+  "description": "Sets invoice due dates from your payment terms, and emails customers about overdue invoices once a week.",
+  "loom_api": "^1.0",
+  "namespace": "payrem",
+  "requires": ["docs@1", "hooks@1", "scheduler@1", "email@1"],
+  "permissions": [
+    "doc:read:Sales Invoice",
+    "doc:write:Sales Invoice",
+    "doc:read:Customer",
+    "doc:read:*",
+    "doc:write:*",
+    "email:send"
+  ],
+  "settings": "doctypes/payrem_settings.json",
+  "limits": { "emails_per_day": 500 }
+}

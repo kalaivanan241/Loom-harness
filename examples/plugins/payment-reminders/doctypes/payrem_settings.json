@@ -1,0 +1,11 @@
+{
+  "name": "PAYREM Settings",
+  "module": "Payment reminders",
+  "naming_rule": "hash",
+  "is_single": true,
+  "fields": [
+    { "fieldname": "payment_terms_days", "fieldtype": "Int", "label": "Payment terms (days)", "default": "30" },
+    { "fieldname": "remind_every_days", "fieldtype": "Int", "label": "Remind again after (days)", "default": "7" }
+  ],
+  "permissions": [{ "role": "System Manager", "read": true, "write": true }]
+}

@@ -419,10 +419,10 @@ pub fn sdk_dts() -> String {
     out
 }
 
-/// `docs/guides/plugin-api.md`: the same table, for people.
+/// `docs/plugins/reference.md`: the same table, for people, with the types.
 pub fn api_markdown() -> String {
     let mut out = String::from(
-        "# Plugin API (v1)\n\n\
+        "# SDK reference (v1)\n\n\
          Everything plugin code can call on `ctx`. Generated from the host's API table \
          (`crates/loom_plugin/src/api.rs`), like the SDK's types \
          (`packages/plugin-sdk/index.d.ts`); v1 only grows.\n\n\
@@ -467,8 +467,41 @@ pub fn api_markdown() -> String {
             m.doc.replace('|', "\\|")
         );
     }
+
+    // The types those methods use, as `@loom/plugin-sdk` declares them (the
+    // services are the tables above).
+    out.push_str(
+        "\n## Types\n\nAs `@loom/plugin-sdk` declares them. `DocTypes`, `Services` and `Settings` \
+         are filled in for your site and plugin by `loom plugin types`.\n\n```ts\n",
+    );
+    for decl in sdk_dts().split("\n\n").map(str::trim) {
+        let is_service = decl.contains("Service {") || decl.starts_with("export interface Context");
+        if decl.contains("export ") && !is_service && !decl.starts_with("// ") {
+            out.push_str(decl);
+            out.push_str("\n\n");
+        }
+    }
+    out.push_str("```\n");
+    for (title, intro, src) in [
+        (
+            "Tests: `@loom/plugin-test`",
+            "What `tests/*.test.ts` import. `loom plugin test`, Plugin Studio and a changeset's *Run tests* \
+             run them in Loom's own runtime against a temporary copy of the site's schema.",
+            TEST_TYPES,
+        ),
+        (
+            "Pages: `@loom/plugin-ui`",
+            "What a page or widget (`ui/*.html`) imports to talk to the desk from its sandboxed iframe.",
+            UI_TYPES,
+        ),
+    ] {
+        let _ = write!(out, "\n## {title}\n\n{intro}\n\n```ts\n{}\n```\n", src.trim());
+    }
     out
 }
+
+const TEST_TYPES: &str = include_str!("../../../packages/plugin-test/index.d.ts");
+const UI_TYPES: &str = include_str!("../../../packages/plugin-ui/index.d.ts");
 
 /// A site's `loom-site.d.ts`: its DocTypes, typed.
 /// `settings` is the plugin's settings DocType (`settings` in plugin.json):
@@ -583,7 +616,7 @@ mod tests {
             ),
         ];
         let docs = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("../../docs/guides/plugin-api.md");
+            .join("../../docs/plugins/reference.md");
         let files = files
             .into_iter()
             .map(|(f, g)| (checked_in(f), g))

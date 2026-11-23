@@ -4,7 +4,7 @@ Metadata-driven application framework in Rust, inspired by [Frappe](https://frap
 
 **No end user needs a Rust toolchain.** Apps are JSON DocType definitions and embedded Rhai scripts; anything more goes in sandboxed TypeScript **plugins**, which you can write by hand or build with **Plugin Studio** from a description.
 
-> **About this fork.** This is a fork of [shridarpatil/loom](https://github.com/shridarpatil/loom) (AGPL-3.0, by Shridar Patil). It adds a transactional, permission-checked core with exact money handling; a React + shadcn/ui desk; reviewable [changesets](docs/concepts/changesets.md) for every schema change; an AI app builder (in the desk and over [MCP](docs/guides/mcp.md)); a [plugin system](docs/concepts/plugins.md) with [Plugin Studio](docs/guides/plugin-studio.md); and a [security review](docs/fork/SECURITY.md). See the [fork changelog](docs/fork/CHANGELOG.md) and [`examples/gym`](examples/gym/README.md).
+> **About this fork.** This is a fork of [shridarpatil/loom](https://github.com/shridarpatil/loom) (AGPL-3.0, by Shridar Patil). It adds a transactional, permission-checked core with exact money handling; a React + shadcn/ui desk; reviewable [changesets](docs/concepts/changesets.md) for every schema change; an AI app builder (in the desk and over [MCP](docs/guides/mcp.md)); a [plugin system](docs/plugins/index.md) with [Plugin Studio](docs/plugins/studio.md); and a [security review](docs/fork/SECURITY.md). See the [fork changelog](docs/fork/CHANGELOG.md) and [`examples/gym`](examples/gym/README.md).
 
 ## Features
 
@@ -115,7 +115,7 @@ loom plugin test
 loom plugin dev
 ```
 
-Plugin Studio is under **Plugins → Plugin Studio** in the desk. See [Writing a plugin](docs/guides/writing-a-plugin.md) and [Plugin Studio](docs/guides/plugin-studio.md).
+Plugin Studio is under **Plugins → Plugin Studio** in the desk. See [the plugin tutorial](docs/plugins/tutorial.md) and [Plugin Studio](docs/plugins/studio.md).
 
 ### Tests and checks
 

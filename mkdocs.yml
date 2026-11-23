@@ -59,7 +59,6 @@ nav:
     - Background Queue: concepts/queue.md
     - Realtime: concepts/realtime.md
     - Apps: concepts/apps.md
-    - Plugins: concepts/plugins.md
   - REST API:
     - api/index.md
     - Resource API: api/resource.md
@@ -72,9 +71,15 @@ nav:
     - fetch_from & depends_on: guides/fetch-from.md
     - AI app builder: guides/ai-assistant.md
     - MCP (Claude Desktop, Claude Code): guides/mcp.md
-    - Writing a plugin: guides/writing-a-plugin.md
-    - Plugin API: guides/plugin-api.md
-    - Plugin Studio: guides/plugin-studio.md
+  - Plugins:
+    - plugins/index.md
+    - How plugins work: plugins/concepts.md
+    - Tutorial: plugins/tutorial.md
+    - Writing plugins: plugins/writing.md
+    - SDK reference: plugins/reference.md
+    - Plugin Studio: plugins/studio.md
+    - Security model: plugins/security.md
+    - Migrations and versioning: plugins/versioning.md
   - This fork:
     - Changelog: fork/CHANGELOG.md
     - Security review: fork/SECURITY.md
