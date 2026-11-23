@@ -1,7 +1,6 @@
 //! A proposal's dry run within its time budget, and dry runs a stopped
 //! process left behind.
 
-use std::path::Path;
 use std::time::Duration;
 
 use loom_core::doctype::meta::Meta;
@@ -14,13 +13,7 @@ use serde_json::{json, Value};
 #[tokio::test]
 async fn a_busy_plugin_is_dry_run_until_the_budget_runs_out() {
     skip_without_db!();
-    if !Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../../packages/plugin-builder/node_modules/esbuild")
-        .exists()
-    {
-        eprintln!("Skipping: run npm ci in packages/plugin-builder");
-        return;
-    }
+    skip_without_builder!();
     let m = |v: Value| -> Meta { serde_json::from_value(v).unwrap() };
     let perms = json!([{ "role": "System Manager", "read": true, "write": true, "create": true }]);
     let (db, registry) = TestDb::with_doctypes(vec![m(json!({

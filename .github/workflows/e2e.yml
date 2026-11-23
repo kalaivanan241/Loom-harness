@@ -1,0 +1,93 @@
+name: End-to-end
+
+# The Playwright suite against a real `loom serve` (frontend/e2e/run-local.sh),
+# Studio included: on pushes to main, on pull requests, and nightly. Any
+# skipped test fails the job.
+on:
+  push:
+    branches: [main]
+  pull_request:
+  schedule:
+    - cron: "23 2 * * *"
+  workflow_dispatch:
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: "0"
+  CARGO_PROFILE_DEV_DEBUG: "0"
+
+jobs:
+  e2e:
+    name: Playwright (Chromium)
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: postgres
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache cargo
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry/index/
+            ~/.cargo/registry/cache/
+            ~/.cargo/git/db/
+            target/
+          key: ${{ runner.os }}-e2e-cargo-${{ hashFiles('**/Cargo.lock') }}
+          restore-keys: ${{ runner.os }}-e2e-cargo-
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Install the desk and the plugin builder
+        run: |
+          (cd frontend && npm ci)
+          (cd packages/plugin-builder && npm ci)
+
+      - name: Install Chromium
+        working-directory: frontend
+        run: npx playwright install --with-deps chromium
+
+      - name: Allow unprivileged user namespaces (Studio's build sandbox)
+        run: |
+          if [ -e /proc/sys/kernel/apparmor_restrict_unprivileged_userns ]; then
+            sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+          fi
+          unshare -rn true
+
+      - name: End-to-end tests
+        env:
+          PG_URL: postgres://postgres:postgres@localhost:5432
+          PORT: "8800"
+          PLAYWRIGHT_JSON_OUTPUT_NAME: ${{ runner.temp }}/e2e.json
+        run: bash frontend/e2e/run-local.sh --reporter=list,json
+
+      - name: Fail on skipped tests
+        run: |
+          skipped=$(jq '.stats.skipped' "$RUNNER_TEMP/e2e.json")
+          echo "skipped: $skipped"
+          test "$skipped" = "0"
+
+      - name: Traces of failed tests
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: playwright-traces
+          path: frontend/test-results/
+          retention-days: 7

@@ -26,12 +26,6 @@ const TESTS: &str = r#"import { expect, it } from "@loom/plugin-test";
 it("pings", async (t) => { await t.runJob("ping"); expect(1).toBe(1); });
 "#;
 
-fn builder_installed() -> bool {
-    Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../../packages/plugin-builder/node_modules/esbuild")
-        .exists()
-}
-
 async fn studio(db: &TestDb) -> Studio {
     let registry = Arc::new(loom_core::doctype::DocTypeRegistry::new());
     let config = StudioConfig {
@@ -134,10 +128,7 @@ async fn the_workspace_keeps_files_in_the_plugins_folders_and_audits_writes() {
 #[tokio::test]
 async fn builds_run_in_the_sandbox_and_report_structured_errors() {
     skip_without_db!();
-    if !builder_installed() {
-        eprintln!("Skipping: run npm ci in packages/plugin-builder");
-        return;
-    }
+    skip_without_builder!();
     let db = TestDb::migrated().await;
     let studio = studio(&db).await;
     let id = studio
@@ -203,10 +194,7 @@ async fn builds_run_in_the_sandbox_and_report_structured_errors() {
 /// machine's own listeners.
 #[tokio::test]
 async fn the_build_sandbox_has_no_network() {
-    if !loom_plugin::studio::build::namespace_available() {
-        eprintln!("Skipping: no user namespaces here");
-        return;
-    }
+    skip_without_namespaces!();
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let port = listener.local_addr().unwrap().port();
     tokio::spawn(async move { while listener.accept().await.is_ok() {} });

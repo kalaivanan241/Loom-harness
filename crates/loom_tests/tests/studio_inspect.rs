@@ -1,7 +1,5 @@
 //! Loading a Studio session's plugin into its sandbox, and the inspector.
 
-use std::path::Path;
-
 use loom_core::doctype::controller::NoopHookRunner;
 use loom_core::doctype::meta::Meta;
 use loom_plugin::serve::{self, CallEnv, Conn, Phase};
@@ -62,13 +60,7 @@ it("scans", async (t) => {
 #[tokio::test]
 async fn a_loaded_plugin_is_inspected_with_its_calls_and_their_permission_checks() {
     skip_without_db!();
-    if !Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../../packages/plugin-builder/node_modules/esbuild")
-        .exists()
-    {
-        eprintln!("Skipping: run npm ci in packages/plugin-builder");
-        return;
-    }
+    skip_without_builder!();
     let (db, registry) = TestDb::with_doctypes(metas()).await;
     let studio = Studio::new(
         db.pool.clone(),
@@ -243,13 +235,7 @@ export default definePlugin({
 #[tokio::test]
 async fn simulators_drive_the_loaded_plugin() {
     skip_without_db!();
-    if !Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../../packages/plugin-builder/node_modules/esbuild")
-        .exists()
-    {
-        eprintln!("Skipping: run npm ci in packages/plugin-builder");
-        return;
-    }
+    skip_without_builder!();
     use loom_plugin::studio::Simulation;
     let (db, registry) = TestDb::with_doctypes(metas()).await;
     let studio = Studio::new(
