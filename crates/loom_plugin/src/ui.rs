@@ -232,26 +232,75 @@ pub async fn bridge(
     serve::serve(&mut Conn::Pool(pool), &env, &request).await
 }
 
+/// What a page's navigation report did.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Navigated {
+    /// The plugin was disabled.
+    Disabled,
+    /// Recorded, and the System Managers told; the plugin keeps running.
+    Reported,
+    /// The plugin has no such running page or widget (or was disabled).
+    Unknown,
+}
+
 /// A plugin's page loaded a second document in its frame: it navigated
 /// away from the plugin's files (or reloaded), which pages must not do.
-/// The plugin is disabled at once and the event audited. False if it
-/// has no such page or was already disabled.
+///
+/// The report comes from a browser and can't be verified, so only a
+/// System Manager's desk (`can_disable`) disables the plugin at once.
+/// Anyone else's is audited and the System Managers are told (once an hour
+/// per plugin), so that no signed-in person can disable plugins at will.
 pub async fn navigated_away(
     pool: &PgPool,
     registry: &Registry,
     plugin: &str,
     key: &str,
     user: &str,
-) -> sqlx::Result<bool> {
+    can_disable: bool,
+) -> sqlx::Result<Navigated> {
     let shown = registry.ui_entries().iter().any(|e| {
         e.plugin.name() == plugin && e.key == key && matches!(e.kind.as_str(), "page" | "widget")
     });
     if !shown {
-        return Ok(false);
+        return Ok(Navigated::Unknown);
+    }
+    if !can_disable {
+        let recent: bool = sqlx::query_scalar(
+            "SELECT EXISTS (SELECT 1 FROM \"__plugin_audit\" WHERE plugin = $1 AND action = 'ui_navigated_reported' \
+             AND created > NOW() - INTERVAL '1 hour')",
+        )
+        .bind(plugin)
+        .fetch_one(pool)
+        .await?;
+        sqlx::query(
+            "INSERT INTO \"__plugin_audit\" (plugin, action, user_email, detail) VALUES ($1, 'ui_navigated_reported', $2, $3)",
+        )
+        .bind(plugin)
+        .bind(user)
+        .bind(json!({ "key": key }))
+        .execute(pool)
+        .await?;
+        if !recent {
+            for manager in loom_core::auth::users_with_role(pool, "System Manager").await {
+                sqlx::query(
+                    "INSERT INTO \"__notification\" (user_email, subject, message, link) VALUES ($1, $2, $3, $4)",
+                )
+                .bind(&manager)
+                .bind(format!("The {plugin} plugin's page left its own files"))
+                .bind(format!(
+                    "{user}'s desk reported that its page {key} loaded something other than the plugin's own files. \
+                     If you didn't expect that, disable the plugin."
+                ))
+                .bind(format!("/app/plugins/{plugin}"))
+                .execute(pool)
+                .await?;
+            }
+        }
+        return Ok(Navigated::Reported);
     }
     let reason = format!("its page {key} loaded something other than the plugin's own files");
     if !crate::admin::disable_now(pool, plugin, user, &reason).await? {
-        return Ok(false);
+        return Ok(Navigated::Unknown);
     }
     sqlx::query(
         "INSERT INTO \"__plugin_audit\" (plugin, action, user_email, detail) VALUES ($1, 'ui_navigated', $2, $3)",
@@ -261,7 +310,7 @@ pub async fn navigated_away(
     .bind(json!({ "key": key }))
     .execute(pool)
     .await?;
-    Ok(true)
+    Ok(Navigated::Disabled)
 }
 
 #[cfg(test)]

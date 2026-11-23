@@ -5,7 +5,9 @@ sure it can only do what was approved, can't take the site down, and
 can't be turned against the site by what it receives (webhook payloads,
 API responses, what a language model writes).
 
-This page is the model: what holds, and why.
+This page is the model: what holds, and why. The review of how well it
+holds, with its findings and fixes, is
+[`docs/fork/PLUGIN_SECURITY.md`](../fork/PLUGIN_SECURITY.md).
 
 ## Nothing is ambient
 
@@ -33,10 +35,16 @@ huge allocation, deep recursion) from affecting anything else:
    - DocTypes Loom protects (User, Role, DocType, Changeset…) can't be
      written, whatever was approved.
 2. **The person.** When a plugin acts for someone (a hook on their save, a
-   signed-in route, a service or tool they used), it gets the
-   *intersection* of its grant and their permissions, down to field levels
-   and row restrictions. A plugin can't be used to read what the person
-   couldn't read themselves.
+   signed-in route, a service or tool they used), its `ctx.docs` calls get
+   the *intersection* of its grant and their permissions, down to field
+   levels and row restrictions. A signed-in route can't be used to read what
+   the person couldn't read themselves.
+
+   A hook is server-side logic, like a DocType's script, so it receives the
+   whole document being saved, including fields the person can't read. A
+   credit-limit check needs the limit even when a clerk saves the order. A
+   plugin must not echo such fields back to the person (in an error
+   message, say).
 3. **On its own** (public routes, jobs, schedules, migrations), it acts as
    `plugin:<name>`, a service user with exactly its grant.
 
@@ -92,10 +100,12 @@ Secrets are set by administrators, never by plugin code.
     signed with an unknown key.
   - A package whose signature doesn't match its files can't be uploaded.
 - **Builds.** They run with no network, in a sandbox (a user namespace by
-  default). A plugin can bundle only the language, the UI kit that comes
-  with the builder, and the pure-JavaScript packages in the site's
-  allowlist directory. Node built-ins and anything else are refused, and
-  nothing is installed at build time.
+  default; Docker mounts only the plugin and the builder).
+  - A build reads no file outside the plugin, the UI kit that comes with
+    the builder, and the pure-JavaScript packages in the site's allowlist
+    directory, whatever an import looks like.
+  - Stylesheets can't run code (`@plugin`, `@config`) or reach outside.
+  - Node built-ins are refused, and nothing is installed at build time.
 - **Tests run on the server.** A changeset's tests run there, in a
   temporary schema. A test report inside a package is never trusted.
 
@@ -132,7 +142,8 @@ that harmless.
   registered: `POST /api/plugins/<name>/disable`, or the button on its
   page.
 - **The circuit breaker** disables a plugin that keeps failing, and tells
-  every System Manager why.
+  every System Manager why. Failures on public routes don't count, because
+  anyone can send those requests.
 - **Visibility.** Every plugin's calls, permission refusals, errors, usage
   and log are on its page.
 - **Rollback.** An upgrade can be rolled back through its changeset,

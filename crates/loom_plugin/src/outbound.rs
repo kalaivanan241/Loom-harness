@@ -47,8 +47,18 @@ pub fn forbidden(ip: IpAddr) -> Option<&'static str> {
                     Ipv4Addr::new((s[6] >> 8) as u8, s[6] as u8, (s[7] >> 8) as u8, s[7] as u8);
                 return forbidden_v4(v4);
             }
+            // 6to4 (2002::/16) carries an IPv4 address in its next 32 bits.
+            if s[0] == 0x2002 {
+                let v4 =
+                    Ipv4Addr::new((s[1] >> 8) as u8, s[1] as u8, (s[2] >> 8) as u8, s[2] as u8);
+                return forbidden_v4(v4).or(Some("a 6to4 address"));
+            }
             if v6.is_loopback() || v6.is_unspecified() {
                 Some("a loopback address")
+            } else if s[0] == 0x2001 && s[1] == 0 {
+                Some("a Teredo address")
+            } else if s[0] == 0x64 && s[1] == 0xff9b && s[2] == 1 {
+                Some("a local-use NAT64 address")
             } else if (s[0] & 0xfe00) == 0xfc00 {
                 Some("a unique-local address")
             } else if (s[0] & 0xffc0) == 0xfe80 {
@@ -467,6 +477,12 @@ mod tests {
             "::ffff:127.0.0.1",
             "::ffff:10.0.0.1",
             "64:ff9b::a00:1",
+            // Security review: IPv6 forms that carry an IPv4 address.
+            "2002:a9fe:a9fe::1",
+            "2002:0a00:0001::1",
+            "2002:0808:0808::1",
+            "2001:0:4136:e378:8000:63bf:3fff:fdd2",
+            "64:ff9b:1::a00:1",
         ] {
             assert!(forbidden(bad.parse().unwrap()).is_some(), "{bad}");
         }

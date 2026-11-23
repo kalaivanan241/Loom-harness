@@ -141,7 +141,12 @@ fn describe_permissions(
             } if *action != Action::Read && !owned.contains(d) => Some(format!(
                 "{p}: changes {d} records, which the plugin doesn't own"
             )),
-            Permission::Http(d) if d.starts_with("*.") => Some(format!("{p}: any subdomain")),
+            // Where data can leave: worth a look for every host, and the
+            // easiest thing for a manipulated Studio builder to slip in.
+            Permission::Http(d) => match d.strip_prefix("*.") {
+                Some(parent) => Some(format!("{p}: can send data to any subdomain of {parent}")),
+                None => Some(format!("{p}: can send data to {d}")),
+            },
             Permission::Api { public: true, path } => Some(format!(
                 "{p}: anyone can call /api/public/{namespace}{path} without signing in"
             )),

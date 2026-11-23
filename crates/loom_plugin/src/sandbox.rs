@@ -370,6 +370,11 @@ impl Sandbox {
             plugin.clone(),
             self.manager.registry(),
         );
+        let env = if person.is_none() {
+            env.anonymous()
+        } else {
+            env
+        };
         let inv = Invocation::new(
             route.handler.id,
             vec![req],

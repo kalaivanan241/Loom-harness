@@ -3,6 +3,32 @@
 All changes on top of upstream Loom (`08d59c2`, AGPL-3.0, by Shridar
 Patil). Newest phase first.
 
+## Plugins P4 — security review
+
+`docs/fork/PLUGIN_SECURITY.md` reviews the plugin system and Studio on
+sandbox escapes and exhaustion, permission bypasses through services,
+SSRF, secret leaks, the iframe bridge, the supply chain, prompt injection
+and cross-site isolation. Probes and regression tests are in
+`plugin_security_review.rs` and the affected suites. Fixed:
+
+- **High: Studio's builds could read the server's files** (a config's
+  keys, through an absolute or `../` import, or Tailwind's
+  `@plugin`/`@config`). Every file a build loads must be in the plugin,
+  the UI kit or the allowlist; page scripts must be in `ui/`; stylesheets
+  can't run code or import from outside.
+- **High: anyone could disable a plugin through its public routes**, by
+  making them fail until the circuit breaker tripped. Failures of
+  invocations a request from anyone started (and calls they make) are
+  shown but don't trip it.
+- **Medium-high: any signed-in person could disable any plugin with a
+  page** (the navigation report). Only a System Manager's report disables
+  it; others are audited and the System Managers told.
+- **Medium:** every new outbound host is flagged in the review; log lines
+  are capped (8 KB, fields 16 KB).
+- **Low:** 6to4, Teredo and local-use NAT64 addresses are refused; the
+  unused "multi-tenant" site middleware is removed; the docs say hooks see
+  the whole document.
+
 ## Plugins P4 — plugin documentation
 
 `docs/plugins/` brings the plugin docs together (they were in
