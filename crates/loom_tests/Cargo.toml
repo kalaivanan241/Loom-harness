@@ -34,3 +34,7 @@ http-body-util = "0.1"
 [[bench]]
 name = "perf"
 harness = false
+
+[[bench]]
+name = "plugins"
+harness = false
