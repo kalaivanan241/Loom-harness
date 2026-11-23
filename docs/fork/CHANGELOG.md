@@ -3,6 +3,25 @@
 All changes on top of upstream Loom (`08d59c2`, AGPL-3.0, by Shridar
 Patil). Newest phase first.
 
+## Plugins P3.1 — after the P3 review
+
+- Upgrades apply only as their data review said. The review states what
+  an upgrade does to the site's data. Applying checks it again inside its
+  transaction, with SHARE locks on the tables it counts, and refuses if
+  it differs. A changeset that no longer resolves at apply says so.
+- `loom plugin build` warns of DocType changes a site with data would need
+  a migration for, compared with the last package in the folder. Studio's
+  builds and its `check_upgrade` tool give the same, with the real site's
+  row counts (counts only).
+- Fields only actions change can't be written (see `SECURITY.md`):
+  creating documents no longer skips integrity rules for Administrator;
+  `docstatus` in any form; `workflow_state` under a workflow, with a new
+  `POST /api/resource/:doctype/:name/workflow`; `amended_from`; child rows'
+  `docstatus`. Plugin state and trust are proven out of reach.
+- Supply chain in CI: cargo-deny (licenses, advisories, bans, sources) and
+  npm audit. 36 advisories in the locked dependencies were cleared;
+  `loom get-app` extracts downloaded zips safely.
+
 ## Plugins P3 — Plugin Studio
 
 Build a plugin from a description, in a sandbox, prove it works, and

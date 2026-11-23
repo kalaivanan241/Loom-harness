@@ -74,3 +74,13 @@ Also in P2.1: the test-database cleanup can only drop its own databases (`5f0bb2
 | 6 | The editor e2e exercises Monaco with the DOMPurify override, the override is documented, and Monaco loads lazily | ✅ | `ec39f16` (which also fixed lost keystrokes, the missing hover and suggestions, and Ctrl+K) | `e2e/studio.spec.ts`, `dependencies.test.ts`; `SECURITY.md` |
 | 7 | The sandbox cap (3 sessions), the 24-hour idle teardown and DROP SCHEMA at session end, each tested | ✅ | `1e78644`, `9e991e0` (sweep at start), `c5f10c1` | `studio_lifecycle.rs` |
 | 8 | The full gate on the tagged commit, then push and tag `p3-done` | ✅ | the `p3-done` tag | Rust tests, fmt, clippy, typecheck, Vitest and the full e2e suite |
+
+### After the P3 review
+
+| # | Item | Status | Commits | Tested in |
+|---|---|---|---|---|
+| 1a | The upgrade check again inside the apply transaction, refusing if it changed since validation | ✅ | `a374f31` | `plugin_upgrade_rules.rs` (rows added, rows removed, unchanged; the SHARE lock) |
+| 1b | A warning in `loom plugin build` and Studio when a change needs a migration on any site with data | ✅ | `f64ffff` | `loom_plugin` and `loom_cli` unit tests, `studio_propose.rs` |
+| 1c | Studio asks the real site for row counts only | ✅ | `f64ffff` | `studio_propose.rs` (no row data in the result) |
+| 2 | Action-only fields can't be changed by a direct write | ✅ | `c5b04de` (and `e6c35c4` for changesets) | `action_only_fields.rs`, `plugin_admin.rs`, `changeset_approval_gate.rs` |
+| 3 | cargo-deny (AGPL-compatible licenses, advisories) and npm audit in CI | ✅ | `8e63056` | `cargo deny check` and `npm audit` pass |

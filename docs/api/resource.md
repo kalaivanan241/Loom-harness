@@ -101,6 +101,27 @@ POST /api/resource/{doctype}/{name}/cancel
 
 Changes `docstatus` from 1 to 2.
 
+## Workflow Action
+
+```
+POST /api/resource/{doctype}/{name}/workflow
+{ "action": "Approve" }
+```
+
+Takes a workflow action on a DocType with an active workflow. The
+transition must exist from the document's state and allow one of your
+roles. It submits or cancels when the next state says so.
+
+## Fields only actions change
+
+A document's `docstatus` changes only through submit, cancel and amend;
+its `workflow_state`, under an active workflow, only through workflow
+actions; and `amended_from` only by amending. Writing a different value,
+in any form (`"1"` as well as `1`), is refused, for Administrator too.
+Sending a value back unchanged is fine. A new document is a draft and
+starts in the workflow's first state. A child row's `docstatus` is always
+its parent's. Changesets change only through their own actions.
+
 ## Filter Operators
 
 When using array-format filters `[field, operator, value]`:

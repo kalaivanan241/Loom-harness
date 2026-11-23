@@ -28,7 +28,9 @@ A site has three open sessions at most. A session closes after 24 hours without 
 
 The changeset shows the permissions it asks for, its test results, and the dry run. Review it, then approve and apply it like any other changeset. Approval needs its tests to have passed on the server.
 
-A new version of an installed plugin needs a later version number. If its DocTypes change in a way existing rows need moved for (a field removed or renamed, a type or Link target changed, fewer decimals, a field made unique or required without a default, or Select options removed that rows use), it also needs a migration, `migrations/<version>.ts`, that moves the data.
+A new version of an installed plugin needs a later version number. If its DocTypes change in a way existing rows need moved for (a field removed or renamed, a type or Link target changed, fewer decimals, a field made unique or required without a default, or Select options removed that rows use), it also needs a migration, `migrations/<version>.ts`, that moves the data. Each build of a new version lists those changes and how many rows each touches on your site (Studio asks for counts only, never the data). It also warns when your site has none but another site with data would need the migration. The builder can check this any time with `check_upgrade`.
+
+The changeset's review says what the upgrade does to your site's data. If that's different by the time it's applied (rows added or removed since), applying is refused: draft it again, so it's tested and reviewed as things are.
 
 ## Limits
 

@@ -194,6 +194,46 @@ site's origin entirely.
 
 A changeset changes only through its own actions: draft, test, approve, apply, reject and roll back. The document controller refuses any other insert, update, delete, submit, cancel, amend or workflow action on a Changeset unless the context carries the changeset module's own flag (`perms::access::CHANGESET_WRITER`). That includes Administrator through the generic document API, scripts, the assistant and MCP. Before this, `PUT /api/resource/Changeset/<name>` with `{ "tests_passed": true, "status": "Approved" }` was accepted, and the changeset could then be applied untested. Approval refuses a plugin install or upgrade (or a script) whose tests haven't run on the server and passed for its current operations. A package without tests counts as failing. (`changeset_approval_gate.rs`.)
 
+## Fields only actions change
+
+An audit of the generic document API (P3 review) found that creating a
+document skipped its integrity rules for any Administrator. Through the
+HTTP API an admin could create a document already submitted, with a
+made-up `amended_from`, or in any workflow state. `docstatus` was only
+checked when sent as a number (`"1"` passed). Under a workflow,
+`workflow_state` could be edited on a draft, skipping the transition's
+role check. Now:
+
+- `docstatus` changes only through submit, cancel and amend. Any form of
+  a different value is refused; a new document must be a draft.
+- `workflow_state`, under an active workflow, changes only through
+  workflow actions (`POST /api/resource/:doctype/:name/workflow`, added
+  so people have a way to take them). A new document starts in the first
+  state.
+- `amended_from` is set only by amending.
+- A child row's `docstatus` is its parent's.
+- Changesets change only through their actions (above).
+- A plugin's state, trust, version, disabled reason and approved
+  permissions aren't documents at all; only their actions change them.
+
+These are integrity rules, so they apply to everyone, Administrator
+included. `action_only_fields.rs` and `plugin_admin.rs` test each one
+through the HTTP API.
+
+## Supply chain
+
+`.github/workflows/supply-chain.yml` runs `cargo deny check` (`deny.toml`:
+licenses compatible with AGPL-3.0, RustSec advisories, crates only from
+crates.io) and `npm audit` for the desk and the plugin builder, on every
+push and pull request and weekly. The first run found 36 advisories in the
+locked dependencies. They were cleared by updating (`rustls`, `webpki`,
+`lettre`, `tar`, `tokio`, `url`, `zstd` and others), by dropping sqlx's
+unused SQLite driver, and by moving `zip` 2 → 9 with `loom get-app`
+extracting downloaded archives by hand (names kept inside the folder, no
+symlinks, no permission bits). `chrono`'s "unmaintained" notice is the one
+ignored entry, with its reason in `deny.toml`. `frontend-vue/` (the
+retired Vue desk, not built or served) isn't audited and has findings.
+
 ## Plugin Studio's editor: Monaco and DOMPurify
 
 The workbench's editor is Monaco (`monaco-editor` 0.57, MIT). It's lazy-loaded: the desk's main bundle doesn't include it, and no Monaco chunk or worker is fetched before a Studio workbench opens (checked in `e2e/studio.spec.ts`).

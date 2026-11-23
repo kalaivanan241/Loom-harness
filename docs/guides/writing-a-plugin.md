@@ -99,7 +99,16 @@ loom plugin install note-tidy-0.1.0.loomplugin --site mysite
 `install` uploads the package and drafts a changeset. Open it in the
 desk, review the permissions and the DocTypes, run the tests, approve and
 apply. An upgrade is the same with a higher version; the review shows
-what changed.
+what changed, including what it does to the site's existing data.
+
+An upgrade whose DocType changes existing rows would need moved for (a
+field removed or renamed, a type or Link target changed, fewer decimals,
+a field made unique or required without a default, Select options
+removed) needs `migrations/<version>.ts` on any site with rows in that
+DocType. `loom plugin build` compares with the last package in the
+folder (`<name>-<version>.loomplugin`) and warns of each such change
+when the new version has no migration. It warns whatever your own data,
+because some site may have rows.
 
 ## Pages and widgets
 
