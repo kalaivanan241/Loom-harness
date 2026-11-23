@@ -527,6 +527,9 @@ impl Harness<'_> {
                 Ok(Value::Null)
             }
             "llmRequests" => Ok(Value::Array(self.sb.llm.seen())),
+            // To sign a test's webhook bodies the way the sender would.
+            "hmacSha256" => crate::helpers::call("crypto", "hmacSha256", &r.args)
+                .unwrap_or_else(|| Err(HostError::new("NotFound", "no hmacSha256"))),
             "httpRequests" => Ok(self
                 .sb
                 .mocks

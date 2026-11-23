@@ -21,11 +21,17 @@ export interface SystemFields {
 
 export type Doc<T extends DocTypeName = DocTypeName> =
   (T extends keyof DocTypes ? DocTypes[T] : Record<string, unknown>) & SystemFields;
-/** A new document: the DocType's fields, required ones required. */
-export type NewDoc<T extends DocTypeName = DocTypeName> =
-  T extends keyof DocTypes ? DocTypes[T] : Record<string, unknown>;
 export type ChildDoc<T extends DocTypeName = DocTypeName> =
   Doc<T> & { idx: number; parent: string; parentfield: string; parenttype: string };
+/** A child row being written: its fields, with the ones Loom sets optional. */
+export type NewChildRow<R> = Omit<R, keyof SystemFields | "idx" | "parent" | "parentfield" | "parenttype"> &
+  Partial<SystemFields & { idx: number }>;
+type Writable<V> = V extends ChildDoc<DocTypeName>[] ? NewChildRow<V[number]>[] : V;
+/** A new document: the DocType's fields, required ones required; child rows without the fields Loom sets. */
+export type NewDoc<T extends DocTypeName = DocTypeName> =
+  T extends keyof DocTypes ? { [K in keyof DocTypes[T]]: Writable<DocTypes[T][K]> } : Record<string, unknown>;
+/** Changes to a document: any of its fields; child rows as in NewDoc. */
+export type DocChanges<T extends DocTypeName = DocTypeName> = { [K in keyof Doc<T>]?: Writable<Doc<T>[K]> };
 
 /** An exact decimal, as a string ("19.99"). Currency fields are Money. */
 export type Money = string & { readonly __money?: true };
@@ -68,7 +74,7 @@ export interface CommitEvent<T extends DocTypeName = DocTypeName> {
 export type HookHandler<T extends DocTypeName = DocTypeName, E extends HookEvent = HookEvent> =
   E extends "after_commit"
     ? (event: CommitEvent<T>) => unknown
-    : (doc: Doc<T>, info: HookInfo) => Partial<Doc<T>> | void | Promise<Partial<Doc<T>> | void>;
+    : (doc: Doc<T>, info: HookInfo) => DocChanges<T> | void | Promise<DocChanges<T> | void>;
 
 export interface Disposable {
   /** Undo the registration (only during setup). */
@@ -338,7 +344,7 @@ export interface DocsService {
   /** Create a document; its hooks run. Returns it as saved. Needs doc:write:<DocType>. */
   insert<T extends DocTypeName>(doc: NewDoc<T> & { doctype: T }): Promise<Doc<T>>;
   /** Change some fields of a document; its hooks run. Needs doc:write:<DocType>. */
-  update<T extends DocTypeName>(doctype: T, name: string, changes: Partial<Doc<T>>): Promise<Doc<T>>;
+  update<T extends DocTypeName>(doctype: T, name: string, changes: DocChanges<T>): Promise<Doc<T>>;
   /** Submit a draft. Needs doc:submit:<DocType>. */
   submit<T extends DocTypeName>(doctype: T, name: string): Promise<Doc<T>>;
   /** Apply a workflow action ("Approve", "Reject"…) as the person: the transition from the document's state must allow one of their roles, its condition must hold, and the document's creator can't take one that refuses self-approval. One to a submitted or cancelled state submits or cancels it. The action and the optional comment go in the document's timeline. Needs doc:submit:<DocType>. */

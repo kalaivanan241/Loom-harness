@@ -125,6 +125,9 @@ async fn handle(
     );
     match serve::invoke(&mut Conn::Pool(&state.pool), &env, Lane::Interactive, inv).await {
         Ok(out) => respond(out),
+        Err(e) if loom_plugin::http::thrown_response(&e).is_some() => {
+            respond(loom_plugin::http::thrown_response(&e).unwrap_or_default())
+        }
         Err(PluginError::Busy { retry_after }) => {
             let mut res = (
                 StatusCode::SERVICE_UNAVAILABLE,

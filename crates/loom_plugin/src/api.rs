@@ -68,7 +68,7 @@ pub const API: &[Method] = &[
       "Whether a document with this name, or matching these filters, exists."),
     m("docs", "insert", Async, "<T extends DocTypeName>(doc: NewDoc<T> & { doctype: T }): Promise<Doc<T>>", "doc:write:<DocType>", true,
       "Create a document; its hooks run. Returns it as saved."),
-    m("docs", "update", Async, "<T extends DocTypeName>(doctype: T, name: string, changes: Partial<Doc<T>>): Promise<Doc<T>>", "doc:write:<DocType>", true,
+    m("docs", "update", Async, "<T extends DocTypeName>(doctype: T, name: string, changes: DocChanges<T>): Promise<Doc<T>>", "doc:write:<DocType>", true,
       "Change some fields of a document; its hooks run."),
     m("docs", "submit", Async, "<T extends DocTypeName>(doctype: T, name: string): Promise<Doc<T>>", "doc:submit:<DocType>", true,
       "Submit a draft."),

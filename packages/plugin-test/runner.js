@@ -23,6 +23,7 @@ function testContext(host, as) {
     httpRequests: () => host.httpRequests(),
     mockLlm: (replies) => host.mockLlm(replies),
     llmRequests: () => host.llmRequests(),
+    hmacSha256: (key, text) => host.hmacSha256(key, text),
   };
 }
 

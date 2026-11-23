@@ -378,9 +378,9 @@ impl Sandbox {
         let out =
             match serve::invoke(&mut Conn::Pool(&self.pool), &env, Lane::Interactive, inv).await {
                 Ok(v) => crate::http::response(v),
-                Err(e) => crate::http::response(
-                    json!({ "status": 500, "body": { "error": e.to_string() } }),
-                ),
+                Err(e) => crate::http::response(crate::http::thrown_response(&e).unwrap_or_else(
+                    || json!({ "status": 500, "body": { "error": e.to_string() } }),
+                )),
             };
         let mut headers: Map<String, Value> = out
             .headers
