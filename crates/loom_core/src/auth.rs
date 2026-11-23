@@ -163,6 +163,37 @@ fn parse_roles_json(val: &Value) -> Vec<String> {
     }
 }
 
+/// Every role the site knows: Role records and the roles users hold (on
+/// the User DocType and in the legacy `__user` table), sorted.
+pub async fn known_roles(pool: &PgPool) -> Vec<String> {
+    let mut roles: Vec<String> = Vec::new();
+    let role_table = crate::ident::quote_ident(&crate::doctype::doctype_table_name("Role"));
+    roles.extend(
+        sqlx::query_scalar::<_, String>(&format!("SELECT id FROM {role_table}"))
+            .fetch_all(pool)
+            .await
+            .unwrap_or_default(),
+    );
+    let user_table = crate::ident::quote_ident(&crate::doctype::doctype_table_name("User"));
+    let held: Vec<Value> = sqlx::query_scalar(&format!(
+        "SELECT roles_json FROM {user_table} WHERE roles_json IS NOT NULL"
+    ))
+    .fetch_all(pool)
+    .await
+    .unwrap_or_default();
+    let legacy: Vec<Value> =
+        sqlx::query_scalar("SELECT roles FROM \"__user\" WHERE roles IS NOT NULL")
+            .fetch_all(pool)
+            .await
+            .unwrap_or_default();
+    for v in held.iter().chain(&legacy) {
+        roles.extend(parse_roles_json(v));
+    }
+    roles.sort();
+    roles.dedup();
+    roles
+}
+
 /// Every enabled user with `role`, and Administrator.
 pub async fn users_with_role(pool: &PgPool, role: &str) -> Vec<String> {
     let user_table = crate::doctype::doctype_table_name("User");

@@ -16,7 +16,7 @@ import { errorMessage } from "@/lib/api/client";
 import { appKeys, metaKeys } from "@/lib/api/keys";
 import { metaQuery } from "@/lib/api/queries";
 import { api } from "@/lib/api/resource";
-import type { Customization } from "@/lib/api/types";
+import type { Customization, DocFieldMeta } from "@/lib/api/types";
 import { dataFields, fieldLabel } from "@/lib/meta/fields";
 
 type Overrides = Customization["overrides"];
@@ -62,6 +62,10 @@ export function CustomizeForm({ doctype }: { doctype: string }) {
     );
   }
 
+  // The app's value, not the site's: the meta already has overrides applied.
+  const appFields = new Map((current.data?.app_fields ?? []).map((f) => [f.fieldname, f as Record<string, unknown>]));
+  const original = (f: DocFieldMeta, prop: "hidden" | "reqd" | "read_only" | "default") =>
+    appFields.has(f.fieldname) ? appFields.get(f.fieldname)![prop] : f[prop];
   const get = (fieldname: string, prop: string, fallback: unknown) => overrides[fieldname]?.[prop] ?? fallback;
   const put = (fieldname: string, prop: string, value: unknown, original: unknown) =>
     setOverrides((o) => {
@@ -80,7 +84,16 @@ export function CustomizeForm({ doctype }: { doctype: string }) {
         breadcrumb={{ label: doctype, to: "/app/$doctype", params: { doctype } }}
         actions={
           <>
-            <Button variant="ghost" size="sm" onClick={() => { setOverrides({}); setClientScript(""); setServerScript(""); }}>
+            <Button
+              variant="ghost"
+              size="sm"
+              onClick={() => {
+                // Field overrides only: "__permissions" (the Role Permission Manager's) stays.
+                setOverrides((o) => Object.fromEntries(Object.entries(o).filter(([k]) => k.startsWith("__"))));
+                setClientScript("");
+                setServerScript("");
+              }}
+            >
               <RotateCcw className="size-4" /> Reset
             </Button>
             <Button variant="outline" size="sm" onClick={() => exportIt.mutate()} disabled={exportIt.isPending}>
@@ -124,8 +137,8 @@ export function CustomizeForm({ doctype }: { doctype: string }) {
                         <TableCell key={p} className="text-center">
                           <Checkbox
                             aria-label={`${f.fieldname} ${p}`}
-                            checked={Boolean(get(f.fieldname, p, f[p]))}
-                            onCheckedChange={(c) => put(f.fieldname, p, c === true, f[p])}
+                            checked={Boolean(get(f.fieldname, p, original(f, p)))}
+                            onCheckedChange={(c) => put(f.fieldname, p, c === true, Boolean(original(f, p)))}
                           />
                         </TableCell>
                       ))}
@@ -133,8 +146,8 @@ export function CustomizeForm({ doctype }: { doctype: string }) {
                         <Input
                           aria-label={`${f.fieldname} default`}
                           className="h-8"
-                          value={String(get(f.fieldname, "default", f.default ?? "") ?? "")}
-                          onChange={(e) => put(f.fieldname, "default", e.target.value, f.default ?? "")}
+                          value={String(get(f.fieldname, "default", original(f, "default") ?? "") ?? "")}
+                          onChange={(e) => put(f.fieldname, "default", e.target.value, original(f, "default") ?? "")}
                         />
                       </TableCell>
                     </TableRow>
