@@ -1,5 +1,6 @@
-//! The example plugins in examples/plugins build, pack, and pass their own
-//! tests in Loom's runtime with every route and job covered.
+//! The example plugins (examples/plugins) and the first-party ones
+//! (plugins/) build, pack, and pass their own tests in Loom's runtime with
+//! every route and job covered.
 //! whatsapp-assistant runs against a site with the examples/shop app (the
 //! Graph API and the model mocked); studio_whatsapp.rs checks Plugin Studio
 //! builds exactly its files.
@@ -54,14 +55,15 @@ struct Built {
     dist: Vec<String>,
 }
 
-/// Build a temporary copy of examples/plugins/<name> against a site with
-/// `site`'s DocTypes, pack it and run its tests; panics unless they pass and
-/// cover every route, job and hook.
-async fn build_and_test(name: &str, site: Vec<Meta>) -> Built {
+/// Build a temporary copy of the plugin in `folder` (relative to the repo)
+/// against a site with `site`'s DocTypes, pack it and run its tests; panics
+/// unless they pass and cover every route, job and hook.
+async fn build_and_test(folder: &str, site: Vec<Meta>) -> Built {
     let db = TestDb::migrated().await;
+    let name = folder.rsplit('/').next().unwrap_or(folder);
     let dir = std::env::temp_dir().join(format!("example-{name}-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
-    copy_dir(&repo().join("examples/plugins").join(name), &dir);
+    copy_dir(&repo().join(folder), &dir);
 
     // Its types, as `loom plugin types` writes them: the site's DocTypes,
     // its own, and its settings.
@@ -146,7 +148,7 @@ async fn build_and_test(name: &str, site: Vec<Meta>) -> Built {
 async fn the_whatsapp_assistant_builds_and_its_tests_pass() {
     skip_without_db!();
     skip_without_builder!();
-    let built = build_and_test("whatsapp-assistant", shop_doctypes()).await;
+    let built = build_and_test("examples/plugins/whatsapp-assistant", shop_doctypes()).await;
     assert!(built.report.tests.len() >= 20, "{:#?}", built.report);
     for file in [
         "dist/ui/inbox.html",
@@ -163,8 +165,10 @@ async fn the_whatsapp_assistant_builds_and_its_tests_pass() {
 }
 
 #[tokio::test]
-async fn the_anthropic_provider_builds_and_its_tests_pass() {
+async fn the_first_party_plugins_build_and_their_tests_pass() {
     skip_without_db!();
     skip_without_builder!();
-    build_and_test("anthropic-provider", vec![]).await;
+    for folder in ["plugins/anthropic", "plugins/email-channel"] {
+        build_and_test(folder, vec![]).await;
+    }
 }

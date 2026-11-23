@@ -74,8 +74,8 @@ tests and proposes exactly these files.
 You need:
 - a site with `Customer` (with `mobile_no`), `Sales Order`, `Sales Invoice`
   and `Item`. The [shop example app](../../shop/README.md) has them.
-- a language model plugin for `ctx.llm`, such as
-  [anthropic-provider](../anthropic-provider/README.md).
+- a language model plugin for `ctx.llm`, such as the first-party
+  [anthropic](../../../plugins/anthropic/README.md) plugin.
 - a WhatsApp Business number in Meta's WhatsApp Manager.
 
 1. **Install it.** In Plugin Studio, or from this folder:

@@ -24,8 +24,8 @@ Patil). Newest phase first.
     sidebar in Chromium.
 - **`examples/shop`**: customers, items, sales orders and invoices, the site
   the assistant answers about. The e2e site installs it.
-- **`examples/plugins/anthropic-provider`**: `llm.provider.anthropic`, so a
-  site has a model for `ctx.llm`.
+- The first-party `plugins/anthropic` and `plugins/email-channel` are now
+  built and tested in CI (`example_plugins.rs`).
 - Plugin SDK and harness:
   - `t.mockLlm` and `t.llmRequests` script the model in plugin tests, and
     `t.hmacSha256` signs test webhooks.
