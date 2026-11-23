@@ -101,16 +101,32 @@ POST /api/resource/{doctype}/{name}/cancel
 
 Changes `docstatus` from 1 to 2.
 
-## Workflow Action
+## Workflow Actions
+
+```
+GET /api/resource/{doctype}/{name}/workflow
+```
+
+The document's workflow state and the actions you can take on it now:
+
+```json
+{ "data": { "workflow": "Expense approval", "state": "Pending Approval", "doc_status": 0,
+  "transitions": [{ "action": "Approve", "next_state": "Approved", "next_doc_status": 1 }] } }
+```
+
+An action is listed only if its transition allows one of your roles, its
+condition holds, it isn't a self-approval the transition refuses, and your
+document permissions allow it (submit to submit, cancel to cancel, write to
+move a draft's state). The desk's Actions menu shows exactly this list.
 
 ```
 POST /api/resource/{doctype}/{name}/workflow
-{ "action": "Approve" }
+{ "action": "Approve", "comment": "Within policy" }
 ```
 
-Takes a workflow action on a DocType with an active workflow. The
-transition must exist from the document's state and allow one of your
-roles. It submits or cancels when the next state says so.
+Takes a workflow action, checked the same way again. It submits or cancels
+when the next state says so. The action, the states it moved between and
+the optional comment go in the document's activity.
 
 ## Fields only actions change
 

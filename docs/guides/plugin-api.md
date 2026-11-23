@@ -16,7 +16,7 @@ A service must be in the manifest's `requires` (or `optional`) to be used, excep
 | `insert<T extends DocTypeName>(doc: NewDoc<T> & { doctype: T }): Promise<Doc<T>>` | async | ✓ | `doc:write:<DocType>` | Create a document; its hooks run. Returns it as saved. |
 | `update<T extends DocTypeName>(doctype: T, name: string, changes: Partial<Doc<T>>): Promise<Doc<T>>` | async | ✓ | `doc:write:<DocType>` | Change some fields of a document; its hooks run. |
 | `submit<T extends DocTypeName>(doctype: T, name: string): Promise<Doc<T>>` | async | ✓ | `doc:submit:<DocType>` | Submit a draft. |
-| `applyWorkflowAction<T extends DocTypeName>(doctype: T, name: string, action: string): Promise<Doc<T>>` | async | ✓ | `doc:submit:<DocType>` | Apply a workflow action ("Approve", "Reject"…) as the person: the transition from the document's state must allow one of their roles. One to a submitted or cancelled state submits or cancels it. |
+| `applyWorkflowAction<T extends DocTypeName>(doctype: T, name: string, action: string, options?: { comment?: string }): Promise<Doc<T>>` | async | ✓ | `doc:submit:<DocType>` | Apply a workflow action ("Approve", "Reject"…) as the person: the transition from the document's state must allow one of their roles, its condition must hold, and the document's creator can't take one that refuses self-approval. One to a submitted or cancelled state submits or cancels it. The action and the optional comment go in the document's timeline. |
 | `cancel<T extends DocTypeName>(doctype: T, name: string): Promise<Doc<T>>` | async | ✓ | `doc:submit:<DocType>` | Cancel a submitted document. |
 | `delete<T extends DocTypeName>(doctype: T, name: string): Promise<void>` | async | ✓ | `doc:delete:<DocType>` | Delete a document. |
 

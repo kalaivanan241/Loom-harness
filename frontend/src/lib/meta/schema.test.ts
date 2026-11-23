@@ -22,6 +22,7 @@ const meta = {
     field({ fieldname: "status", fieldtype: "Select", options: "Open\nClosed" }),
     field({ fieldname: "reason", fieldtype: "Data", label: "Reason", mandatory_depends_on: 'eval:doc.status == "Closed"' }),
     field({ fieldname: "due", fieldtype: "Date" }),
+    field({ fieldname: "settings", fieldtype: "JSON" }),
   ],
 } as unknown as DocTypeMeta;
 
@@ -31,6 +32,13 @@ describe("docSchema", () => {
   it("accepts a valid document with missing optional fields", () => {
     expect(schema.safeParse({ customer: "Acme" }).success).toBe(true);
     expect(schema.safeParse({ customer: "Acme", amount: "12.50", qty: 3, status: "Open", due: "2026-01-31" }).success).toBe(true);
+  });
+
+  it("leaves a JSON field optional, and takes any JSON in it", () => {
+    // An unset JSON field used to block every save of a new document.
+    expect(schema.safeParse({ customer: "Acme" }).success).toBe(true);
+    expect(schema.safeParse({ customer: "Acme", settings: { a: [1, 2] } }).success).toBe(true);
+    expect(schema.safeParse({ customer: "Acme", settings: null }).success).toBe(true);
   });
 
   it("requires mandatory fields", () => {

@@ -1,0 +1,35 @@
+{
+  "name": "Demo Expense Claim",
+  "module": "Demo",
+  "naming_rule": "hash",
+  "is_submittable": true,
+  "title_field": "title",
+  "fields": [
+    { "fieldname": "title", "fieldtype": "Data", "label": "Title", "reqd": true, "in_list_view": true },
+    { "fieldname": "amount", "fieldtype": "Currency", "label": "Amount", "in_list_view": true },
+    { "fieldname": "workflow_state", "fieldtype": "Data", "label": "Approval", "in_list_view": true }
+  ],
+  "permissions": [
+    { "role": "Demo Requester", "read": true, "write": true, "create": true, "if_owner": true },
+    { "role": "Demo Approver", "read": true, "write": true, "submit": true, "cancel": true }
+  ],
+  "workflow": {
+    "name": "Expense approval",
+    "document_type": "Demo Expense Claim",
+    "is_active": true,
+    "states": [
+      { "state": "Draft", "doc_status": 0 },
+      { "state": "Pending Approval", "doc_status": 0 },
+      { "state": "Rejected", "doc_status": 0 },
+      { "state": "Approved", "doc_status": 1 },
+      { "state": "Cancelled", "doc_status": 2 }
+    ],
+    "transitions": [
+      { "state": "Draft", "action": "Send for approval", "next_state": "Pending Approval", "allowed": "Demo Requester" },
+      { "state": "Rejected", "action": "Send for approval", "next_state": "Pending Approval", "allowed": "Demo Requester" },
+      { "state": "Pending Approval", "action": "Approve", "next_state": "Approved", "allowed": "Demo Approver", "allow_self_approval": false },
+      { "state": "Pending Approval", "action": "Reject", "next_state": "Rejected", "allowed": "Demo Approver" },
+      { "state": "Approved", "action": "Cancel", "next_state": "Cancelled", "allowed": "Demo Approver" }
+    ]
+  }
+}

@@ -4,9 +4,7 @@
 
 # Frontend
 /frontend/node_modules
-/frontend-vue/node_modules
 /frontend/dist
-/frontend-vue/dist
 
 # Plugin tooling
 /packages/*/node_modules

@@ -389,12 +389,36 @@ pub async fn submit_doc(
 #[derive(serde::Deserialize)]
 pub struct WorkflowAction {
     action: String,
+    /// Recorded with the action in the document's timeline.
+    #[serde(default)]
+    comment: Option<String>,
 }
 
-/// POST /api/resource/:doctype/:name/workflow `{ "action": "Approve" }` —
-/// take a workflow action: the transition and its role are checked, and it
-/// submits or cancels when the next state says so. The only way
-/// `workflow_state` changes.
+/// GET /api/resource/:doctype/:name/workflow — the document's workflow state
+/// and the actions this user can take now (role, condition, self-approval
+/// and document permissions checked on the server). The desk only shows
+/// these.
+pub async fn workflow_status(
+    State(state): State<AppState>,
+    Extension(ctx): Extension<RequestContext>,
+    Path((doctype, name)): Path<(String, String)>,
+) -> Result<Json<Value>, (StatusCode, Json<Value>)> {
+    let meta = state
+        .cache
+        .get_effective_meta(&state.registry, &state.pool, &doctype)
+        .await
+        .map_err(|e| (StatusCode::NOT_FOUND, Json(json!({"error": e.to_string()}))))?;
+    let mut conn = super::conn(&state.pool).await?;
+    let status = controller::workflow_status_in(&mut conn, &ctx, &meta, &name)
+        .await
+        .map_err(|e| error_response(&e))?;
+    Ok(Json(json!({ "data": status })))
+}
+
+/// POST /api/resource/:doctype/:name/workflow `{ "action": "Approve",
+/// "comment": "…" }` — take a workflow action: the transition, its role,
+/// condition and self-approval rule are checked, and it submits or cancels
+/// when the next state says so. The only way `workflow_state` changes.
 pub async fn workflow_action(
     State(state): State<AppState>,
     Extension(ctx): Extension<RequestContext>,
@@ -412,6 +436,7 @@ pub async fn workflow_action(
         &meta,
         &name,
         &body.action,
+        body.comment.as_deref(),
         state.hook_runner.as_ref(),
     )
     .await

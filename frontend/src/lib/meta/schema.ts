@@ -53,7 +53,8 @@ export function fieldValueSchema(f: DocFieldMeta, childSchemas?: Map<string, z.Z
       return optional(z.string().regex(/^\d{2}:\d{2}(:\d{2})?/, "Must be a time (HH:MM)"));
     case "JSON":
     case "Geolocation":
-      return z.unknown();
+      // Optional like every other type: an unset JSON field is fine.
+      return z.unknown().optional();
     case "Table": {
       const child = f.options ? childSchemas?.get(f.options) : undefined;
       return z.union([z.array(child ?? z.record(z.string(), z.unknown())), z.null()]).optional();

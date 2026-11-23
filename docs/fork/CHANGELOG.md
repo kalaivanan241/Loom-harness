@@ -3,6 +3,39 @@
 All changes on top of upstream Loom (`08d59c2`, AGPL-3.0, by Shridar
 Patil). Newest phase first.
 
+## The Vue desk removed
+
+- Every item in `FRONTEND_PARITY.md` now has a test (`e2e/parity-shell`,
+  `parity-list`, `parity-form`, `parity-tools`, alongside the existing
+  specs), and `frontend-vue/` is deleted. It's in the git history before
+  this change.
+- Fixed on the way: a list's total ignored the search; a new document with
+  an empty JSON field couldn't be saved, and form-level validation errors
+  were never shown; another session's save threw away unsaved edits (the
+  form now keeps them and offers Reload); the row editor's labels pointed
+  at the grid cell; Save showed without write permission; Customize Form
+  compared with the customized meta and its Reset dropped role-permission
+  overrides; the Role Permission Manager missed roles held by users on the
+  User DocType. `/api/aggregate` takes `search`; `/api/customize` returns
+  the app's own field values (`app_fields`).
+
+## Workflow actions in the desk
+
+- Under an active workflow, the form's **Actions** menu replaces Submit and
+  Cancel, and the workflow state is a badge in the header. The server lists
+  the actions the user can take (`GET /api/resource/:doctype/:name/workflow`),
+  and the desk only displays them.
+- Transition rules are now enforced everywhere: the role, the transition's
+  `condition` (a Rhai expression over `doc` and `user`, no longer ignored),
+  and the new `allow_self_approval: false`, under which the creator can't
+  take the transition. One check (`Workflow::check`) serves listing,
+  `POST …/workflow`, `ctx.docs.applyWorkflowAction`, and plain Submit and
+  Cancel through a workflow.
+- Actions that submit or cancel ask for confirmation. Every action takes an
+  optional comment (`{ "action", "comment" }`, and
+  `applyWorkflowAction(doctype, name, action, { comment })` for plugins).
+  Each one is recorded in the timeline, submits and cancels included.
+
 ## Plugins P3.1 — after the P3 review
 
 - Upgrades apply only as their data review said. The review states what

@@ -1,9 +1,9 @@
-import { useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useForm, useStore, type AnyFieldApi } from "@tanstack/react-form";
 import { useQueries, useQuery } from "@tanstack/react-query";
 import { useBlocker, useNavigate } from "@tanstack/react-router";
 import { toast } from "sonner";
-import { ChevronDown, Copy, Loader2, Save, Send, Trash2, XCircle } from "lucide-react";
+import { ChevronDown, Copy, Loader2, RefreshCw, Save, Send, Trash2, XCircle } from "lucide-react";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import {
   AlertDialog,
@@ -36,6 +36,7 @@ import { cn } from "@/lib/utils";
 import { useSession } from "@/stores/session";
 import { useUi } from "@/stores/ui";
 import { ActivityTimeline } from "./activity-timeline";
+import { WorkflowActions, WorkflowStateBadge, useWorkflowStatus } from "./workflow-actions";
 import { findFieldType, PluginMount, PluginSlot, usePluginUi } from "@/features/plugins/trusted";
 import { ChildTableGrid } from "./child-table-grid";
 import { loadClientScript, runOnChange, type ClientScript } from "./client-script";
@@ -87,6 +88,24 @@ export function DocForm({ doctype, name }: DocFormProps) {
     return m;
   }, [childQueries, tableDoctypes]);
 
+  // A version saved elsewhere (realtime) replaces the form only while it
+  // has no unsaved edits. With edits, the form keeps them and offers to
+  // reload. This tab's own saves are always taken.
+  const dirtyHere = useUi((s) => Boolean(s.dirty[`${doctype}/${name}`]));
+  const [accepted, setAccepted] = useState<Doc | undefined>(undefined);
+  const ownChange = useRef(false);
+  const latest = isNew ? undefined : (doc.data as Doc | undefined);
+  const held =
+    latest && accepted && accepted.id === latest.id && accepted.modified !== latest.modified && dirtyHere && !ownChange.current
+      ? accepted
+      : undefined;
+  const current = held ?? latest;
+  useEffect(() => {
+    if (!current || current === accepted) return;
+    if (accepted && current.modified !== accepted.modified) ownChange.current = false;
+    setAccepted(current);
+  }, [current, accepted]);
+
   const error = meta.error ?? doc.error ?? childQueries.find((q) => q.error)?.error;
   if (error) {
     return (
@@ -101,7 +120,7 @@ export function DocForm({ doctype, name }: DocFormProps) {
     return <Spinner className="h-64" />;
   }
 
-  const initial = isNew ? newDoc(meta.data) : (doc.data as Doc);
+  const initial = isNew ? newDoc(meta.data) : (current as Doc);
   // Re-mount the form when the stored document changes (save, realtime).
   return (
     <DocFormInner
@@ -111,6 +130,11 @@ export function DocForm({ doctype, name }: DocFormProps) {
       meta={meta.data}
       childMetas={childMetas}
       initial={initial}
+      newer={held ? latest : undefined}
+      onReload={() => setAccepted(latest)}
+      expectChange={(yes) => {
+        ownChange.current = yes;
+      }}
     />
   );
 }
@@ -121,9 +145,15 @@ interface InnerProps {
   meta: DocTypeMeta;
   childMetas: Map<string, DocTypeMeta>;
   initial: Doc;
+  /** A newer version saved elsewhere while this form has unsaved edits. */
+  newer: Doc | undefined;
+  /** Drop the edits and show `newer`. */
+  onReload: () => void;
+  /** This form is about to change the stored document (or gave up). */
+  expectChange: (yes: boolean) => void;
 }
 
-function DocFormInner({ doctype, name, meta, childMetas, initial }: InnerProps) {
+function DocFormInner({ doctype, name, meta, childMetas, initial, newer, onReload, expectChange }: InnerProps) {
   const isNew = name === "new";
   const navigate = useNavigate();
   const { user, roles } = useSession();
@@ -135,6 +165,9 @@ function DocFormInner({ doctype, name, meta, childMetas, initial }: InnerProps) 
 
   const docstatus = docstatusOf(initial);
   const readOnlyDoc = docstatus !== 0;
+  // Under an active workflow, its actions take the place of Submit and Cancel.
+  const hasWorkflow = Boolean(meta.workflow?.is_active);
+  const workflow = useWorkflowStatus(doctype, name, hasWorkflow && !isNew);
   const perms = meta.permissions;
   const rLevels = useMemo(() => readLevels(perms, roles, user), [perms, roles, user]);
   const wLevels = useMemo(() => writeLevels(perms, roles, user), [perms, roles, user]);
@@ -159,7 +192,12 @@ function DocFormInner({ doctype, name, meta, childMetas, initial }: InnerProps) 
             .join("");
           fields[path] ??= issue.message;
         }
-        return { form: "Please fix the highlighted fields", fields };
+        // Name them: a field may be in a closed section or another tab.
+        const labels = [...new Set(r.error.issues.map((i) => String(i.path[0] ?? "")))]
+          .map((fn) => meta.fields.find((f) => f.fieldname === fn))
+          .map((f) => (f ? fieldLabel(f) : ""))
+          .filter(Boolean);
+        return { form: labels.length ? `Please fix: ${labels.join(", ")}` : "Please fix the highlighted fields", fields };
       },
     },
     onSubmit: async ({ value }) => {
@@ -182,10 +220,12 @@ function DocFormInner({ doctype, name, meta, childMetas, initial }: InnerProps) 
             toast("No changes to save");
             return;
           }
+          expectChange(true);
           await mutations.update.mutateAsync({ name, doc: changes });
           toast.success("Saved");
         }
       } catch (e) {
+        expectChange(false);
         setServerError(errorMessage(e));
         toast.error(errorMessage(e));
       }
@@ -199,6 +239,8 @@ function DocFormInner({ doctype, name, meta, childMetas, initial }: InnerProps) 
   const isDirty = useStore(form.store, (s) => s.isDirty);
   const isSubmitting = useStore(form.store, (s) => s.isSubmitting);
   const formError = useStore(form.store, (s) => s.errorMap.onSubmit);
+  // TanStack Form keeps a validator's `form` message as the form's error.
+  const formMessage = typeof formError === "string" ? formError : "";
   const dirty = isNew ? isDirty : changedKeys(values, initial).length > 0;
 
   useEffect(() => {
@@ -253,6 +295,7 @@ function DocFormInner({ doctype, name, meta, childMetas, initial }: InnerProps) 
   const visible = (f: DocFieldMeta, doc: Doc) =>
     !f.hidden && rLevels.has(f.permlevel) && (!f.depends_on || evaluateCondition(f.depends_on, doc));
   const fieldReadOnly = (f: DocFieldMeta, doc: Doc) =>
+    (f.fieldname === "workflow_state" && hasWorkflow) ||
     (readOnlyDoc && !(docstatus === 1 && f.allow_on_submit)) ||
     f.read_only ||
     !wLevels.has(f.permlevel) ||
@@ -262,6 +305,9 @@ function DocFormInner({ doctype, name, meta, childMetas, initial }: InnerProps) 
     f.reqd || (f.mandatory_depends_on ? evaluateCondition(f.mandatory_depends_on, doc) : false);
 
   const renderControl = (f: DocFieldMeta, fieldApi: AnyFieldApi, readOnly: boolean, compact: boolean) => {
+    // A grid cell and the row editor show the same field: only the editor's
+    // control has the id its label points at.
+    const id = compact ? `f-${fieldApi.name}-cell` : `f-${fieldApi.name}`;
     const pluginType = findFieldType(fieldTypes.entries, f.widget);
     if (pluginType) {
       // A trusted plugin's editor for this field; the value is stored as the field's type says.
@@ -269,7 +315,7 @@ function DocFormInner({ doctype, name, meta, childMetas, initial }: InnerProps) 
         <PluginMount
           entry={pluginType}
           origin={fieldTypes.origin}
-          props={{ id: `f-${fieldApi.name}`, field: f, value: fieldApi.state.value, readOnly, compact, onChange: (v: unknown) => fieldApi.handleChange(v) }}
+          props={{ id, field: f, value: fieldApi.state.value, readOnly, compact, onChange: (v: unknown) => fieldApi.handleChange(v) }}
         />
       );
     }
@@ -278,7 +324,7 @@ function DocFormInner({ doctype, name, meta, childMetas, initial }: InnerProps) 
     const errors = fieldApi.state.meta.errors.filter(Boolean);
     return (
       <Control
-        id={`f-${fieldApi.name}`}
+        id={id}
         field={f}
         value={fieldApi.state.value}
         onChange={(v) => fieldApi.handleChange(v)}
@@ -361,11 +407,13 @@ function DocFormInner({ doctype, name, meta, childMetas, initial }: InnerProps) 
   };
 
   const tabs = useMemo(() => buildLayout(meta.fields), [meta.fields]);
-  const canSubmit = meta.is_submittable && !isNew && docstatus === 0 && !dirty && can(perms, roles, user, "submit");
-  const canCancel = meta.is_submittable && docstatus === 1 && can(perms, roles, user, "cancel");
+  const canSubmit = !hasWorkflow && meta.is_submittable && !isNew && docstatus === 0 && !dirty && can(perms, roles, user, "submit");
+  const canCancel = !hasWorkflow && meta.is_submittable && docstatus === 1 && can(perms, roles, user, "cancel");
   const canAmend = meta.is_submittable && docstatus === 2 && can(perms, roles, user, "amend");
   const canDelete = !isNew && docstatus !== 1 && can(perms, roles, user, "delete");
-  const canSave = docstatus === 0 || (docstatus === 1 && meta.fields.some((f) => f.allow_on_submit));
+  const canSave =
+    can(perms, roles, user, isNew ? "create" : "write") &&
+    (docstatus === 0 || (docstatus === 1 && meta.fields.some((f) => f.allow_on_submit)));
   const busy = isSubmitting || Object.values(mutations).some((m) => m.isPending);
 
   async function runAction(kind: "submit" | "cancel" | "delete" | "amend") {
@@ -382,10 +430,12 @@ function DocFormInner({ doctype, name, meta, childMetas, initial }: InnerProps) 
         toast.success(`Amended as ${String(draft.id)}`);
         await navigate({ to: "/app/$doctype/$name", params: { doctype, name: String(draft.id) } });
       } else {
+        expectChange(true);
         await (kind === "submit" ? mutations.submit : mutations.cancel).mutateAsync(name);
         toast.success(kind === "submit" ? "Submitted" : "Cancelled");
       }
     } catch (e) {
+      expectChange(false);
       setServerError(errorMessage(e));
       toast.error(errorMessage(e));
     }
@@ -408,7 +458,8 @@ function DocFormInner({ doctype, name, meta, childMetas, initial }: InnerProps) 
         breadcrumb={{ label: doctype, to: "/app/$doctype", params: { doctype } }}
         badge={
           <>
-            {meta.is_submittable && !isNew && (
+            {hasWorkflow && !isNew && workflow.data && <WorkflowStateBadge state={workflow.data.state} docstatus={docstatus} />}
+            {!hasWorkflow && meta.is_submittable && !isNew && (
               <Badge variant="secondary" className={STATUS[docstatus].className} data-testid="docstatus">
                 {STATUS[docstatus].label}
               </Badge>
@@ -439,6 +490,15 @@ function DocFormInner({ doctype, name, meta, childMetas, initial }: InnerProps) 
                 <Copy className="size-4" /> Amend
               </Button>
             )}
+            {hasWorkflow && !isNew && workflow.data && (
+              <WorkflowActions
+                doctype={doctype}
+                name={name}
+                docstatus={docstatus}
+                transitions={workflow.data.transitions}
+                disabledReason={dirty ? "Save your changes first" : busy ? "Busy" : undefined}
+              />
+            )}
             {canSubmit && (
               <Button type="button" size="sm" onClick={() => setConfirm("submit")} disabled={busy}>
                 <Send className="size-4" /> Submit
@@ -456,10 +516,23 @@ function DocFormInner({ doctype, name, meta, childMetas, initial }: InnerProps) 
 
       <div className="flex-1 overflow-y-auto">
         <div className="mx-auto w-full max-w-6xl space-y-4 px-4 py-5 md:px-6">
-          {(serverError || (typeof formError === "object" && formError && "form" in formError)) && (
+          {(serverError || formMessage) && (
             <Alert variant="destructive">
               <AlertDescription>
-                {serverError || String((formError as { form?: string }).form ?? "")}
+                {serverError || formMessage}
+              </AlertDescription>
+            </Alert>
+          )}
+          {newer && (
+            <Alert data-testid="newer-version">
+              <AlertDescription className="flex flex-wrap items-center gap-3">
+                <span>
+                  {String(newer.modified_by ?? "Someone")} saved this document after you opened it. Your changes are kept: saving writes
+                  only the fields you changed. Reload to see theirs and drop yours.
+                </span>
+                <Button type="button" variant="outline" size="sm" onClick={onReload}>
+                  <RefreshCw className="size-4" /> Reload
+                </Button>
               </AlertDescription>
             </Alert>
           )}

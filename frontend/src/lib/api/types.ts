@@ -102,6 +102,8 @@ export interface Customization {
   overrides: Record<string, Record<string, unknown>>;
   client_script: string;
   server_script: string;
+  /** The app's own values (returned, never saved), to tell overrides from originals. */
+  app_fields?: Array<{ fieldname: string; hidden: boolean; reqd: boolean; read_only: boolean; default: unknown }>;
 }
 
 export interface RolePermissions {

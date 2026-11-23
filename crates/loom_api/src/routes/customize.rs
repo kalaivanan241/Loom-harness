@@ -10,9 +10,28 @@ use loom_core::context::RequestContext;
 
 /// GET /api/customize/:doctype — get customization for a DocType
 pub async fn get_customization(
+    State(state): State<AppState>,
     Extension(ctx): Extension<RequestContext>,
     Path(doctype): Path<String>,
 ) -> Result<Json<Value>, (StatusCode, Json<Value>)> {
+    // The app's own values for what can be overridden, so the desk can
+    // tell an override from the original (the effective meta has both).
+    let app_fields: Vec<Value> = match state.registry.get_meta(&doctype).await {
+        Ok(meta) => meta
+            .fields
+            .iter()
+            .map(|f| {
+                json!({
+                    "fieldname": f.fieldname,
+                    "hidden": f.hidden,
+                    "reqd": f.reqd,
+                    "read_only": f.read_only,
+                    "default": f.default,
+                })
+            })
+            .collect(),
+        Err(_) => Vec::new(),
+    };
     let row: Option<(Value, String)> = sqlx::query_as(
         "SELECT overrides, COALESCE(client_script, '') FROM \"__customization\" WHERE doctype = $1",
     )
@@ -49,6 +68,7 @@ pub async fn get_customization(
                 "overrides": overrides,
                 "client_script": client_script,
                 "server_script": server_script,
+                "app_fields": app_fields,
             }
         }))),
         None => Ok(Json(json!({
@@ -57,6 +77,7 @@ pub async fn get_customization(
                 "overrides": {},
                 "client_script": "",
                 "server_script": server_script,
+                "app_fields": app_fields,
             }
         }))),
     }
@@ -405,13 +426,11 @@ pub async fn get_role_permissions(
     let override_permissions: Option<Value> =
         row.and_then(|(overrides,)| overrides.get("__permissions").cloned());
 
-    // Get all distinct roles
-    let roles: Vec<String> = sqlx::query_scalar(
-        "SELECT DISTINCT jsonb_array_elements_text(roles) AS role FROM \"__user\" ORDER BY role",
-    )
-    .fetch_all(ctx.pool())
-    .await
-    .unwrap_or_default();
+    // Every role the site knows, and the roles this DocType's rules name.
+    let mut roles = loom_core::auth::known_roles(ctx.pool()).await;
+    roles.extend(meta.permissions.iter().map(|p| p.role.clone()));
+    roles.sort();
+    roles.dedup();
 
     Ok(Json(json!({
         "data": {
@@ -570,13 +589,7 @@ pub async fn get_permissions_by_role(
         da.cmp(db)
     });
 
-    // Get all distinct roles
-    let roles: Vec<String> = sqlx::query_scalar(
-        "SELECT DISTINCT jsonb_array_elements_text(roles) AS role FROM \"__user\" ORDER BY role",
-    )
-    .fetch_all(ctx.pool())
-    .await
-    .unwrap_or_default();
+    let roles = loom_core::auth::known_roles(ctx.pool()).await;
 
     Ok(Json(json!({
         "data": {
