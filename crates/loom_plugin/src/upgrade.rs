@@ -323,6 +323,44 @@ pub fn build_warnings(old: &crate::package::Package, new: &crate::package::Packa
         .collect()
 }
 
+/// The installed tables an upgrade from `old` to `new` locks while it
+/// applies: `locked` (columns or constraints change, so reads and writes
+/// wait for the whole apply) and `writes_paused` (only checked for
+/// existing data under a SHARE lock, so reads go on). Each is sorted.
+pub fn locks(old: &[Meta], new: &[Meta]) -> (Vec<String>, Vec<String>) {
+    // What the schema change looks at for a column.
+    let signature = |m: &Meta| -> Vec<String> {
+        let mut cols: Vec<String> = columns(m)
+            .iter()
+            .map(|f| {
+                format!(
+                    "{}:{:?}:{}:{}:{:?}:{:?}",
+                    f.fieldname, f.fieldtype, f.unique, f.reqd, f.precision, f.length
+                )
+            })
+            .collect();
+        cols.sort();
+        cols
+    };
+    let mut locked: Vec<String> = old
+        .iter()
+        .filter(|was| match new.iter().find(|d| d.name == was.name) {
+            None => true,
+            Some(now) => signature(was) != signature(now),
+        })
+        .map(|m| m.name.clone())
+        .collect();
+    locked.sort();
+    let mut paused: Vec<String> = risks(old, new)
+        .into_iter()
+        .map(|r| r.doctype)
+        .filter(|d| !locked.contains(d))
+        .collect();
+    paused.sort();
+    paused.dedup();
+    (locked, paused)
+}
+
 #[cfg(test)]
 mod tests {
     use std::collections::BTreeMap;
@@ -421,42 +459,4 @@ mod tests {
         );
         assert!(build_warnings(&old, &moved).is_empty());
     }
-}
-
-/// The installed tables an upgrade from `old` to `new` locks while it
-/// applies: `locked` (columns or constraints change, so reads and writes
-/// wait for the whole apply) and `writes_paused` (only checked for
-/// existing data under a SHARE lock, so reads go on). Each is sorted.
-pub fn locks(old: &[Meta], new: &[Meta]) -> (Vec<String>, Vec<String>) {
-    // What the schema change looks at for a column.
-    let signature = |m: &Meta| -> Vec<String> {
-        let mut cols: Vec<String> = columns(m)
-            .iter()
-            .map(|f| {
-                format!(
-                    "{}:{:?}:{}:{}:{:?}:{:?}",
-                    f.fieldname, f.fieldtype, f.unique, f.reqd, f.precision, f.length
-                )
-            })
-            .collect();
-        cols.sort();
-        cols
-    };
-    let mut locked: Vec<String> = old
-        .iter()
-        .filter(|was| match new.iter().find(|d| d.name == was.name) {
-            None => true,
-            Some(now) => signature(was) != signature(now),
-        })
-        .map(|m| m.name.clone())
-        .collect();
-    locked.sort();
-    let mut paused: Vec<String> = risks(old, new)
-        .into_iter()
-        .map(|r| r.doctype)
-        .filter(|d| !locked.contains(d))
-        .collect();
-    paused.sort();
-    paused.dedup();
-    (locked, paused)
 }
