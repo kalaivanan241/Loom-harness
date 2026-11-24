@@ -79,7 +79,7 @@ GET /api/settings/{key}
 PUT /api/settings/{key}
 ```
 
-Per-user key-value storage (saved views, workspace layout, sidebar preferences).
+Per-user key-value storage (workspace layout, sidebar preferences). List views have their own API: see [List views](../guides/list-views.md).
 
 ## Role Permissions
 

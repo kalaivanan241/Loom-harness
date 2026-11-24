@@ -142,6 +142,42 @@ pub async fn migrate_system_tables(pool: &PgPool) -> LoomResult<()> {
     .await
     .map_err(|e| LoomError::Internal(format!("Failed to create __user_settings table: {}", e)))?;
 
+    // __list_view: a DocType's list views (table, board, gallery, timeline).
+    // Shared ones everyone who can read the DocType sees; personal ones
+    // only their owner. Personal views used to live in __user_settings
+    // (`list_view:<doctype>`); they move here once.
+    for ddl in [
+        "CREATE TABLE IF NOT EXISTS \"__list_view\" (
+            id VARCHAR(32) PRIMARY KEY,
+            doctype VARCHAR(140) NOT NULL,
+            name VARCHAR(140) NOT NULL,
+            kind VARCHAR(20) NOT NULL DEFAULT 'table',
+            config JSONB NOT NULL DEFAULT '{}',
+            owner VARCHAR(140) NOT NULL,
+            shared BOOLEAN NOT NULL DEFAULT FALSE,
+            is_default BOOLEAN NOT NULL DEFAULT FALSE,
+            position INTEGER NOT NULL DEFAULT 0,
+            created TIMESTAMP DEFAULT NOW(),
+            modified TIMESTAMP DEFAULT NOW()
+        )",
+        "CREATE INDEX IF NOT EXISTS \"__list_view_doctype\" ON \"__list_view\" (doctype, shared, owner)",
+        "INSERT INTO \"__list_view\" (id, doctype, name, kind, config, owner, shared, is_default, position) \
+         SELECT md5(s.user_email || chr(31) || s.key || chr(31) || (v->>'name')), substring(s.key FROM 11), \
+                left(v->>'name', 140), 'table', \
+                jsonb_build_object('filters', COALESCE(v->'filters', '[]'::jsonb), 'columns', COALESCE(v->'columns', '[]'::jsonb), \
+                                   'sort_field', v->'sort_field', 'sort_order', v->'sort_order'), \
+                s.user_email, FALSE, COALESCE((v->>'is_default')::boolean, FALSE), t.ord::int \
+         FROM \"__user_settings\" s, jsonb_array_elements(CASE WHEN jsonb_typeof(s.value->'views') = 'array' THEN s.value->'views' ELSE '[]'::jsonb END) WITH ORDINALITY AS t(v, ord) \
+         WHERE s.key LIKE 'list\\_view:%' AND COALESCE(v->>'name', '') <> '' \
+         ON CONFLICT (id) DO NOTHING",
+        "DELETE FROM \"__user_settings\" WHERE key LIKE 'list\\_view:%'",
+    ] {
+        sqlx::query(ddl)
+            .execute(pool)
+            .await
+            .map_err(|e| LoomError::Internal(format!("Failed to migrate list views: {}", e)))?;
+    }
+
     // __user_permission: link-based row filtering per user
     sqlx::query(
         "CREATE TABLE IF NOT EXISTS \"__user_permission\" (

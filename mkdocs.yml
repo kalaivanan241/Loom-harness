@@ -69,6 +69,7 @@ nav:
     - Child Tables: guides/child-tables.md
     - Workflows: guides/workflows.md
     - fetch_from & depends_on: guides/fetch-from.md
+    - List views: guides/list-views.md
     - AI app builder: guides/ai-assistant.md
     - MCP (Claude Desktop, Claude Code): guides/mcp.md
   - Plugins:

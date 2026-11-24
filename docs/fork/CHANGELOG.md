@@ -3,6 +3,38 @@
 All changes on top of upstream Loom (`08d59c2`, AGPL-3.0, by Shridar
 Patil). Newest phase first.
 
+## List views: table, board, gallery, timeline
+
+- **Views of a DocType's list**, as tabs above it (*All*, shared views,
+  your own) with **＋** to make one:
+  - **Table**: columns, filters and sort (what saved views were).
+  - **Board**: a column per value of a Select, Link, Check or Data field
+    (or *Created by*), cards with chosen fields. Drag a card (or **⋯ →
+    Move to**) to change the field; refused changes put the card back.
+    People columns show initials.
+  - **Gallery**: cards with an Attach Image picture (initials when there's
+    none), chosen fields, three sizes.
+  - **Timeline**: bars from a start to an end date, Week/Month/Quarter,
+    *Today*, lanes by a field, colours by a Select field.
+- **Shared and personal**: shared views belong to the DocType and everyone
+  who can read it sees them; System Managers make and change them.
+  Personal views are their owner's; *Duplicate as my own* copies a shared
+  one. One default per scope; a person's own wins.
+- Changing a view's filters, sort or columns offers *Save to "…"* (or
+  *Save as my view* on a shared view you can't change). Filters no longer
+  drop the open view.
+- Sensible defaults: a board by the first Select field; a timeline's start
+  and end from field names (start/from… and end/due…); cards without the
+  title field.
+- Server: `__list_view` and `/api/list-views/:doctype` (list, create,
+  update, delete), each view checked against the DocType. Personal views
+  kept in user settings (`list_view:<doctype>`) move over once.
+- Docs: `docs/guides/list-views.md`. Tests: `list_views.rs` (shared and
+  personal, permissions, validation, defaults, the move) and
+  `list-views.spec.ts` (board by menu and drag, gallery, timeline, another
+  person, edit and delete); the saved-views test in `parity-list.spec.ts`
+  uses the new bar.
+
 ## Fix: revised scripts no longer block approval
 
 - When the assistant proposed a DocType's script again, the changeset

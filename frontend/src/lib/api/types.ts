@@ -119,15 +119,6 @@ export interface RolePermEntry extends DocPermMeta {
   is_submittable: boolean;
 }
 
-export interface SavedView {
-  name: string;
-  is_default?: boolean;
-  filters: Filter[];
-  columns: string[];
-  sort_field: string;
-  sort_order: "asc" | "desc";
-}
-
 export interface AggregateRow {
   key: unknown;
   value: string;
