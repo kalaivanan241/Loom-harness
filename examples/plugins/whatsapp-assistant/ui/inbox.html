@@ -1,0 +1,29 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>WhatsApp inbox</title>
+    <link rel="stylesheet" href="./inbox/inbox.css" />
+  </head>
+  <body>
+    <main class="inbox">
+      <aside class="list" aria-label="Conversations">
+        <div class="list-head">
+          <h1>WhatsApp</h1>
+          <select id="mode" aria-label="Show">
+            <option value="">All</option>
+            <option value="human">Waiting for a person</option>
+            <option value="bot">With the assistant</option>
+            <option value="closed">Closed</option>
+          </select>
+        </div>
+        <ul id="conversations"></ul>
+      </aside>
+      <section class="thread" id="thread" aria-live="polite">
+        <p class="empty">Pick a conversation.</p>
+      </section>
+    </main>
+    <script type="module" src="./inbox/main.ts"></script>
+  </body>
+</html>

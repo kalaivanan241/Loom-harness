@@ -26,6 +26,66 @@ use crate::pool::{Invocation, Lane};
 use crate::serve::{self, CallEnv, Conn};
 
 const PROVIDER_PREFIX: &str = "llm.provider.";
+
+/// Scripted model replies, for tests (`t.mockLlm`) and sandboxes. While
+/// replies are set, `ctx.llm.run` takes them in turn (the last one repeats)
+/// instead of calling a provider, and keeps each request it would have
+/// sent, so a test can check what the model was shown.
+#[derive(Debug, Default)]
+pub struct LlmMocks {
+    replies: std::sync::Mutex<Vec<Value>>,
+    seen: std::sync::Mutex<Vec<Value>>,
+}
+
+impl LlmMocks {
+    /// Answer with `replies` in turn: each `{ content, stopReason, usage }`
+    /// as a provider returns it (a plain string is a text answer).
+    pub fn set(&self, replies: Vec<Value>) {
+        *self.replies.lock().unwrap_or_else(|e| e.into_inner()) = replies;
+    }
+
+    pub fn clear(&self) {
+        self.replies
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clear();
+        self.seen.lock().unwrap_or_else(|e| e.into_inner()).clear();
+    }
+
+    /// The requests the model was sent, in order.
+    pub fn seen(&self) -> Vec<Value> {
+        self.seen.lock().unwrap_or_else(|e| e.into_inner()).clone()
+    }
+
+    fn armed(&self) -> bool {
+        !self
+            .replies
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .is_empty()
+    }
+
+    fn complete(&self, request: Value) -> Value {
+        self.seen
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .push(request);
+        let mut replies = self.replies.lock().unwrap_or_else(|e| e.into_inner());
+        let reply = match replies.len() {
+            0 => Value::Null,
+            1 => replies[0].clone(),
+            _ => replies.remove(0),
+        };
+        match reply {
+            Value::String(text) => json!({
+                "content": [{ "type": "text", "text": text }],
+                "stopReason": "end_turn",
+                "usage": { "inputTokens": 0, "outputTokens": 0 },
+            }),
+            other => other,
+        }
+    }
+}
 const DEFAULT_MAX_TOKENS: u64 = 16_000;
 /// A model call can take minutes; the provider's `complete` gets this long
 /// (the caller's own wall clock still applies, so call from a job).
@@ -122,7 +182,12 @@ pub async fn run(
         .iter()
         .map(|t| json!({ "name": t.name, "description": t.description, "input_schema": t.input }))
         .collect();
-    let key = provider(env).await?;
+    // Scripted replies (tests, sandboxes) stand in for the provider.
+    let mock = env.plugin.llm.as_ref().filter(|m| m.armed()).cloned();
+    let key = match mock {
+        Some(_) => String::new(),
+        None => provider(env).await?,
+    };
     let pool = env.ctx.pool();
 
     let (mut input_tokens, mut output_tokens) = (0u64, 0u64);
@@ -136,15 +201,20 @@ pub async fn run(
             "tools": tool_specs,
             "maxTokens": max_tokens.min(left),
         });
-        let res = Box::pin(serve::run_service(
-            conn,
-            env,
-            &key,
-            "complete",
-            &[request],
-            Some(PROVIDER_LIMITS),
-        ))
-        .await?;
+        let res = match &mock {
+            Some(m) => m.complete(request),
+            None => {
+                Box::pin(serve::run_service(
+                    conn,
+                    env,
+                    &key,
+                    "complete",
+                    &[request],
+                    Some(PROVIDER_LIMITS),
+                ))
+                .await?
+            }
+        };
         let (i, o) = (
             res["usage"]["inputTokens"].as_u64().unwrap_or(0),
             res["usage"]["outputTokens"].as_u64().unwrap_or(0),

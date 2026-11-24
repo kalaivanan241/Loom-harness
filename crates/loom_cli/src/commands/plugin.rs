@@ -346,6 +346,24 @@ async fn registry(site: &Site) -> anyhow::Result<(sqlx::PgPool, Arc<DocTypeRegis
     Ok((pool, Arc::new(registry)))
 }
 
+/// `doctypes/*.json` by path ("doctypes/x.json"), as text.
+fn own_doctype_files(dir: &Path) -> std::collections::BTreeMap<String, String> {
+    let mut out = std::collections::BTreeMap::new();
+    for entry in std::fs::read_dir(dir.join("doctypes"))
+        .into_iter()
+        .flatten()
+        .flatten()
+    {
+        let path = entry.path();
+        if path.extension().is_some_and(|e| e == "json") {
+            if let (Some(name), Ok(text)) = (path.file_name(), std::fs::read_to_string(&path)) {
+                out.insert(format!("doctypes/{}", name.to_string_lossy()), text);
+            }
+        }
+    }
+    out
+}
+
 /// The plugin's own DocTypes, from `doctypes/*.json`.
 fn own_doctypes(dir: &Path) -> anyhow::Result<Vec<Meta>> {
     let mut out = Vec::new();
@@ -373,7 +391,13 @@ async fn types(dir: &Path, site: &Site) -> anyhow::Result<()> {
     let own = own_doctypes(dir)?;
     metas.retain(|m| !own.iter().any(|o| o.name == m.name));
     metas.extend(own);
-    std::fs::write(dir.join("loom-site.d.ts"), sdk::site_dts(&metas))?;
+    let manifest = std::fs::read_to_string(dir.join("plugin.json")).unwrap_or_default();
+    let files: std::collections::BTreeMap<String, String> = own_doctype_files(dir);
+    let settings = sdk::settings_meta(&manifest, |p| files.get(p).map(String::as_str));
+    std::fs::write(
+        dir.join("loom-site.d.ts"),
+        sdk::site_dts(&metas, settings.as_ref()),
+    )?;
 
     // For editors: the same types the builder checks against.
     let packages = packages_dir()?;

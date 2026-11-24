@@ -1,0 +1,23 @@
+{
+  "name": "WA Message",
+  "module": "WhatsApp Assistant",
+  "naming_rule": "hash",
+  "sort_field": "creation",
+  "sort_order": "asc",
+  "fields": [
+    { "fieldname": "conversation", "fieldtype": "Link", "label": "Conversation", "options": "WA Conversation", "reqd": true, "in_list_view": true },
+    { "fieldname": "wa_message_id", "fieldtype": "Data", "label": "WhatsApp message ID", "unique": true },
+    { "fieldname": "direction", "fieldtype": "Select", "label": "Direction", "options": "in\nout", "reqd": true, "in_list_view": true },
+    { "fieldname": "sender", "fieldtype": "Select", "label": "From", "options": "customer\nbot\nstaff\nsystem", "reqd": true, "in_list_view": true },
+    { "fieldname": "sent_by", "fieldtype": "Data", "label": "Sent by" },
+    { "fieldname": "body", "fieldtype": "Text", "label": "Message", "in_list_view": true },
+    { "fieldname": "kind", "fieldtype": "Select", "label": "Kind", "options": "text\ntemplate\nmedia\nother", "default": "text" },
+    { "fieldname": "status", "fieldtype": "Select", "label": "Status", "options": "received\nsent\ndelivered\nread\nfailed", "in_list_view": true },
+    { "fieldname": "sent_at", "fieldtype": "Datetime", "label": "Time" },
+    { "fieldname": "error", "fieldtype": "Text", "label": "Error" }
+  ],
+  "permissions": [
+    { "role": "System Manager", "read": true, "write": true, "create": true, "delete": true },
+    { "role": "WhatsApp Agent", "read": true, "write": true, "create": true }
+  ]
+}

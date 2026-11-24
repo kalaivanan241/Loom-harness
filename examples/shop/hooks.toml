@@ -1,0 +1,19 @@
+[[workspace]]
+icon = "users"
+label = "Customers"
+route = "/app/Customer"
+
+[[workspace]]
+icon = "cube"
+label = "Items"
+route = "/app/Item"
+
+[[workspace]]
+icon = "document"
+label = "Sales Orders"
+route = "/app/Sales Order"
+
+[[workspace]]
+icon = "document"
+label = "Sales Invoices"
+route = "/app/Sales Invoice"

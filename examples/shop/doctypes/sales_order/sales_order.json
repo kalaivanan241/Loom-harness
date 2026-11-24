@@ -1,0 +1,16 @@
+{
+  "name": "Sales Order",
+  "module": "Shop",
+  "naming_rule": "series",
+  "autoname": "SO-#####",
+  "is_submittable": true,
+  "fields": [
+    { "fieldname": "customer", "fieldtype": "Link", "label": "Customer", "options": "Customer", "reqd": true, "in_list_view": true, "in_standard_filter": true },
+    { "fieldname": "order_date", "fieldtype": "Date", "label": "Order Date", "in_list_view": true },
+    { "fieldname": "delivery_date", "fieldtype": "Date", "label": "Delivery Date" },
+    { "fieldname": "status", "fieldtype": "Select", "label": "Status", "options": "To Deliver\nShipped\nDelivered\nCancelled", "default": "To Deliver", "in_list_view": true },
+    { "fieldname": "items", "fieldtype": "Table", "label": "Items", "options": "Sales Order Item" },
+    { "fieldname": "grand_total", "fieldtype": "Currency", "label": "Grand Total", "read_only": true, "in_list_view": true }
+  ],
+  "permissions": [{ "role": "System Manager", "read": true, "write": true, "create": true, "delete": true, "submit": true, "cancel": true, "amend": true }, { "role": "Sales User", "read": true, "write": true, "create": true }]
+}

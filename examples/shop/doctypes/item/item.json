@@ -1,0 +1,16 @@
+{
+  "name": "Item",
+  "module": "Shop",
+  "naming_rule": "by_fieldname",
+  "autoname": "item_code",
+  "title_field": "item_name",
+  "search_fields": ["item_name", "description"],
+  "fields": [
+    { "fieldname": "item_code", "fieldtype": "Data", "label": "Item Code", "reqd": true, "in_list_view": true },
+    { "fieldname": "item_name", "fieldtype": "Data", "label": "Item Name", "reqd": true, "in_list_view": true },
+    { "fieldname": "description", "fieldtype": "Text", "label": "Description" },
+    { "fieldname": "price", "fieldtype": "Currency", "label": "Price", "in_list_view": true },
+    { "fieldname": "in_stock", "fieldtype": "Check", "label": "In stock", "default": "1" }
+  ],
+  "permissions": [{ "role": "System Manager", "read": true, "write": true, "create": true, "delete": true, "submit": true, "cancel": true, "amend": true }, { "role": "Sales User", "read": true, "write": true, "create": true }]
+}

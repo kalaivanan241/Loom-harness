@@ -3,7 +3,7 @@
 // against a temporary copy of the site's schema, with the plugin installed
 // and its approved permissions, so they exercise the real host.
 
-import type { Doc, DocTypeName, HookEvent, NewDoc } from "@loom/plugin-sdk";
+import type { Doc, DocChanges, DocTypeName, HookEvent, LlmBlock, LlmMessage, NewDoc } from "@loom/plugin-sdk";
 
 export declare function describe(name: string, body: () => void): void;
 export declare function it(name: string, body: (t: TestContext) => unknown): void;
@@ -36,6 +36,12 @@ export interface MockResponse {
   body?: unknown;
 }
 
+export interface MockLlmReply {
+  content: LlmBlock[];
+  /** "tool_use" to have the tool_use blocks run; "end_turn" to finish. */
+  stopReason: string;
+  usage?: { inputTokens: number; outputTokens: number };
+}
 export interface Response {
   status: number;
   headers: Record<string, string>;
@@ -50,7 +56,7 @@ export interface TestContext {
   /** Documents as Administrator sees them, newest first. */
   list<T extends DocTypeName>(doctype: T, options?: { filters?: Record<string, unknown>; limit?: number }): Promise<Doc<T>[]>;
   /** Run the plugin's hooks for `event` on `doc` without saving anything; returns the doc with their changes. */
-  fire<T extends DocTypeName>(doctype: T, event: HookEvent, doc: Partial<Doc<T>>): Promise<Doc<T>>;
+  fire<T extends DocTypeName>(doctype: T, event: HookEvent, doc: DocChanges<T>): Promise<Doc<T>>;
   /** Call one of the plugin's routes (`path` relative to its namespace). */
   request(method: string, path: string, options?: { body?: unknown; headers?: Record<string, string> }): Promise<Response>;
   /** Call one of the plugin's ai.tools as the assistant would, as this user. */
@@ -73,6 +79,16 @@ export interface TestContext {
   emails(): Promise<{ to: string[]; cc: string[]; bcc: string[]; subject: string; text: string | null; html: string | null; replyTo: string | null }[]>;
   /** In-app notifications (ctx.notify.send), oldest first. */
   notifications(): Promise<{ to: string; title: string; body: string; link: string | null }[]>;
+  /**
+   * Answer ctx.llm.run with these model replies in turn (the last one
+   * repeats), instead of a provider. A string is a text answer; a
+   * `MockLlmReply` can call the plugin's tools, which then really run.
+   */
+  mockLlm(replies: string | MockLlmReply | (string | MockLlmReply)[]): Promise<void>;
+  /** What the model was sent on each call (system prompt, messages with tool results, tools). */
+  llmRequests(): Promise<{ system: string | null; messages: LlmMessage[]; tools: { name: string; description: string; input_schema: unknown }[] }[]>;
+  /** HMAC-SHA256 of `text` with `key`, as hex: to sign a test's webhook bodies as the sender would. */
+  hmacSha256(key: string, text: string): Promise<string>;
   /** The requests the plugin sent, in order. */
   httpRequests(): Promise<{ method: string; url: string; headers: Record<string, string>; body: string }[]>;
   /** What the plugin registered. */

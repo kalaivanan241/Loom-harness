@@ -345,6 +345,7 @@ impl Harness<'_> {
             .execute(&self.sb.pool)
             .await?;
         self.sb.mocks.clear();
+        self.sb.llm.clear();
         Ok(())
     }
 
@@ -517,6 +518,18 @@ impl Harness<'_> {
                 self.sb.mocks.set(&text(0), responses);
                 Ok(Value::Null)
             }
+            "mockLlm" => {
+                let list = match arg(0) {
+                    Value::Array(items) => items,
+                    one => vec![one],
+                };
+                self.sb.llm.set(list);
+                Ok(Value::Null)
+            }
+            "llmRequests" => Ok(Value::Array(self.sb.llm.seen())),
+            // To sign a test's webhook bodies the way the sender would.
+            "hmacSha256" => crate::helpers::call("crypto", "hmacSha256", &r.args)
+                .unwrap_or_else(|| Err(HostError::new("NotFound", "no hmacSha256"))),
             "httpRequests" => Ok(self
                 .sb
                 .mocks

@@ -38,3 +38,9 @@ sites/uploads/
 Thumbs.db
 /frontend/e2e/fixtures/*/dist
 eval-results/
+
+# What `loom plugin types/build/pack` write in an example plugin's folder
+/examples/plugins/*/dist/
+/examples/plugins/*/loom-site.d.ts
+/examples/plugins/*/tsconfig.json
+/examples/plugins/*/*.loomplugin

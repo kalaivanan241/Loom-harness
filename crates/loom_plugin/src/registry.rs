@@ -120,6 +120,8 @@ pub struct ActivePlugin {
     pub usage: crate::usage::Usage,
     /// Where `ctx.http.fetch` goes.
     pub http: Arc<dyn crate::outbound::Transport>,
+    /// Scripted model replies for `ctx.llm.run` (tests and sandboxes).
+    pub llm: Option<Arc<crate::llm::LlmMocks>>,
 }
 
 /// The host calls a plugin made and the handlers that ran, in order (for

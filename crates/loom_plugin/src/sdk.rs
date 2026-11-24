@@ -32,11 +32,17 @@ export interface SystemFields {
 
 export type Doc<T extends DocTypeName = DocTypeName> =
   (T extends keyof DocTypes ? DocTypes[T] : Record<string, unknown>) & SystemFields;
-/** A new document: the DocType's fields, required ones required. */
-export type NewDoc<T extends DocTypeName = DocTypeName> =
-  T extends keyof DocTypes ? DocTypes[T] : Record<string, unknown>;
 export type ChildDoc<T extends DocTypeName = DocTypeName> =
   Doc<T> & { idx: number; parent: string; parentfield: string; parenttype: string };
+/** A child row being written: its fields, with the ones Loom sets optional. */
+export type NewChildRow<R> = Omit<R, keyof SystemFields | "idx" | "parent" | "parentfield" | "parenttype"> &
+  Partial<SystemFields & { idx: number }>;
+type Writable<V> = V extends ChildDoc<DocTypeName>[] ? NewChildRow<V[number]>[] : V;
+/** A new document: the DocType's fields, required ones required; child rows without the fields Loom sets. */
+export type NewDoc<T extends DocTypeName = DocTypeName> =
+  T extends keyof DocTypes ? { [K in keyof DocTypes[T]]: Writable<DocTypes[T][K]> } : Record<string, unknown>;
+/** Changes to a document: any of its fields; child rows as in NewDoc. */
+export type DocChanges<T extends DocTypeName = DocTypeName> = { [K in keyof Doc<T>]?: Writable<Doc<T>[K]> };
 
 /** An exact decimal, as a string ("19.99"). Currency fields are Money. */
 export type Money = string & { readonly __money?: true };
@@ -79,7 +85,7 @@ export interface CommitEvent<T extends DocTypeName = DocTypeName> {
 export type HookHandler<T extends DocTypeName = DocTypeName, E extends HookEvent = HookEvent> =
   E extends "after_commit"
     ? (event: CommitEvent<T>) => unknown
-    : (doc: Doc<T>, info: HookInfo) => Partial<Doc<T>> | void | Promise<Partial<Doc<T>> | void>;
+    : (doc: Doc<T>, info: HookInfo) => DocChanges<T> | void | Promise<DocChanges<T> | void>;
 
 export interface Disposable {
   /** Undo the registration (only during setup). */
@@ -465,7 +471,10 @@ pub fn api_markdown() -> String {
 }
 
 /// A site's `loom-site.d.ts`: its DocTypes, typed.
-pub fn site_dts(metas: &[Meta]) -> String {
+/// `settings` is the plugin's settings DocType (`settings` in plugin.json):
+/// its fields become `Settings`, all optional, since an admin may not have
+/// set them yet.
+pub fn site_dts(metas: &[Meta], settings: Option<&Meta>) -> String {
     let mut metas: Vec<&Meta> = metas.iter().collect();
     metas.sort_by(|a, b| a.name.cmp(&b.name));
     let mut out = String::from(
@@ -485,8 +494,25 @@ pub fn site_dts(metas: &[Meta]) -> String {
         }
         out.push_str("    };\n");
     }
-    out.push_str("  }\n}\n");
+    out.push_str("  }\n");
+    if let Some(settings) = settings {
+        out.push_str("  interface Settings {\n");
+        for f in &settings.fields {
+            if let Some(ty) = ts_type(&f.fieldtype, f.options.as_deref()) {
+                let _ = writeln!(out, "    {}?: {ty};", key(&f.fieldname));
+            }
+        }
+        out.push_str("  }\n");
+    }
+    out.push_str("}\n");
     out
+}
+
+/// The settings DocType a plugin's manifest names, from its files.
+pub fn settings_meta<'a>(manifest: &str, file: impl Fn(&str) -> Option<&'a str>) -> Option<Meta> {
+    let manifest: serde_json::Value = serde_json::from_str(manifest).ok()?;
+    let path = manifest.get("settings")?.as_str()?;
+    serde_json::from_str(file(path)?).ok()
 }
 
 fn ts_type(ft: &FieldType, options: Option<&str>) -> Option<String> {
@@ -597,7 +623,25 @@ mod tests {
             ],
             ..Meta::default()
         };
-        let dts = site_dts(&[meta]);
+        let settings = Meta {
+            name: "HT Settings".into(),
+            fields: vec![
+                field("phone_number_id", FieldType::Data, None, true),
+                field("max_replies", FieldType::Int, None, false),
+                field("bot_enabled", FieldType::Check, None, false),
+            ],
+            ..Meta::default()
+        };
+        let dts = site_dts(&[meta], Some(&settings));
+        // Settings are all optional: an admin may not have set them.
+        for line in [
+            "interface Settings {",
+            "phone_number_id?: string;",
+            "max_replies?: number;",
+            "bot_enabled?: boolean;",
+        ] {
+            assert!(dts.contains(line), "missing {line:?} in\n{dts}");
+        }
         for line in [
             "\"Sales Invoice\": {",
             "customer: string;",

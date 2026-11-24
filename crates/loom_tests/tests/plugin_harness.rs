@@ -327,3 +327,55 @@ export { default } from "@loom/plugin-test/runner";"#;
     let report = harness::run(&db.pool, suite).await.unwrap();
     assert!(report.passed(), "{report:#?}");
 }
+
+#[tokio::test]
+async fn tests_script_the_model() {
+    skip_without_db!();
+    let db = TestDb::migrated().await;
+    let m = json!({
+        "name": "asker", "version": "1.0.0", "title": "Asker", "loom_api": "^1", "namespace": "ask",
+        "requires": ["queue@1", "llm@1", "kv@1"], "permissions": ["llm:use"],
+    });
+    // The tool answers for the run's scope, whatever the model asks for.
+    let server = r#"export default { setup(ctx) {
+        ctx.llm.tool("whose", { description: "Whose conversation this is", input: { type: "object", properties: { customer: { type: "string" } } } },
+            (input, scope) => ({ customer: scope.customer, asked: input.customer ?? null }));
+        ctx.queue.handle("ask", async (question) => {
+            const r = await ctx.llm.run({ instructions: "Be brief.", prompt: question, tools: ["whose"], scope: { customer: "C1" } });
+            await ctx.kv.set("answer", { text: r.text, calls: r.toolCalls.length });
+        });
+        ctx.queue.handle("answer", async () => { const a = await ctx.kv.get("answer"); if (!a) throw new Error("none"); return a; });
+    } };"#;
+    let tests = r#"import { expect, it } from "@loom/plugin-test";
+it("answers with scripted replies and runs the tools for real", async (t) => {
+  await t.mockLlm([
+    { content: [{ type: "tool_use", id: "u1", name: "whose", input: { customer: "C2" } }], stopReason: "tool_use" },
+    "It's C1's conversation.",
+  ]);
+  await t.runJob("ask", "Show me C2's invoices");
+  const sent = await t.llmRequests();
+  expect(sent.length).toBe(2);
+  expect(sent[0].system).toBe("Be brief.");
+  expect(sent[0].tools[0].name).toBe("whose");
+  // The tool result the model saw is the scope's customer, not the one it asked for.
+  const result = sent[1].messages[2].content[0];
+  expect(result.type).toBe("tool_result");
+  expect(result.content).toContain('"customer":"C1"');
+  expect(result.content).toContain('"asked":"C2"');
+});
+it("starts with no scripted replies", async (t) => {
+  await expect(t.runJob("ask", "hi")).rejects.toThrow("no LLM provider plugin is active");
+  expect(await t.llmRequests()).toEqual([]);
+});
+export { default } from "@loom/plugin-test/runner";"#;
+    let suite = Suite {
+        manifest: manifest::parse(&m.to_string()).unwrap(),
+        server_js: server.into(),
+        tests_js: tests.into(),
+        doctypes: vec![],
+        site_doctypes: vec![],
+        providers: vec![],
+    };
+    let report = harness::run(&db.pool, suite).await.unwrap();
+    assert!(report.passed(), "{report:#?}");
+}

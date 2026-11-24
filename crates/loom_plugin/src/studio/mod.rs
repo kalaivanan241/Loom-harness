@@ -1206,5 +1206,8 @@ async fn site_types(session: &Session, files: &BTreeMap<String, String>) -> Stri
         .collect();
     metas.retain(|m| !own.iter().any(|o| o.name == m.name));
     metas.extend(own);
-    crate::sdk::site_dts(&metas)
+    let settings = files
+        .get("plugin.json")
+        .and_then(|m| crate::sdk::settings_meta(m, |p| files.get(p).map(String::as_str)));
+    crate::sdk::site_dts(&metas, settings.as_ref())
 }

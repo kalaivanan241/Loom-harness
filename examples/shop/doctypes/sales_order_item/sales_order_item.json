@@ -1,0 +1,13 @@
+{
+  "name": "Sales Order Item",
+  "module": "Shop",
+  "is_child_table": true,
+  "naming_rule": "hash",
+  "fields": [
+    { "fieldname": "item", "fieldtype": "Link", "label": "Item", "options": "Item", "reqd": true, "in_list_view": true },
+    { "fieldname": "qty", "fieldtype": "Int", "label": "Qty", "in_list_view": true },
+    { "fieldname": "rate", "fieldtype": "Currency", "label": "Rate", "in_list_view": true },
+    { "fieldname": "amount", "fieldtype": "Currency", "label": "Amount", "read_only": true, "in_list_view": true }
+  ],
+  "permissions": []
+}

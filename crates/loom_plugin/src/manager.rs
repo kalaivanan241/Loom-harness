@@ -39,6 +39,8 @@ pub struct ManagerConfig {
     pub dev: bool,
     /// Where `ctx.http.fetch` goes: the network, or mocks.
     pub http: Arc<dyn crate::outbound::Transport>,
+    /// Scripted model replies for `ctx.llm.run` (tests and sandboxes).
+    pub llm: Option<Arc<crate::llm::LlmMocks>>,
 }
 
 impl Default for ManagerConfig {
@@ -54,6 +56,7 @@ impl Default for ManagerConfig {
             http: Arc::new(crate::outbound::Network::new(Arc::new(
                 crate::outbound::SystemLookup,
             ))),
+            llm: None,
         }
     }
 }
@@ -670,6 +673,7 @@ impl PluginManager {
             recorder: real.recorder.clone(),
             usage: Default::default(),
             http: real.http.clone(),
+            llm: real.llm.clone(),
             pool,
         }))
     }
@@ -765,6 +769,7 @@ impl PluginManager {
             recorder: self.config.record.then(Default::default),
             usage: Default::default(),
             http: self.config.http.clone(),
+            llm: self.config.llm.clone(),
             pool,
         });
         let regs = &active.registrations;

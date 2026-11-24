@@ -154,6 +154,7 @@ pub async fn run(
         recorder: None,
         usage: Default::default(),
         http: Arc::new(crate::outbound::Mocks::default()),
+        llm: None,
         pool: pool.clone(),
     });
     let base = RequestContext::system(ctx.pool().clone(), registry);

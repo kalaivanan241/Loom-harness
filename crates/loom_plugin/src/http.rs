@@ -85,6 +85,24 @@ pub struct Outgoing {
     pub body: Vec<u8>,
 }
 
+/// The response for a route that threw one of the host's own errors and
+/// didn't catch it: the person wasn't allowed (403), something wasn't
+/// there (404) or the input was wrong (400). These are about the request,
+/// not a fault in the plugin, so the person sees the reason. Anything else
+/// is a 500 (`None`).
+pub fn thrown_response(e: &crate::error::PluginError) -> Option<Value> {
+    let crate::error::PluginError::Thrown { name, message, .. } = e else {
+        return None;
+    };
+    let status = match name.as_str() {
+        "PermissionDenied" => 403,
+        "NotFound" => 404,
+        "ValidationError" => 400,
+        _ => return None,
+    };
+    Some(serde_json::json!({ "status": status, "body": { "error": message, "error_type": name } }))
+}
+
 /// `{ status, headers, body }` is a response; anything else is a JSON body
 /// with status 200.
 pub fn response(out: Value) -> Outgoing {
@@ -126,5 +144,39 @@ pub fn response(out: Value) -> Outgoing {
         content_type,
         headers,
         body,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::error::PluginError;
+
+    fn thrown(name: &str) -> PluginError {
+        PluginError::Thrown {
+            name: name.into(),
+            message: "No read permission on WA Conversation".into(),
+            stack: None,
+        }
+    }
+
+    #[test]
+    fn a_route_that_lets_a_host_error_through_answers_for_the_request() {
+        for (name, status) in [
+            ("PermissionDenied", 403),
+            ("NotFound", 404),
+            ("ValidationError", 400),
+        ] {
+            let out = thrown_response(&thrown(name)).unwrap();
+            assert_eq!(out["status"], status);
+            assert_eq!(out["body"]["error_type"], name);
+            assert_eq!(
+                out["body"]["error"],
+                "No read permission on WA Conversation"
+            );
+        }
+        // The plugin's own failures stay a 500, without details.
+        assert!(thrown_response(&thrown("TypeError")).is_none());
+        assert!(thrown_response(&PluginError::StackLimit).is_none());
     }
 }

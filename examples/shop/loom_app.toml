@@ -1,0 +1,7 @@
+[app]
+color = "#0e7490"
+icon = "cube"
+modules = ["Shop"]
+name = "shop"
+title = "Shop"
+version = "0.1.0"
