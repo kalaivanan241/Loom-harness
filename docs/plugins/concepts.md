@@ -71,8 +71,9 @@ with the provider's own permissions; `ctx.caller` tells it who called.
 Some keys are **well-known interfaces** the core defines, which any plugin
 may implement:
 - `llm.provider.<name>`: the model behind `ctx.llm` (the first-party
-  [`anthropic`](https://github.com/kalaivanan241/Loom-harness/tree/main/plugins/anthropic)
-  plugin);
+  [`anthropic`](https://github.com/kalaivanan241/Loom-harness/tree/main/plugins/anthropic),
+  [`openrouter`](https://github.com/kalaivanan241/Loom-harness/tree/main/plugins/openrouter) and
+  [`deepinfra`](https://github.com/kalaivanan241/Loom-harness/tree/main/plugins/deepinfra) plugins);
 - `notify.channel.<name>`: a way to reach people (the first-party
   `email-channel` provides `email`);
 - `messaging.<name>`: sending messages (the

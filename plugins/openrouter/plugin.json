@@ -1,0 +1,12 @@
+{
+  "name": "openrouter",
+  "version": "1.0.0",
+  "title": "OpenRouter",
+  "description": "Models from OpenRouter as the site's language model, for plugins that use ctx.llm.",
+  "loom_api": "^1.0",
+  "namespace": "openrouter",
+  "requires": ["http@1", "secrets@1"],
+  "provides": [{ "key": "llm.provider.openrouter", "version": "1.0.0" }],
+  "permissions": ["http:openrouter.ai", "secret:api_key"],
+  "settings": "doctypes/openrouter_settings.json"
+}

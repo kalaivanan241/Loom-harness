@@ -1,0 +1,14 @@
+{
+  "name": "OPENROUTER Settings",
+  "module": "OpenRouter",
+  "is_single": true,
+  "fields": [
+    {
+      "fieldname": "model",
+      "fieldtype": "Data",
+      "label": "Model",
+      "description": "The model's id on openrouter.ai/models, such as anthropic/claude-opus-5.5. Used when a plugin doesn't ask for one."
+    }
+  ],
+  "permissions": [{ "role": "System Manager", "read": true, "write": true }]
+}
