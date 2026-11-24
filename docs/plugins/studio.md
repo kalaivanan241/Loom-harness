@@ -177,6 +177,22 @@ Set these in `site_config.json`. The defaults are shown.
 | `docker` (with `image`) | In a container. |
 | `none` | On a developer's own machine only. |
 
+**In Docker** (`docker compose`), Loom itself runs in a container, where
+user namespaces aren't allowed, so `namespace` can't isolate builds and
+Studio refuses to build. The image has Node and the plugin builder
+(`LOOM_PACKAGES_DIR=/opt/loom/packages`); choose one of:
+
+- `none`, in `sites/<site>/site_config.json` (`{ "plugin_build": { "sandbox": "none" } }`):
+  builds run inside the Loom container, which is then their boundary. A
+  build only type-checks and bundles the plugin's TypeScript; the plugin's
+  code never runs in it. It does have the container's network.
+- Unconfined seccomp and AppArmor for the Loom container, with
+  `kernel.apparmor_restrict_unprivileged_userns=0` on the host, to keep
+  `namespace`. Builds keep their no-network sandbox; the container is less
+  locked down.
+- `docker`, which needs the host's Docker socket in the Loom container:
+  not recommended (that is root on the host).
+
 The builder uses the assistant's model; see
 [the AI assistant](../guides/ai-assistant.md).
 

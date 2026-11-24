@@ -402,9 +402,14 @@ async function main() {
     }
   }
   const ok = errors.length === 0;
+  const code = ok ? 0 : 1;
   if (json) {
-    process.stdout.write(JSON.stringify({ ok, errors, outputs: ok ? outputs : [] }) + "\n");
-  } else if (ok) {
+    // Exit once the report is written: a pipe takes it in pieces, and
+    // exiting at once would cut a long report short.
+    process.stdout.write(JSON.stringify({ ok, errors, outputs: ok ? outputs : [] }) + "\n", () => process.exit(code));
+    return;
+  }
+  if (ok) {
     for (const o of outputs) console.log(`built ${o}`);
   } else {
     for (const e of errors) {
@@ -412,7 +417,7 @@ async function main() {
       console.error(`${at}${e.code} ${e.message}`);
     }
   }
-  process.exit(ok ? 0 : 1);
+  process.exit(code);
 }
 
 main();

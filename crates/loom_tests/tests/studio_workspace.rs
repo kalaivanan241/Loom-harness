@@ -190,6 +190,47 @@ async fn builds_run_in_the_sandbox_and_report_structured_errors() {
     studio.close(&id, "Administrator").await.unwrap();
 }
 
+/// A plugin with many type errors: the whole report comes back, though it
+/// is far longer than what a pipe takes at once.
+#[tokio::test]
+async fn a_long_build_report_arrives_whole() {
+    skip_without_db!();
+    skip_without_builder!();
+    let db = TestDb::migrated().await;
+    let studio = studio(&db).await;
+    let id = studio
+        .open("Administrator", OpenOptions::default())
+        .await
+        .unwrap();
+    let mut server = String::from("import { definePlugin } from \"@loom/plugin-sdk\";\n");
+    for i in 0..300 {
+        server.push_str(&format!(
+            "export const wrong_{i}: number = \"a string that is not a number, number {i}\";\n"
+        ));
+    }
+    server.push_str("export default definePlugin({ setup() {} });\n");
+    for (path, content) in [
+        ("plugin.json", MANIFEST),
+        ("src/server.ts", server.as_str()),
+    ] {
+        workspace::write(&db.pool, &id, "Administrator", path, content)
+            .await
+            .unwrap();
+    }
+    let out = studio.build(&id, "Administrator").await.unwrap();
+    assert_eq!(out["ok"], false);
+    let errors = out["errors"].as_array().unwrap();
+    assert_eq!(
+        errors.len(),
+        300,
+        "{}",
+        &out.to_string()[..300.min(out.to_string().len())]
+    );
+    assert!(out["errors"].to_string().len() > 16 * 1024);
+    assert!(errors.iter().all(|e| e["code"] == "TS2322"));
+    studio.close(&id, "Administrator").await.unwrap();
+}
+
 /// What the build sandbox runs can't reach the network, even this
 /// machine's own listeners.
 #[tokio::test]
