@@ -3,6 +3,21 @@
 All changes on top of upstream Loom (`08d59c2`, AGPL-3.0, by Shridar
 Patil). Newest phase first.
 
+## Plugins P4 — benchmarks
+
+`crates/loom_tests/benches/plugins.rs`, with results in
+`docs/fork/BENCHMARKS.md`:
+- cold and warm start: about 5 ms from enabling a plugin to its first
+  request answered, and 0.13 ms for a request to a running plugin;
+- hook overhead on a save: below the noise, under 1 ms;
+- route throughput, next to the core API.
+
+It found that every `ctx.docs`/`ctx.kv` read outside a document's
+transaction opened a transaction of its own: two extra round trips. Reads
+now use a pooled connection, so a document read through a plugin route
+went from 1.9× to 1.7× the core API's time, and from 1,129 to 1,415 reads
+a second with 4 in flight.
+
 ## Plugins P4 — security review
 
 `docs/fork/PLUGIN_SECURITY.md` reviews the plugin system and Studio on

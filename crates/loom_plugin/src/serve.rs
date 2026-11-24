@@ -278,6 +278,36 @@ fn failed(env: &CallEnv<'_>, error: String) {
 
 /// Run `$body` on the transaction, or in a transaction of its own that
 /// commits if it succeeds.
+/// Run `$body` on the transaction if one is open, or on a pooled
+/// connection with no transaction of its own (for reads: BEGIN and COMMIT
+/// would be two more round trips for nothing).
+macro_rules! read_on_conn {
+    ($conn:expr, |$c:ident| $body:expr) => {
+        match $conn {
+            Conn::Tx(tx) => {
+                let $c: &mut PgConnection = &mut **tx;
+                $body.await
+            }
+            Conn::Pool(pool) => {
+                let mut pooled = pool.acquire().await.map_err(db_error)?;
+                let $c: &mut PgConnection = &mut *pooled;
+                $body.await
+            }
+        }
+    };
+}
+
+/// Methods that only read, served without a transaction of their own.
+const READS: &[(&str, &str)] = &[
+    ("docs", "get"),
+    ("docs", "list"),
+    ("docs", "search"),
+    ("docs", "count"),
+    ("docs", "exists"),
+    ("kv", "get"),
+    ("kv", "list"),
+];
+
 macro_rules! on_conn {
     ($conn:expr, |$c:ident| $body:expr) => {
         match $conn {
@@ -335,6 +365,12 @@ pub async fn serve(
     }
     let (method, args) = (req.method.as_str(), req.args.as_slice());
     match service {
+        "docs" if READS.contains(&(service, method)) => {
+            read_on_conn!(conn, |c| docs(c, env, method, args))
+        }
+        "kv" if READS.contains(&(service, method)) => {
+            read_on_conn!(conn, |c| kv(c, env, method, args))
+        }
         "docs" => on_conn!(conn, |c| docs(c, env, method, args)),
         "kv" => on_conn!(conn, |c| kv(c, env, method, args)),
         "queue" => queue(conn, env, method, args).await,

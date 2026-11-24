@@ -69,3 +69,85 @@ only the groups to JSON, instead of hashing a JSON value per row.
 - **Deep pages** use `OFFSET`, which still walks the skipped rows through
   the index (8 ms at 50,000). The desk pages through lists with virtual
   scrolling in 20–500 row pages, so very deep offsets are rare.
+
+## Plugins (P4)
+
+`crates/loom_tests/benches/plugins.rs` measures plugins the same way:
+through the router, session auth and permission checks as a non-admin
+user.
+
+```sh
+TEST_DATABASE_URL=postgres://postgres:postgres@127.0.0.1:55432/postgres \
+  cargo bench -p loom_tests --bench plugins
+```
+
+Same machine as above (2 vCPUs, Postgres 16 in Docker on the same host,
+release build). On two cores, runs vary by about a quarter. The
+throughput figures are each the median of three trials of 2,000
+requests.
+
+### Start
+
+| Operation | Median ms | p95 ms |
+|---|---:|---:|
+| Enable a plugin: load its module and run `setup` in a new runtime | 4.5 | 7.7 |
+| Cold start: enable it, then its first request answered | 4.8 | 8.0 |
+| Warm: a request to a running plugin's route (no database) | 0.13 | 0.9 |
+| Read a document through the core API | 0.84 | 2.3 |
+| The same read through a plugin route (`ctx.docs.get`) | 1.4 | 3.4 |
+
+Across runs, cold start was 3–9 ms. A plugin route that doesn't touch
+the database answers in about a tenth of a millisecond. That's the cost
+of the sandbox: a pooled QuickJS runtime, passing the request in and the
+answer out.
+
+### Hook overhead on a save
+
+Inserting a small document:
+
+| With | Median ms | p95 ms |
+|---|---:|---:|
+| No plugin hooks | 3.9 | 8.0 |
+| A `before_save` hook that does nothing | 3.8 | 8.6 |
+| A `before_save` hook that changes a field | 3.9 | 8.1 |
+
+A plugin hook costs less than the run-to-run noise of a save: well under
+a millisecond, against a save that's mostly Postgres. Across runs, the
+hook that changes a field added 0–0.7 ms.
+
+### Route throughput
+
+Requests per second:
+
+| Concurrency | Plugin route, no database | Plugin route reading a document | Core API read |
+|---:|---:|---:|---:|
+| 1 | 6,467 | 636 | 605 |
+| 4 | 23,122 | 1,415 | 1,863 |
+| 16 | 22,325 | 1,455 | 2,551 |
+| 32 | 35,710 | 1,505 | 2,280 |
+
+- **Reads level off at four in flight.** A plugin has 4 interactive
+  runtimes by default (`PoolConfig`), so reads through a plugin stop
+  growing at about 1,450 a second. Further requests wait (up to 64, for
+  5 s) rather than add load. That's the point of the per-plugin limit: one
+  busy plugin can't take over the server.
+- **The core API keeps scaling** with the database connections.
+- **The plugin route that doesn't touch the database** scales with CPU.
+
+### What changed
+
+**Every `ctx.docs` and `ctx.kv` call outside a document's transaction ran
+in a transaction of its own:** BEGIN, the query, COMMIT, which is two
+extra round trips per call. Reads (`get`, `list`, `search`, `count`,
+`exists`, and `kv.get`/`kv.list`) now use a pooled connection directly,
+as the core API does. Writes still get their own transaction, and inside
+a document's transaction everything joins it.
+
+| | Before | After |
+|---|---:|---:|
+| Read through a plugin route, median | 2.02 ms (1.9× the core read) | 1.42 ms (1.7×) |
+| Reads through a plugin route, 4 in flight | 1,129/s | 1,415/s |
+
+What's left of the difference is the route invocation itself, a second
+permission check (the plugin's grant as well as the person's), and passing
+the document from Rust into JavaScript and back as JSON.
