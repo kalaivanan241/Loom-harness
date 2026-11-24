@@ -48,15 +48,18 @@ pub async fn run_script_tests(
     limits: ScriptLimits,
 ) -> LoomResult<Vec<TestResult>> {
     let mut results = Vec::new();
-    let tests: Vec<(&String, &super::ops::ScriptTest)> = ops
-        .iter()
-        .filter_map(|op| match op {
-            ChangesetOp::SetScript { doctype, tests, .. } => {
-                Some(tests.iter().map(move |t| (doctype, t)))
-            }
-            _ => None,
-        })
-        .flatten()
+    // A DocType's last script is the one applied; earlier versions' tests
+    // describe code that's gone, so only the last one's run.
+    let mut latest: Vec<(&String, &Vec<super::ops::ScriptTest>)> = Vec::new();
+    for op in ops {
+        if let ChangesetOp::SetScript { doctype, tests, .. } = op {
+            latest.retain(|(d, _)| *d != doctype);
+            latest.push((doctype, tests));
+        }
+    }
+    let tests: Vec<(&String, &super::ops::ScriptTest)> = latest
+        .into_iter()
+        .flat_map(|(doctype, tests)| tests.iter().map(move |t| (doctype, t)))
         .collect();
     if tests.is_empty() {
         return Ok(results);

@@ -35,6 +35,19 @@ Patil). Newest phase first.
   person, edit and delete); the saved-views test in `parity-list.spec.ts`
   uses the new bar.
 
+## Fix: revised scripts no longer block approval
+
+- When the assistant proposed a DocType's script again, the changeset
+  kept every version, and *Run tests* ran all their tests against the
+  final script. Tests written for an earlier version failed, so the
+  changeset could not be approved.
+  - *Run tests* now runs only the tests of each DocType's last script,
+    the one that is applied. Changesets drafted before this fix pass once
+    their tests are run again.
+  - Proposing a script for a DocType replaces the earlier one in the
+    draft, tests and all, so the diff and *Edit* show one.
+  - Test: `only_the_latest_script_of_a_doctype_is_tested`.
+
 ## App builder history
 
 - **A full App builder page**, `/app/builder/{-$session}` (Ctrl K *App

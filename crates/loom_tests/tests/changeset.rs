@@ -572,3 +572,63 @@ async fn a_rolled_back_or_rejected_changeset_can_be_drafted_again() {
         .unwrap();
     assert_eq!(again.status, Status::Draft);
 }
+
+#[tokio::test]
+async fn only_the_latest_script_of_a_doctype_is_tested() {
+    skip_without_db!();
+    let (db, _registry, ctx) = site().await;
+    let mut conn = db.pool.acquire().await.unwrap();
+    // An earlier version of the invoice script, with a test the final
+    // version no longer meets (the assistant revised the rule since).
+    let earlier = ChangesetOp::SetScript {
+        doctype: "Cs Invoice".into(),
+        script: "fn before_save(doc) { doc.total = decimal(999); doc }".into(),
+        tests: serde_json::from_value(json!([{
+            "name": "old rule",
+            "doc": { "customer": "ACME", "lines": [{ "item": "a", "qty": 1, "rate": "1" }] },
+            "expect": { "total": "999" }
+        }]))
+        .unwrap(),
+    };
+
+    // A changeset that already holds both versions (stored before this fix).
+    let cs = changeset::create(&mut conn, &ctx, "Billing app", None)
+        .await
+        .unwrap();
+    let mut ops = invoice_ops();
+    ops.insert(2, earlier.clone());
+    changeset::set_operations(&mut conn, &ctx, &cs.name, ops)
+        .await
+        .unwrap();
+    let (cs, results) = changeset::run_tests(&mut conn, &ctx, &cs.name, ScriptLimits::default())
+        .await
+        .unwrap();
+    assert_eq!(
+        results.iter().map(|r| r.name.as_str()).collect::<Vec<_>>(),
+        ["totals are exact", "needs a line"],
+        "{results:?}"
+    );
+    assert!(cs.tests_passed);
+    changeset::approve(&mut conn, &ctx, &cs.name).await.unwrap();
+
+    // Proposing a script again replaces the earlier one, tests and all.
+    let cs = changeset::create(&mut conn, &ctx, "Billing again", None)
+        .await
+        .unwrap();
+    let mut first = invoice_ops();
+    first[2] = earlier;
+    changeset::add_operations(&mut conn, &ctx, &cs.name, first)
+        .await
+        .unwrap();
+    let revised = invoice_ops().remove(2);
+    let (cs, _) = changeset::add_operations(&mut conn, &ctx, &cs.name, vec![revised.clone()])
+        .await
+        .unwrap();
+    let scripts: Vec<Value> = cs
+        .operations
+        .iter()
+        .filter(|o| matches!(o, ChangesetOp::SetScript { .. }))
+        .map(|o| serde_json::to_value(o).unwrap())
+        .collect();
+    assert_eq!(scripts, [serde_json::to_value(&revised).unwrap()]);
+}
