@@ -15,6 +15,7 @@ function testContext(host, as) {
     callService: (key, method, ...args) => host.callService(as, key, method, args),
     advance: (duration) => host.advance(duration),
     secrets: (values) => host.secrets(values),
+    settings: (values) => host.settings(values),
     registrations: () => host.registrations(),
     calls: () => host.calls(),
     mockHttp: (hostname, responses) => host.mockHttp(hostname, responses),

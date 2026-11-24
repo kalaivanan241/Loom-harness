@@ -1,0 +1,39 @@
+{
+  "name": "SHOPIFY Order",
+  "module": "Shopify",
+  "naming_rule": "hash",
+  "title_field": "order_number",
+  "search_fields": ["order_number", "customer_name", "email"],
+  "sort_field": "ordered_at",
+  "sort_order": "desc",
+  "fields": [
+    { "fieldname": "order_number", "fieldtype": "Data", "label": "Order", "read_only": true, "in_list_view": true },
+    { "fieldname": "customer_name", "fieldtype": "Data", "label": "Customer", "read_only": true, "in_list_view": true },
+    { "fieldname": "email", "fieldtype": "Data", "label": "Email", "read_only": true },
+    { "fieldname": "phone", "fieldtype": "Data", "label": "Phone", "read_only": true },
+    { "fieldname": "ordered_at", "fieldtype": "Datetime", "label": "Ordered", "read_only": true, "in_list_view": true },
+    { "fieldname": "cb_1", "fieldtype": "ColumnBreak" },
+    { "fieldname": "status", "fieldtype": "Select", "label": "Status", "options": "open\nclosed\ncancelled\ndeleted", "default": "open", "read_only": true, "in_list_view": true, "in_standard_filter": true },
+    { "fieldname": "financial_status", "fieldtype": "Data", "label": "Payment", "read_only": true, "in_list_view": true, "in_standard_filter": true },
+    { "fieldname": "fulfillment_status", "fieldtype": "Data", "label": "Fulfilment", "read_only": true, "in_list_view": true, "in_standard_filter": true },
+    { "fieldname": "total", "fieldtype": "Currency", "label": "Total", "read_only": true, "in_list_view": true },
+    { "fieldname": "currency", "fieldtype": "Data", "label": "Currency", "read_only": true },
+    { "fieldname": "sb_lines", "fieldtype": "SectionBreak", "label": "Items" },
+    { "fieldname": "lines", "fieldtype": "Table", "label": "Items", "options": "SHOPIFY Order Line", "read_only": true },
+    { "fieldname": "items_count", "fieldtype": "Int", "label": "Items", "read_only": true },
+    { "fieldname": "unfulfilled_count", "fieldtype": "Int", "label": "Items to ship", "read_only": true },
+    { "fieldname": "sb_more", "fieldtype": "SectionBreak", "label": "Shipping and notes" },
+    { "fieldname": "shipping_address", "fieldtype": "SmallText", "label": "Ship to", "read_only": true },
+    { "fieldname": "note", "fieldtype": "SmallText", "label": "Note", "read_only": true },
+    { "fieldname": "tags", "fieldtype": "Data", "label": "Tags", "read_only": true },
+    { "fieldname": "cancel_reason", "fieldtype": "Data", "label": "Cancel reason", "read_only": true },
+    { "fieldname": "cb_2", "fieldtype": "ColumnBreak" },
+    { "fieldname": "shopify_id", "fieldtype": "Data", "label": "Shopify ID", "unique": true, "read_only": true },
+    { "fieldname": "shopify_updated_at", "fieldtype": "Datetime", "label": "Changed in Shopify", "read_only": true },
+    { "fieldname": "synced_at", "fieldtype": "Datetime", "label": "Synced", "read_only": true }
+  ],
+  "permissions": [
+    { "role": "System Manager", "read": true, "write": true, "create": true, "delete": true },
+    { "role": "Shopify Manager", "read": true, "write": true, "create": true }
+  ]
+}

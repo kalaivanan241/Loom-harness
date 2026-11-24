@@ -74,7 +74,9 @@ Tests run in Loom's runtime against a temporary copy of the site's
 schema, with the plugin installed and its permissions, so they go through
 the real hooks and checks. `t` can `insert`, `list`, `fire` hooks without
 saving, `request` routes, `runJob`, `advance` the clock (schedules and
-queued jobs run), set `secrets`, act `as` another user, and show the
+queued jobs run), set `secrets` and `settings` (setup runs again with
+them, as when they're saved in the desk; each test starts with none), act
+`as` another user, and show the
 `calls` the plugin made. `mockHttp` answers outbound requests (and
 `httpRequests` shows them), `mockLlm` scripts the model's replies to
 `ctx.llm.run` (the plugin's tools really run, and `llmRequests` shows what

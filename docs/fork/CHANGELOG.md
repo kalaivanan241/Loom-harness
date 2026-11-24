@@ -3,6 +3,39 @@
 All changes on top of upstream Loom (`08d59c2`, AGPL-3.0, by Shridar
 Patil). Newest phase first.
 
+## Shopify plugin
+
+- **`plugins/shopify`**, a first-party plugin, built into Loom and
+  installed from **Plugins → Available**. It brings a Shopify store's
+  orders (with items and shipments), and each variant's stock at one
+  location, into Loom through the Admin GraphQL API (2026-10).
+  - **Sync.** Orders that changed sync every 10 minutes, all stock every
+    hour, once someone clicked Sync now. Signed webhooks (base64
+    HMAC-SHA256, repeats ignored by webhook ID) queue a sync of what
+    changed at once.
+  - **Actions.** A **Shopify** page (Orders, Inventory, Store) ships
+    orders with tracking (one fulfilment per location), updates or
+    cancels tracking, marks paid, closes, reopens, cancels (restock,
+    refund, notify) and edits notes and tags. It also adjusts or sets
+    stock, with Shopify's compare-and-swap and an idempotency key, trying
+    once more if a sale changed the quantity meanwhile.
+  - **Access.** Only Shopify Managers and System Managers can read the
+    records, so nobody else reaches Shopify. It authenticates with a
+    custom app's token or a Dev Dashboard app's client credentials (a
+    token a day, never stored).
+  - **More.** Low stock alerts to the Shopify Manager role, and three
+    assistant tools.
+  - **Tests.** 27 plugin tests with Shopify mocked, and
+    `shopify.spec.ts` in Chromium.
+- **`t.settings({...})`** in plugin tests saves the plugin's settings:
+  setup runs again with them, as in the desk. Coverage counts every
+  instance a test run had.
+- **Packages are checked like an install.** Reading a package now runs
+  the same DocType checks installing it does, so `loom plugin pack`,
+  upload and the tests refuse a reserved field name (Shopify's first
+  draft had a field called `order`) instead of the install failing
+  later.
+
 ## Installing plugins from the desk
 
 - **Built in.** The first-party plugins (Anthropic, OpenRouter, DeepInfra,

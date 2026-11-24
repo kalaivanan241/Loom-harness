@@ -687,9 +687,15 @@ async fn built_in_plugins_install_from_the_catalog() {
         .collect();
     assert_eq!(
         names,
-        ["anthropic", "openrouter", "deepinfra", "email-channel"]
+        [
+            "shopify",
+            "anthropic",
+            "openrouter",
+            "deepinfra",
+            "email-channel"
+        ]
     );
-    let row = |out: &Value| out["data"][1].clone();
+    let row = |out: &Value| out["data"][2].clone();
     let openrouter = row(&out);
     assert_eq!(openrouter["action"], "install");
     assert_eq!(openrouter["installed"], Value::Null);

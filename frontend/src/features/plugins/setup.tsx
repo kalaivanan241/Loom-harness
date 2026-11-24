@@ -20,7 +20,8 @@ export function PluginSetup({ plugin }: { plugin: PluginDetail }) {
   if (fields.length === 0 && plugin.secrets.length === 0) return null;
   return (
     <div className="grid gap-4 lg:grid-cols-2">
-      {fields.length > 0 && <SettingsCard plugin={plugin} fields={fields} />}
+      {/* Saved settings reset the form; a secret being typed is left alone. */}
+      {fields.length > 0 && <SettingsCard key={`${plugin.version}:${JSON.stringify(plugin.settings)}`} plugin={plugin} fields={fields} />}
       {plugin.secrets.length > 0 && <SecretsCard plugin={plugin} />}
     </div>
   );

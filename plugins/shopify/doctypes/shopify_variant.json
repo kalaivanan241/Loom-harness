@@ -1,0 +1,35 @@
+{
+  "name": "SHOPIFY Variant",
+  "module": "Shopify",
+  "naming_rule": "hash",
+  "title_field": "title",
+  "search_fields": ["title", "sku", "barcode"],
+  "sort_field": "title",
+  "sort_order": "asc",
+  "fields": [
+    { "fieldname": "title", "fieldtype": "Data", "label": "Product", "read_only": true, "in_list_view": true },
+    { "fieldname": "sku", "fieldtype": "Data", "label": "SKU", "read_only": true, "in_list_view": true },
+    { "fieldname": "barcode", "fieldtype": "Data", "label": "Barcode", "read_only": true },
+    { "fieldname": "price", "fieldtype": "Currency", "label": "Price", "read_only": true },
+    { "fieldname": "product_status", "fieldtype": "Data", "label": "Product status", "read_only": true, "in_standard_filter": true },
+    { "fieldname": "cb_1", "fieldtype": "ColumnBreak" },
+    { "fieldname": "available", "fieldtype": "Int", "label": "Available", "read_only": true, "in_list_view": true },
+    { "fieldname": "on_hand", "fieldtype": "Int", "label": "On hand", "read_only": true, "in_list_view": true },
+    { "fieldname": "committed", "fieldtype": "Int", "label": "Committed", "read_only": true },
+    { "fieldname": "low_stock", "fieldtype": "Check", "label": "Low on stock", "read_only": true, "in_standard_filter": true },
+    { "fieldname": "tracked", "fieldtype": "Check", "label": "Stock tracked", "read_only": true },
+    { "fieldname": "sb_ids", "fieldtype": "SectionBreak", "label": "Shopify" },
+    { "fieldname": "product_title", "fieldtype": "Data", "label": "Product title", "read_only": true },
+    { "fieldname": "variant_title", "fieldtype": "Data", "label": "Variant", "read_only": true },
+    { "fieldname": "shopify_id", "fieldtype": "Data", "label": "Shopify ID", "unique": true, "read_only": true },
+    { "fieldname": "product_id", "fieldtype": "Data", "label": "Shopify product ID", "read_only": true },
+    { "fieldname": "inventory_item_id", "fieldtype": "Data", "label": "Shopify inventory item ID", "read_only": true },
+    { "fieldname": "location_id", "fieldtype": "Data", "label": "Location", "read_only": true },
+    { "fieldname": "shopify_updated_at", "fieldtype": "Datetime", "label": "Changed in Shopify", "read_only": true },
+    { "fieldname": "synced_at", "fieldtype": "Datetime", "label": "Synced", "read_only": true }
+  ],
+  "permissions": [
+    { "role": "System Manager", "read": true, "write": true, "create": true, "delete": true },
+    { "role": "Shopify Manager", "read": true, "write": true, "create": true }
+  ]
+}

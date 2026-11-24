@@ -1,0 +1,24 @@
+{
+  "name": "SHOPIFY Shipment",
+  "module": "Shopify",
+  "naming_rule": "hash",
+  "title_field": "tracking_number",
+  "search_fields": ["tracking_number", "order_number"],
+  "sort_field": "shipped_at",
+  "sort_order": "desc",
+  "fields": [
+    { "fieldname": "shopify_order", "fieldtype": "Link", "label": "Order", "options": "SHOPIFY Order", "read_only": true, "in_list_view": true },
+    { "fieldname": "order_number", "fieldtype": "Data", "label": "Order number", "read_only": true },
+    { "fieldname": "status", "fieldtype": "Data", "label": "Status", "read_only": true, "in_list_view": true, "in_standard_filter": true },
+    { "fieldname": "shipped_at", "fieldtype": "Datetime", "label": "Shipped", "read_only": true, "in_list_view": true },
+    { "fieldname": "cb_1", "fieldtype": "ColumnBreak" },
+    { "fieldname": "tracking_company", "fieldtype": "Data", "label": "Carrier", "read_only": true, "in_list_view": true },
+    { "fieldname": "tracking_number", "fieldtype": "Data", "label": "Tracking number", "read_only": true, "in_list_view": true },
+    { "fieldname": "tracking_url", "fieldtype": "Data", "label": "Tracking link", "read_only": true },
+    { "fieldname": "shopify_id", "fieldtype": "Data", "label": "Shopify ID", "unique": true, "read_only": true }
+  ],
+  "permissions": [
+    { "role": "System Manager", "read": true, "write": true, "create": true, "delete": true },
+    { "role": "Shopify Manager", "read": true, "write": true, "create": true }
+  ]
+}
