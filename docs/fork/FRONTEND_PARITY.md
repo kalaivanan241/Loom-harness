@@ -48,7 +48,7 @@ type and layout rule).
 | List state in the URL (page, size, sort, filters, columns, view) | zod-validated search params. | `smoke`: list view; `parity-list`: pagination, column picker, saved views |
 | Column picker | New. | `parity-list`: column picker |
 | Bulk select, delete, export CSV | | `parity-list`: bulk select |
-| Saved views (save, default, delete, apply) | Same settings key `list_view:<doctype>`. | `parity-list`: saved views |
+| Saved views (save, default, delete, apply) | Now list views (`/api/list-views`): table, board, gallery and timeline, shared or personal; older personal views move over. | `parity-list`: saved views; `list-views` |
 | Client-script buttons (list / both) | | `parity-form`: client scripts |
 | Edit DocType / Customize / Permissions links for admins | Under "Setup". | `parity-list`: Setup menu |
 

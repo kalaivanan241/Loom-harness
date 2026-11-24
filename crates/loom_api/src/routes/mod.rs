@@ -5,6 +5,7 @@ pub mod changeset;
 pub mod config;
 pub mod customize;
 pub mod doctype;
+pub mod list_views;
 pub mod method;
 pub mod notifications;
 pub mod plugin;

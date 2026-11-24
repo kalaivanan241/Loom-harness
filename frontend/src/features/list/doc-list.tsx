@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link, useNavigate } from "@tanstack/react-router";
 import {
   flexRender,
@@ -10,7 +10,7 @@ import {
   type SortingState,
 } from "@tanstack/react-table";
 import { useVirtualizer } from "@tanstack/react-virtual";
-import { ArrowDown, ArrowUp, Columns3, Download, Plus, Settings2, Star, Trash2, Wrench } from "lucide-react";
+import { ArrowDown, ArrowUp, Columns3, Download, Plus, Save, Settings2, Trash2, Wrench } from "lucide-react";
 import { toast } from "sonner";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import {
@@ -27,13 +27,6 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import {
-  Dialog,
-  DialogContent,
-  DialogFooter,
-  DialogHeader,
-  DialogTitle,
-} from "@/components/ui/dialog";
-import {
   DropdownMenu,
   DropdownMenuCheckboxItem,
   DropdownMenuContent,
@@ -43,16 +36,16 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { Input } from "@/components/ui/input";
-import { Label } from "@/components/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { PageHeader } from "@/components/shell/page-header";
 import { errorMessage } from "@/lib/api/client";
 import { docKeys } from "@/lib/api/keys";
-import { listQuery, useCount, useMeta, useSaveSetting, useSetting } from "@/lib/api/queries";
+import { listQuery, useCount, useMeta } from "@/lib/api/queries";
+import { listViewKeys, listViewsApi, type ListView, type ViewInput, type ViewKind } from "@/lib/api/list-views";
 import { api } from "@/lib/api/resource";
-import type { Doc, DocFieldMeta, DocTypeMeta, Filter, SavedView } from "@/lib/api/types";
+import type { Doc, DocFieldMeta, DocTypeMeta, Filter } from "@/lib/api/types";
 import { columnFields, fieldLabel, isStatusField, listViewFields, statusTone } from "@/lib/meta/fields";
 import { formatValue } from "@/lib/meta/format";
 import { can } from "@/lib/meta/perms";
@@ -63,6 +56,12 @@ import { download, toCsv } from "./csv";
 import { FilterBar } from "./filter-bar";
 import { PluginSlot, usePluginUi } from "@/features/plugins/trusted";
 import { filtersOf, type ListSearch } from "./search";
+import { BoardView } from "./views/board";
+import { GalleryView } from "./views/gallery";
+import { viewFields } from "./views/kinds";
+import { TimelineView } from "./views/timeline";
+import { ViewBar } from "./views/view-bar";
+import { ViewEditor } from "./views/view-editor";
 
 const TONES: Record<string, string> = {
   green: "bg-emerald-100 text-emerald-800 dark:bg-emerald-500/15 dark:text-emerald-300",
@@ -108,7 +107,9 @@ function DocListInner({ doctype, meta, search, onSearchChange }: DocListProps & 
   const { user, roles } = useSession();
   const [rowSelection, setRowSelection] = useState<RowSelectionState>({});
   const [confirmDelete, setConfirmDelete] = useState(false);
-  const [saveViewOpen, setSaveViewOpen] = useState(false);
+  // The view being made or changed in the editor.
+  const [editing, setEditing] = useState<{ view: ListView | null; kind: ViewKind; fromCurrent?: boolean } | null>(null);
+  const [deleting, setDeleting] = useState<ListView | null>(null);
 
   const filters = filtersOf(search);
   const page = search.page ?? 1;
@@ -132,6 +133,12 @@ function DocListInner({ doctype, meta, search, onSearchChange }: DocListProps & 
     return [...new Set(names)];
   }, [visibleCols, meta]);
 
+  // Views: the DocType's shared ones and the person's own.
+  const views = useQuery({ queryKey: listViewKeys.of(doctype), queryFn: () => listViewsApi.list(doctype) });
+  const allViews = views.data ?? [];
+  const activeView = allViews.find((v) => v.id === search.view) ?? null;
+  const kind: ViewKind = activeView?.kind ?? "table";
+
   const params = {
     fields,
     filters,
@@ -140,26 +147,21 @@ function DocListInner({ doctype, meta, search, onSearchChange }: DocListProps & 
     offset: (page - 1) * size,
     search: search.q,
   };
-  const list = useQuery(listQuery(doctype, params));
+  const list = useQuery({ ...listQuery(doctype, params), enabled: kind === "table" });
   // Counted with the search too, so the total and the pages match the rows.
   const count = useCount(doctype, filters.length ? filters : undefined, search.q);
   const total = count.data ? Number(count.data.value) : undefined;
   const pages = total !== undefined ? Math.max(1, Math.ceil(total / size)) : undefined;
   const rows = list.data ?? [];
 
-  // Saved views (per user, in __user_settings)
-  const viewsKey = `list_view:${doctype}`;
-  const views = useSetting<{ views: SavedView[] }>(viewsKey);
-  const saveViews = useSaveSetting<{ views: SavedView[] }>(viewsKey);
-  const savedViews = views.data?.views ?? [];
-
-  // Open the default view when the list is opened without any state.
+  // Open the default view when the list is opened without any state: the
+  // person's own, else the shared one.
   const appliedDefault = useRef(false);
   useEffect(() => {
     if (appliedDefault.current || !views.isSuccess) return;
     appliedDefault.current = true;
     const pristine = !search.view && !search.filters && !search.sort && !search.cols && !search.q;
-    const def = savedViews.find((v) => v.is_default);
+    const def = allViews.find((v) => v.is_default && !v.shared) ?? allViews.find((v) => v.is_default && v.shared);
     if (pristine && def) applyView(def);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [views.isSuccess]);
@@ -293,16 +295,56 @@ function DocListInner({ doctype, meta, search, onSearchChange }: DocListProps & 
     toast.success(`Deleted ${selectedIds.length - failed} of ${selectedIds.length}`);
   }
 
-  function applyView(v: SavedView) {
+  function applyView(v: ListView | null) {
+    if (!v) return onSearchChange({});
+    const c = v.config;
     onSearchChange({
-      view: v.name,
-      filters: v.filters,
-      cols: v.columns.filter((c) => c !== "id"),
-      sort: v.sort_field,
-      order: v.sort_order,
+      view: v.id,
+      filters: c.filters && c.filters.length ? c.filters : undefined,
+      cols: v.kind === "table" && c.columns?.length ? c.columns.filter((x) => x !== "id") : undefined,
+      sort: c.sort_field,
+      order: c.sort_order,
       page: 1,
     });
   }
+
+  // The view's filters, sort or columns changed here and not saved yet.
+  const viewChanged =
+    activeView !== null &&
+    (JSON.stringify(activeView.config.filters ?? []) !== JSON.stringify(filters) ||
+      (activeView.config.sort_field ?? null) !== (search.sort ?? null) ||
+      (activeView.config.sort_order ?? null) !== (search.order ?? null) ||
+      (activeView.kind === "table" && JSON.stringify(activeView.config.columns ?? []) !== JSON.stringify(search.cols ?? [])));
+
+  const saveView = useMutation({
+    mutationFn: ({ view, input }: { view: ListView | null; input: ViewInput }) =>
+      view ? listViewsApi.update(doctype, view.id, input) : listViewsApi.create(doctype, input),
+    onSuccess: (saved, { view }) => {
+      void qc.invalidateQueries({ queryKey: listViewKeys.of(doctype) });
+      setEditing(null);
+      toast.success(view ? `Saved “${saved.name}”` : `Made the view “${saved.name}”`);
+      applyView(saved);
+    },
+    onError: (e) => toast.error(errorMessage(e)),
+  });
+  const removeView = useMutation({
+    mutationFn: (v: ListView) => listViewsApi.remove(doctype, v.id),
+    onSuccess: (_r, v) => {
+      void qc.invalidateQueries({ queryKey: listViewKeys.of(doctype) });
+      setDeleting(null);
+      toast.success(`Deleted “${v.name}”`);
+      if (v.id === search.view) onSearchChange({});
+    },
+    onError: (e) => toast.error(errorMessage(e)),
+  });
+  const inputOf = (v: ListView, patch: Partial<ViewInput> = {}): ViewInput => ({
+    name: v.name,
+    kind: v.kind,
+    config: v.config,
+    shared: v.shared,
+    is_default: v.is_default,
+    ...patch,
+  });
 
   // Virtualise the body for large pages.
   const scrollRef = useRef<HTMLDivElement>(null);
@@ -378,8 +420,38 @@ function DocListInner({ doctype, meta, search, onSearchChange }: DocListProps & 
           onKeyDown={(e) => e.key === "Enter" && set({ q: (e.target as HTMLInputElement).value || undefined, page: 1 })}
           onBlur={(e) => (e.target.value || undefined) !== search.q && set({ q: e.target.value || undefined, page: 1 })}
         />
-        <FilterBar meta={meta} filters={filters} onChange={(f: Filter[]) => set({ filters: f.length ? f : undefined, page: 1, view: undefined })} />
+        <FilterBar meta={meta} filters={filters} onChange={(f: Filter[]) => set({ filters: f.length ? f : undefined, page: 1 })} />
         <div className="ml-auto flex items-center gap-2">
+          {viewChanged && activeView && (
+            <Button
+              variant="outline"
+              size="sm"
+              disabled={saveView.isPending}
+              onClick={() =>
+                activeView.editable
+                  ? saveView.mutate({
+                      view: activeView,
+                      input: inputOf(activeView, {
+                        config: {
+                          ...activeView.config,
+                          filters,
+                          sort_field: search.sort,
+                          sort_order: search.order,
+                          ...(activeView.kind === "table" ? { columns: visibleCols.map((c) => c.fieldname) } : {}),
+                        },
+                      }),
+                    })
+                  : setEditing({
+                      view: { ...activeView, id: "", name: `${activeView.name} (mine)`, shared: false, is_default: false, editable: true },
+                      kind: activeView.kind,
+                      fromCurrent: true,
+                    })
+              }
+            >
+              <Save className="size-4" /> {activeView.editable ? `Save to “${activeView.name}”` : "Save as my view"}
+            </Button>
+          )}
+          {kind === "table" && (
           <DropdownMenu>
             <DropdownMenuTrigger asChild>
               <Button variant="outline" size="sm" aria-label="Columns">
@@ -407,35 +479,22 @@ function DocListInner({ doctype, meta, search, onSearchChange }: DocListProps & 
               })}
             </DropdownMenuContent>
           </DropdownMenu>
-          <Button variant="outline" size="sm" onClick={() => setSaveViewOpen(true)}>
-            <Star className="size-4" /> Save view
-          </Button>
+          )}
         </div>
       </div>
 
-      {savedViews.length > 0 && (
-        <div className="flex flex-wrap items-center gap-1 px-4 pt-2 md:px-6" role="tablist" aria-label="Saved views">
-          <Button variant={!search.view ? "secondary" : "ghost"} size="sm" onClick={() => onSearchChange({})}>
-            All
-          </Button>
-          {savedViews.map((v) => (
-            <div key={v.name} className="group flex items-center">
-              <Button variant={search.view === v.name ? "secondary" : "ghost"} size="sm" onClick={() => applyView(v)}>
-                {v.is_default && <Star className="size-3 fill-current" />}
-                {v.name}
-              </Button>
-              <Button
-                variant="ghost"
-                size="icon"
-                className="size-6 opacity-0 group-hover:opacity-100"
-                aria-label={`Delete view ${v.name}`}
-                onClick={() => saveViews.mutate({ views: savedViews.filter((x) => x.name !== v.name) })}
-              >
-                <Trash2 className="size-3" />
-              </Button>
-            </div>
-          ))}
-        </div>
+      {views.isSuccess && (
+        <ViewBar
+          meta={meta}
+          views={allViews}
+          activeId={activeView?.id ?? null}
+          onSelect={applyView}
+          onNew={(k) => setEditing({ view: null, kind: k })}
+          onEdit={(v) => setEditing({ view: v, kind: v.kind })}
+          onDuplicate={(v) => setEditing({ view: { ...v, id: "", name: `${v.name} (copy)`, shared: false, is_default: false, editable: true }, kind: v.kind })}
+          onToggleDefault={(v) => saveView.mutate({ view: v, input: inputOf(v, { is_default: !v.is_default }) })}
+          onDelete={setDeleting}
+        />
       )}
 
       {selectedIds.length > 0 && (
@@ -457,6 +516,8 @@ function DocListInner({ doctype, meta, search, onSearchChange }: DocListProps & 
         </div>
       )}
 
+      {kind === "table" ? (
+        <>
       {list.error && (
         <div className="px-4 pt-3 md:px-6">
           <Alert variant="destructive">
@@ -574,6 +635,20 @@ function DocListInner({ doctype, meta, search, onSearchChange }: DocListProps & 
         </Button>
       </div>
 
+        </>
+      ) : (
+        <ViewBody
+          doctype={doctype}
+          meta={meta}
+          view={activeView!}
+          filters={filters}
+          q={search.q}
+          orderBy={`${sortField} ${sortOrder}`}
+          total={total}
+          canWrite={can(meta.permissions, roles, user, "write")}
+        />
+      )}
+
       <AlertDialog open={confirmDelete} onOpenChange={setConfirmDelete}>
         <AlertDialogContent>
           <AlertDialogHeader>
@@ -589,76 +664,117 @@ function DocListInner({ doctype, meta, search, onSearchChange }: DocListProps & 
         </AlertDialogContent>
       </AlertDialog>
 
-      <SaveViewDialog
-        open={saveViewOpen}
-        onOpenChange={setSaveViewOpen}
-        onSave={(name, isDefault) => {
-          const view: SavedView = {
-            name,
-            is_default: isDefault,
-            filters,
-            columns: fields,
-            sort_field: sortField,
-            sort_order: sortOrder,
-          };
-          const others = savedViews
-            .filter((v) => v.name !== name)
-            .map((v) => (isDefault ? { ...v, is_default: false } : v));
-          saveViews.mutate({ views: [...others, view] });
-          set({ view: name });
-          toast.success(`View "${name}" saved`);
-        }}
-      />
+      {editing && (
+        <ViewEditor
+          meta={meta}
+          view={editing.view}
+          kind={editing.kind}
+          fromCurrent={editing.fromCurrent}
+          current={{ filters, sort_field: sortField, sort_order: sortOrder, columns: visibleCols.map((c) => c.fieldname) }}
+          manager={admin}
+          busy={saveView.isPending}
+          onClose={() => setEditing(null)}
+          onSave={(input) => saveView.mutate({ view: editing.view?.id ? editing.view : null, input })}
+        />
+      )}
+
+      <AlertDialog open={deleting !== null} onOpenChange={(o) => !o && setDeleting(null)}>
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>Delete the view “{deleting?.name}”?</AlertDialogTitle>
+            <AlertDialogDescription>
+              {deleting?.shared ? "It's shared: it goes for everyone. " : ""}The records stay as they are.
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel>Back</AlertDialogCancel>
+            <AlertDialogAction className="bg-destructive text-white hover:bg-destructive/90" onClick={() => deleting && removeView.mutate(deleting)}>
+              Delete view
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
     </div>
   );
 }
 
-function SaveViewDialog({
-  open,
-  onOpenChange,
-  onSave,
+
+/** A board, gallery or timeline: the first 500 matching records, fetched
+ * with the fields the view shows. */
+function ViewBody({
+  doctype,
+  meta,
+  view,
+  filters,
+  q,
+  orderBy,
+  total,
+  canWrite,
 }: {
-  open: boolean;
-  onOpenChange: (o: boolean) => void;
-  onSave: (name: string, isDefault: boolean) => void;
+  doctype: string;
+  meta: DocTypeMeta;
+  view: ListView;
+  filters: Filter[];
+  q: string | undefined;
+  orderBy: string;
+  total: number | undefined;
+  canWrite: boolean;
 }) {
-  const [name, setName] = useState("");
-  const [isDefault, setIsDefault] = useState(false);
+  const navigate = useNavigate();
+  const qc = useQueryClient();
+  const LIMIT = 500;
+  const params = { fields: viewFields(meta, view.config), filters, orderBy, limit: LIMIT, offset: 0, search: q };
+  const key = listQuery(doctype, params).queryKey;
+  const list = useQuery(listQuery(doctype, params));
+  const rows = list.data ?? [];
+  const open = (id: string) => void navigate({ to: "/app/$doctype/$name", params: { doctype, name: id } });
+
+  const group = meta.fields.find((f) => f.fieldname === view.config.group_by);
+  const canMove = canWrite && Boolean(group) && !group!.read_only;
+  const move = useMutation({
+    mutationFn: ({ doc, value }: { doc: Doc; value: unknown }) => api.update(doctype, String(doc.id), { [view.config.group_by!]: value }),
+    // Move the card at once; put it back if the change is refused.
+    onMutate: async ({ doc, value }) => {
+      await qc.cancelQueries({ queryKey: key });
+      const before = qc.getQueryData<Doc[]>(key);
+      qc.setQueryData<Doc[]>(key, (old) => old?.map((d) => (d.id === doc.id ? { ...d, [view.config.group_by!]: value } : d)));
+      return { before };
+    },
+    onError: (e, _v, ctx) => {
+      if (ctx?.before) qc.setQueryData(key, ctx.before);
+      toast.error(errorMessage(e));
+    },
+    onSettled: () => void qc.invalidateQueries({ queryKey: docKeys.all(doctype) }),
+  });
+
   return (
-    <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent>
-        <DialogHeader>
-          <DialogTitle>Save view</DialogTitle>
-        </DialogHeader>
-        <div className="space-y-3">
-          <div className="space-y-1.5">
-            <Label htmlFor="view-name">Name</Label>
-            <Input id="view-name" value={name} onChange={(e) => setName(e.target.value)} placeholder="e.g. Unpaid this month" />
-          </div>
-          <div className="flex items-center gap-2">
-            <Checkbox id="view-default" checked={isDefault} onCheckedChange={(c) => setIsDefault(c === true)} />
-            <Label htmlFor="view-default" className="font-normal">
-              Open this view by default
-            </Label>
-          </div>
+    <div className="flex min-h-0 flex-1 flex-col px-4 py-3 md:px-6">
+      {list.error && (
+        <Alert variant="destructive" className="mb-3">
+          <AlertDescription>{errorMessage(list.error)}</AlertDescription>
+        </Alert>
+      )}
+      {list.isPending ? (
+        <div className="flex gap-3">
+          {[0, 1, 2].map((i) => (
+            <Skeleton key={i} className="h-48 w-72" />
+          ))}
         </div>
-        <DialogFooter>
-          <Button variant="outline" onClick={() => onOpenChange(false)}>
-            Cancel
-          </Button>
-          <Button
-            disabled={!name.trim()}
-            onClick={() => {
-              onSave(name.trim(), isDefault);
-              setName("");
-              setIsDefault(false);
-              onOpenChange(false);
-            }}
-          >
-            Save
-          </Button>
-        </DialogFooter>
-      </DialogContent>
-    </Dialog>
+      ) : (
+        <div className={cn("min-h-0 flex-1", view.kind === "gallery" && "overflow-y-auto")}>
+          {view.kind === "board" && (
+            <BoardView meta={meta} rows={rows} config={view.config} canMove={canMove} onOpen={open} onMove={(doc, value) => move.mutate({ doc, value })} />
+          )}
+          {view.kind === "gallery" && <GalleryView meta={meta} rows={rows} config={view.config} onOpen={open} />}
+          {view.kind === "timeline" && <TimelineView meta={meta} rows={rows} config={view.config} onOpen={open} />}
+          {view.kind === "gallery" && rows.length === 0 && <p className="p-6 text-sm text-muted-foreground">No records match these filters.</p>}
+        </div>
+      )}
+      {total !== undefined && total > LIMIT && (
+        <p className="pt-2 text-xs text-muted-foreground">
+          Showing the first {LIMIT} of {total.toLocaleString()}. Filter the list to see the rest here.
+        </p>
+      )}
+    </div>
   );
 }

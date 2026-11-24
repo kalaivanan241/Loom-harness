@@ -105,27 +105,31 @@ test("saved views: save one as the default, it opens by default, delete it", asy
   await login(page);
   const tag = unique("Viewed");
   await create(page.request, "Demo Customer", { customer_name: tag });
-  await page.goto(`/app/Demo%20Customer?q=${encodeURIComponent(tag)}&sort=customer_name&order=asc`);
-  await page.getByRole("button", { name: "Save view" }).click();
+  const filters = encodeURIComponent(JSON.stringify([["customer_name", "=", tag]]));
+  await page.goto(`/app/Demo%20Customer?filters=${filters}&sort=customer_name&order=asc`);
+  await page.getByRole("button", { name: "New view" }).click();
+  await page.getByRole("menuitem", { name: /^Table/ }).click();
   const dialog = page.getByRole("dialog");
-  await dialog.getByLabel("Name").fill("Just this one");
-  await dialog.getByLabel("Open this view by default").click();
-  await dialog.getByRole("button", { name: "Save" }).click();
-  await expect(page.getByText('View "Just this one" saved')).toBeVisible();
-  const views = page.getByRole("tablist", { name: "Saved views" });
-  await expect(views.getByRole("button", { name: "Just this one", exact: true })).toBeVisible();
+  await dialog.getByLabel("Name", { exact: true }).fill("Just this one");
+  await dialog.getByText("Open this view first").click();
+  await dialog.getByRole("button", { name: "Create view" }).click();
+  await expect(page.getByText("Made the view “Just this one”")).toBeVisible();
+  const views = page.getByRole("tablist", { name: "Views" });
+  await expect(views.getByRole("tab", { name: "Just this one" })).toBeVisible();
 
   // Opened with no state, the list applies the default view.
   await page.goto("/app/Demo%20Customer");
-  await expect(page).toHaveURL(/[?&]view=Just(%20|\+)this(%20|\+)one/);
+  await expect(page).toHaveURL(/[?&]view=[0-9a-f]{32}/);
   await expect(page).toHaveURL(/[?&]sort=customer_name/);
+  await expect(page.locator("tbody tr")).toHaveCount(1);
   // "All" leaves it; the view is still there to pick.
-  await views.getByRole("button", { name: "All" }).click();
+  await views.getByRole("tab", { name: "All" }).click();
   await expect(page).not.toHaveURL(/view=/);
 
-  await views.getByRole("button", { name: "Just this one", exact: true }).hover();
-  await views.getByRole("button", { name: "Delete view Just this one" }).click();
-  await expect(page.getByRole("tablist", { name: "Saved views" })).toHaveCount(0);
+  await views.getByRole("button", { name: "Options for Just this one" }).click();
+  await page.getByRole("menuitem", { name: "Delete view" }).click();
+  await page.getByRole("alertdialog").getByRole("button", { name: "Delete view" }).click();
+  await expect(views.getByRole("tab", { name: "Just this one" })).toHaveCount(0);
   await page.goto("/app/Demo%20Customer");
   await expect(page).not.toHaveURL(/view=/);
 });
@@ -149,6 +153,6 @@ test("the Setup menu links an admin to the DocType, its form and its permissions
   await other.goto("/app/Demo%20Kitchen%20Sink");
   await expect(other.getByRole("heading", { name: "Demo Kitchen Sink" })).toBeVisible();
   await expect(other.getByRole("button", { name: "Setup" })).toHaveCount(0);
-  await expect(other.getByRole("button", { name: "New" })).toHaveCount(0);
+  await expect(other.getByRole("button", { name: "New", exact: true })).toHaveCount(0);
   await other.close();
 });

@@ -209,6 +209,15 @@ pub fn build_router(state: AppState, frontend_dir: Option<String>) -> Router {
         )
         // Counts and sums for dashboards
         .route("/api/aggregate/:doctype", get(resource::aggregate))
+        // A DocType's list views (table, board, gallery, timeline)
+        .route(
+            "/api/list-views/:doctype",
+            get(routes::list_views::list).post(routes::list_views::create),
+        )
+        .route(
+            "/api/list-views/:doctype/:id",
+            put(routes::list_views::update).delete(routes::list_views::remove),
+        )
         // Changeset review
         .route("/api/changeset/:name", get(routes::changeset::get))
         .route("/api/changeset/:name/test", post(routes::changeset::test))
