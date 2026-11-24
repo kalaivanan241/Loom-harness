@@ -466,11 +466,7 @@ pub async fn send_message(
         .studio_assistant
         .clone()
         .unwrap_or_else(|| state.assistant.clone());
-    if assistant.provider.is_none() {
-        let reason = assistant
-            .disabled_reason
-            .clone()
-            .unwrap_or_else(|| "The assistant is not configured".into());
+    if let Some(reason) = assistant.unavailable().await {
         return refuse(StatusCode::SERVICE_UNAVAILABLE, reason, "Unavailable");
     }
     let studio = state.studio.clone().expect("checked by studio()");

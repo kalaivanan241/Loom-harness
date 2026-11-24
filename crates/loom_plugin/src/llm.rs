@@ -17,13 +17,19 @@
 //! provider returns (a model's reasoning) are kept as they came and sent
 //! back to it on the next call.
 
-use serde_json::{json, Value};
+use std::sync::Arc;
 
-use crate::error::HostError;
+use loom_core::context::RequestContext;
+use loom_core::doctype::controller::HookRunner;
+use serde_json::{json, Value};
+use sqlx::PgPool;
+
+use crate::error::{HostError, PluginError};
 use crate::limits::InvocationLimits;
 use crate::permission::Permission;
 use crate::pool::{Invocation, Lane};
-use crate::serve::{self, CallEnv, Conn};
+use crate::registry::{Provider, Registry};
+use crate::serve::{self, CallEnv, Conn, Phase};
 
 const PROVIDER_PREFIX: &str = "llm.provider.";
 
@@ -96,15 +102,20 @@ const PROVIDER_LIMITS: InvocationLimits = InvocationLimits {
 const DEFAULT_MAX_TURNS: u64 = 8;
 const MAX_TURNS: u64 = 20;
 
-/// The provider `ctx.llm` uses: the site's `llm_provider` setting, or the
-/// only one active.
+/// The provider `ctx.llm` uses.
 async fn provider(env: &CallEnv<'_>) -> Result<String, HostError> {
+    site_provider(env.ctx.pool(), env.registry).await
+}
+
+/// The site's language model: the site's `llm_provider` setting, or the
+/// only `llm.provider.<name>` active.
+pub async fn site_provider(pool: &PgPool, registry: &Registry) -> Result<String, HostError> {
     let chosen: Option<Value> =
         sqlx::query_scalar("SELECT value FROM \"__site_config\" WHERE key = 'llm_provider'")
-            .fetch_optional(env.ctx.pool())
+            .fetch_optional(pool)
             .await
             .unwrap_or(None);
-    let active = env.registry.services_with_prefix(PROVIDER_PREFIX);
+    let active = registry.services_with_prefix(PROVIDER_PREFIX);
     match chosen.as_ref().and_then(Value::as_str) {
         Some(name) => {
             let key = format!("{PROVIDER_PREFIX}{name}");
@@ -132,6 +143,78 @@ async fn provider(env: &CallEnv<'_>) -> Result<String, HostError> {
                 ),
             )),
         },
+    }
+}
+
+/// The site's language model for the host itself (the desk assistant):
+/// the provider plugin `ctx.llm` uses, called as its service user.
+#[derive(Clone)]
+pub struct SiteModel {
+    registry: Arc<Registry>,
+    hooks: Arc<dyn HookRunner>,
+    base: RequestContext,
+}
+
+impl std::fmt::Debug for SiteModel {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("SiteModel").finish_non_exhaustive()
+    }
+}
+
+impl SiteModel {
+    /// `base` supplies the database and DocTypes for the provider's
+    /// service user.
+    pub fn new(registry: Arc<Registry>, hooks: Arc<dyn HookRunner>, base: RequestContext) -> Self {
+        Self {
+            registry,
+            hooks,
+            base,
+        }
+    }
+
+    /// The provider's key (`llm.provider.<name>`), or why there is none.
+    pub async fn provider(&self) -> Result<String, HostError> {
+        site_provider(self.base.pool(), &self.registry).await
+    }
+
+    /// One `complete(request)` call: the request and response are the
+    /// provider's (`{ model, system, messages, tools, maxTokens }` and
+    /// `{ content, stopReason, usage }`).
+    pub async fn complete(&self, request: Value) -> Result<Value, HostError> {
+        let key = self.provider().await?;
+        let Some(Provider::Plugin { plugin, methods }) =
+            self.registry.service(&key).map(|e| e.provider)
+        else {
+            return Err(HostError::new(
+                "ServiceUnavailable",
+                format!("no active plugin provides {key}"),
+            ));
+        };
+        let Some(&handler) = methods.get("complete") else {
+            return Err(HostError::new(
+                "NotFound",
+                format!("{key} has no method complete"),
+            ));
+        };
+        let env = CallEnv::new(
+            serve::service_user(&self.base, &plugin),
+            self.hooks.as_ref(),
+            Phase::Free,
+            plugin.clone(),
+            &self.registry,
+        );
+        let inv = Invocation::new(handler, vec![request], PROVIDER_LIMITS);
+        serve::invoke(
+            &mut Conn::Pool(self.base.pool()),
+            &env,
+            Lane::Interactive,
+            inv,
+        )
+        .await
+        .map_err(|e| match e {
+            PluginError::Thrown { name, message, .. } => HostError::new(name, message),
+            other => HostError::new("ServiceError", format!("{key}.complete: {other}")),
+        })
     }
 }
 

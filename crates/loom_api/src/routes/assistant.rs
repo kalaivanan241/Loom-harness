@@ -32,10 +32,11 @@ fn db(e: sqlx::Error) -> ApiError {
 /// GET /api/assistant/status
 pub async fn status(State(state): State<AppState>) -> Json<Value> {
     let a = &state.assistant;
+    let unavailable = a.unavailable().await;
     Json(json!({ "data": {
-        "enabled": a.provider.is_some(),
+        "enabled": unavailable.is_none(),
         "model": a.provider.as_ref().map(|p| p.model().to_string()),
-        "reason": a.disabled_reason,
+        "reason": unavailable,
         "limits": a.limits,
     }}))
 }
@@ -120,12 +121,10 @@ pub async fn send_message(
             Json(json!({ "error": "Message is empty" })),
         ));
     }
-    if state.assistant.provider.is_none() {
+    if let Some(reason) = state.assistant.unavailable().await {
         return Err((
             StatusCode::SERVICE_UNAVAILABLE,
-            Json(
-                json!({ "error": state.assistant.disabled_reason.clone().unwrap_or_else(|| "The assistant is not configured".into()) }),
-            ),
+            Json(json!({ "error": reason })),
         ));
     }
     let (tx, rx) = unbounded_channel::<AgentEvent>();

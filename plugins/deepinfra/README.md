@@ -31,5 +31,9 @@ route.
 `src/chat.ts` is the same file as in [openrouter](../openrouter/README.md);
 change both.
 
-The assistant and Studio use Loom's built-in Anthropic client; this plugin
-serves `ctx.llm`.
+The desk assistant (the App builder) and Plugin Studio use it too when
+the site has no Anthropic model set up (no `assistant` in
+`site_config.json`), or when `site_config.json` says
+`"assistant": { "provider": "plugin" }`. Add `"model"` there to ask
+DeepInfra for a different model than this plugin's setting. Building apps
+takes many tool calls, so choose a model that is good at function calling.

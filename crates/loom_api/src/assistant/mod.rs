@@ -3,6 +3,7 @@
 
 pub mod agent;
 pub mod anthropic;
+pub mod plugin;
 pub mod provider;
 pub mod studio;
 
@@ -96,6 +97,18 @@ impl Assistant {
         self.auto_apply_in_developer_mode && self.developer_mode
     }
 
+    /// Why the assistant can't answer now, if it can't.
+    pub async fn unavailable(&self) -> Option<String> {
+        match &self.provider {
+            None => Some(
+                self.disabled_reason
+                    .clone()
+                    .unwrap_or_else(|| "the assistant is not configured".into()),
+            ),
+            Some(p) => p.ready().await.err(),
+        }
+    }
+
     pub fn with_provider(provider: Arc<dyn LlmProvider>, limits: SessionLimits) -> Self {
         Self {
             provider: Some(provider),
@@ -110,7 +123,9 @@ impl Assistant {
 /// `"assistant"` section of `site_config.json`.
 #[derive(Debug, Clone, Default, Deserialize)]
 pub struct AssistantSettings {
-    /// `anthropic` (default) or `replay`.
+    /// `anthropic`, `plugin` (the site's LLM provider plugin, the one
+    /// `ctx.llm` uses) or `replay`. Unset: Anthropic when it has a key and
+    /// a model, otherwise the plugin.
     #[serde(default)]
     pub provider: Option<String>,
     #[serde(default)]
@@ -155,6 +170,11 @@ impl AssistantSettings {
     }
 
     pub fn build(&self) -> Assistant {
+        self.build_with(None)
+    }
+
+    /// `build`, with the site's LLM provider plugin for `plugin`.
+    pub fn build_with(&self, plugins: Option<loom_plugin::llm::SiteModel>) -> Assistant {
         let d = SessionLimits::default();
         let limits = SessionLimits {
             max_tool_calls: self.max_tool_calls.unwrap_or(d.max_tool_calls),
@@ -164,35 +184,38 @@ impl AssistantSettings {
             output_cost_per_mtok: self.output_cost_per_mtok.unwrap_or(d.output_cost_per_mtok),
             ..d
         };
-        let provider: Result<Arc<dyn LlmProvider>, String> =
-            match self.provider.as_deref().unwrap_or("anthropic") {
-                "replay" => match &self.transcript {
-                    Some(path) => ReplayProvider::from_file(std::path::Path::new(path))
-                        .map(|p| Arc::new(p) as Arc<dyn LlmProvider>)
-                        .map_err(|e| e.to_string()),
-                    None => Err("the replay provider needs `transcript`".into()),
-                },
-                "anthropic" => {
-                    let key = std::env::var("ANTHROPIC_API_KEY")
-                        .ok()
-                        .or_else(|| self.api_key.clone());
-                    match (key, &self.model) {
-                        (Some(key), Some(model)) if !key.is_empty() => {
-                            Ok(Arc::new(anthropic::AnthropicProvider::new(
-                                key,
-                                model.clone(),
-                                self.base_url.clone(),
-                            )) as Arc<dyn LlmProvider>)
-                        }
-                        (_, None) => Err("set assistant.model in site_config.json".into()),
-                        _ => Err(
-                            "set ANTHROPIC_API_KEY (or assistant.api_key in site_config.json)"
-                                .into(),
-                        ),
-                    }
-                }
-                other => Err(format!("unknown assistant provider '{}'", other)),
-            };
+        let anthropic_key = std::env::var("ANTHROPIC_API_KEY")
+            .ok()
+            .or_else(|| self.api_key.clone())
+            .filter(|k| !k.is_empty());
+        let plugin = |model: Option<String>| match &plugins {
+            Some(site) => {
+                Ok(Arc::new(plugin::PluginProvider::new(site.clone(), model))
+                    as Arc<dyn LlmProvider>)
+            }
+            None => Err("the plugin provider needs plugins, which this server doesn't run".into()),
+        };
+        let provider: Result<Arc<dyn LlmProvider>, String> = match self.provider.as_deref() {
+            Some("replay") => match &self.transcript {
+                Some(path) => ReplayProvider::from_file(std::path::Path::new(path))
+                    .map(|p| Arc::new(p) as Arc<dyn LlmProvider>)
+                    .map_err(|e| e.to_string()),
+                None => Err("the replay provider needs `transcript`".into()),
+            },
+            Some("plugin") => plugin(self.model.clone()),
+            Some("anthropic") | None => match (anthropic_key, &self.model) {
+                (Some(key), Some(model)) => Ok(Arc::new(anthropic::AnthropicProvider::new(
+                    key,
+                    model.clone(),
+                    self.base_url.clone(),
+                )) as Arc<dyn LlmProvider>),
+                // Nothing chosen and Anthropic isn't set up: the plugin.
+                _ if self.provider.is_none() && plugins.is_some() => plugin(None),
+                (_, None) => Err("set assistant.model in site_config.json".into()),
+                _ => Err("set ANTHROPIC_API_KEY (or assistant.api_key in site_config.json)".into()),
+            },
+            Some(other) => Err(format!("unknown assistant provider '{}'", other)),
+        };
         match provider {
             Ok(p) => Assistant {
                 provider: Some(p),
