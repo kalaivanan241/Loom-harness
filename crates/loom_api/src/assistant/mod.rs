@@ -17,8 +17,8 @@ pub use provider::{
 
 /// The system prompt, versioned. Changing the prompt means adding a new
 /// file and bumping the version so sessions record which prompt they used.
-pub const PROMPT_VERSION: &str = "v1";
-pub const SYSTEM_PROMPT: &str = include_str!("../../prompts/system_v1.md");
+pub const PROMPT_VERSION: &str = "v2";
+pub const SYSTEM_PROMPT: &str = include_str!("../../prompts/system_v2.md");
 
 /// Per-session limits.
 #[derive(Debug, Clone, Copy, Serialize, Deserialize)]

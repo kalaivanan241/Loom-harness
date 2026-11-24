@@ -705,7 +705,15 @@ impl Studio {
         let types = site_types(&session, &files).await;
         let started = std::time::Instant::now();
         let extra = BTreeMap::from([("loom-site.d.ts".to_string(), types)]);
-        let out = build::build(&self.config.build, &files, &extra).await?;
+        let mut out = build::build(&self.config.build, &files, &extra).await?;
+        // The DocTypes, as installing them would check them: a mistake shows
+        // here, not when a test first saves a record.
+        let doctype_errors = doctype_problems(&files);
+        if !doctype_errors.is_empty() {
+            out.ok = false;
+            out.files.clear();
+            out.errors.extend(doctype_errors);
+        }
         let mut summary = json!({
             "ok": out.ok,
             "errors": out.errors,
@@ -1210,4 +1218,24 @@ async fn site_types(session: &Session, files: &BTreeMap<String, String>) -> Stri
         .get("plugin.json")
         .and_then(|m| crate::sdk::settings_meta(m, |p| files.get(p).map(String::as_str)));
     crate::sdk::site_dts(&metas, settings.as_ref())
+}
+
+/// What installing the workspace's DocTypes would refuse: bad names, a
+/// reserved field name, naming that can't make a record's name. As build
+/// errors, `{ file, code, message }`.
+fn doctype_problems(files: &BTreeMap<String, String>) -> Vec<Value> {
+    files
+        .iter()
+        .filter(|(path, _)| path.starts_with("doctypes/") && path.ends_with(".json"))
+        .filter_map(|(path, content)| {
+            let problem = match serde_json::from_str::<loom_core::doctype::meta::Meta>(content) {
+                Err(e) => e.to_string(),
+                Ok(meta) => loom_core::ident::validate_meta(&meta)
+                    .and_then(|()| loom_core::doctype::naming::validate_naming(&meta))
+                    .err()?
+                    .to_string(),
+            };
+            Some(json!({ "file": path, "code": "DOCTYPE", "message": problem.trim_start_matches("Validation: ") }))
+        })
+        .collect()
 }

@@ -42,7 +42,7 @@ pub fn generate_name(meta: &Meta, doc: &serde_json::Value) -> LoomResult<String>
                     meta.name
                 ))
             })?;
-            Ok(pattern.to_string())
+            Ok(without_counter_dot(&resolve_expression(pattern, doc)?))
         }
         NamingRule::Prompt => {
             // Name must be provided by the user in the document.
@@ -64,8 +64,55 @@ pub fn generate_name(meta: &Meta, doc: &serde_json::Value) -> LoomResult<String>
                     meta.name
                 ))
             })?;
-            resolve_expression(expr, doc)
+            Ok(without_counter_dot(&resolve_expression(expr, doc)?))
         }
+    }
+}
+
+/// `PREFIX-.#####` (Frappe's way of writing a counter) as `PREFIX-#####`:
+/// the dot only marks where the counter starts, and isn't part of the name.
+fn without_counter_dot(pattern: &str) -> String {
+    pattern.replace(".#", "#")
+}
+
+/// What a DocType's naming needs before records can be made: a series
+/// needs a pattern with a counter (`APT-#####`), an expression needs its
+/// expression, naming by a field needs that field. Checked where new
+/// definitions come in (proposals, plugin packages, the DocType builder),
+/// so a mistake is reported there rather than on the first insert.
+pub fn validate_naming(meta: &Meta) -> LoomResult<()> {
+    let auto = meta
+        .autoname
+        .as_deref()
+        .map(str::trim)
+        .filter(|a| !a.is_empty());
+    let refuse = |msg: String| Err(LoomError::Validation(format!("{}: {msg}", meta.name)));
+    match meta.naming_rule {
+        NamingRule::Series => match auto {
+            None => refuse(
+                "series naming needs an autoname pattern with a counter, such as \"APT-#####\" (gives APT-00001, APT-00002…)".into(),
+            ),
+            Some(p) if !p.contains('#') => refuse(format!(
+                "the series pattern \"{p}\" has no counter: add #####, as in \"{p}#####\""
+            )),
+            Some(_) => Ok(()),
+        },
+        NamingRule::Expression if auto.is_none() => {
+            refuse("expression naming needs an autoname expression".into())
+        }
+        NamingRule::ByFieldname => {
+            let field = auto
+                .map(|a| a.strip_prefix("by_fieldname(").and_then(|s| s.strip_suffix(')')).unwrap_or(a))
+                .unwrap_or("name");
+            if meta.fields.iter().any(|f| f.fieldname == field) {
+                Ok(())
+            } else {
+                refuse(format!(
+                    "naming by field needs autoname to be one of its fields; there is no field \"{field}\""
+                ))
+            }
+        }
+        _ => Ok(()),
     }
 }
 
@@ -235,5 +282,64 @@ mod tests {
         let doc = json!({"id": "my-custom-name"});
         let name = generate_name(&meta, &doc).unwrap();
         assert_eq!(name, "my-custom-name");
+    }
+
+    fn named(rule: NamingRule, autoname: Option<&str>) -> Meta {
+        Meta {
+            name: "Salon Appointment".to_string(),
+            naming_rule: rule,
+            autoname: autoname.map(String::from),
+            fields: vec![crate::doctype::meta::DocFieldMeta {
+                fieldname: "service_name".into(),
+                ..Default::default()
+            }],
+            ..Meta::default()
+        }
+    }
+
+    #[test]
+    fn a_series_counter_written_with_a_dot_has_no_dot_in_the_name() {
+        let doc = json!({});
+        assert_eq!(
+            generate_name(&named(NamingRule::Series, Some("APT-.#####")), &doc).unwrap(),
+            "APT-#####"
+        );
+        assert_eq!(
+            generate_name(&named(NamingRule::Series, Some("APT-#####")), &doc).unwrap(),
+            "APT-#####"
+        );
+        let year = chrono::Utc::now().format("%Y").to_string();
+        assert_eq!(
+            generate_name(&named(NamingRule::Series, Some("INV-.YYYY.-.####")), &doc).unwrap(),
+            format!("INV-{year}-####")
+        );
+    }
+
+    #[test]
+    fn naming_that_cant_make_a_name_is_refused() {
+        let err = |m: Meta| validate_naming(&m).unwrap_err().to_string();
+        assert!(err(named(NamingRule::Series, None))
+            .contains("needs an autoname pattern with a counter, such as \"APT-#####\""));
+        assert!(err(named(NamingRule::Series, Some("  "))).contains("needs an autoname pattern"));
+        assert!(err(named(NamingRule::Series, Some("APT-")))
+            .contains("has no counter: add #####, as in \"APT-#####\""));
+        assert!(err(named(NamingRule::Expression, None)).contains("needs an autoname expression"));
+        assert!(err(named(NamingRule::ByFieldname, Some("title")))
+            .contains("there is no field \"title\""));
+        for ok in [
+            named(NamingRule::Series, Some("APT-.#####")),
+            named(NamingRule::ByFieldname, Some("service_name")),
+            named(NamingRule::ByFieldname, Some("by_fieldname(service_name)")),
+            named(NamingRule::Autoincrement, None),
+            named(NamingRule::Hash, None),
+            named(NamingRule::Prompt, None),
+        ] {
+            assert!(
+                validate_naming(&ok).is_ok(),
+                "{:?} {:?}",
+                ok.naming_rule,
+                ok.autoname
+            );
+        }
     }
 }

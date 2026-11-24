@@ -3,6 +3,30 @@
 All changes on top of upstream Loom (`08d59c2`, AGPL-3.0, by Shridar
 Patil). Newest phase first.
 
+## Naming guardrails, and better instructions for the builders
+
+Apps built with an open model kept failing their tests at the first save:
+"uses series naming but has no autoname pattern", tests guessing record
+ids, scripts reading empty fields.
+
+- **Naming is checked where definitions come in** (`naming::validate_naming`):
+  a changeset proposal, a plugin package, the DocType builder, and now a
+  Plugin Studio build (with the TypeScript errors, under Problems). A
+  series needs a pattern with a counter, an expression its expression,
+  naming by a field that field. The App builder gets the message and
+  proposes again. DocTypes already on a site still load.
+- **`PREFIX-.#####` works** (Frappe's way of writing a counter, which
+  models write): it gives `PREFIX-00001`, not `PREFIX-.00001`. Series
+  patterns also expand `.YYYY.`, `.MM.` and the like.
+- **App builder prompt v2:** a series needs a pattern; empty fields are
+  `()` in scripts; `fetch_from` to copy a linked value; tests give setup
+  records explicit ids and use dates that stay valid.
+- **Plugin Studio prompt studio-v2:** what each naming rule needs; use the
+  typed `ctx.docs` instead of casting to `any`; `orderBy` is `"field desc"`;
+  Check fields read back as booleans.
+- Tests: naming unit tests; `naming_that_cant_make_names_is_refused_and_frappe_style_series_work`;
+  `builds_report_doctype_problems`.
+
 ## Fix: Plugin Studio builds in Docker, and long build reports
 
 - **The Docker image can build plugins.** Plugin Studio's builds need
