@@ -483,3 +483,92 @@ async fn dropping_a_field_is_destructive_and_needs_confirmation() {
     .unwrap();
     assert!(cols.contains(&"body".to_string()));
 }
+
+#[tokio::test]
+async fn a_rolled_back_or_rejected_changeset_can_be_drafted_again() {
+    skip_without_db!();
+    let (db, registry, ctx) = site().await;
+    let mut conn = db.pool.acquire().await.unwrap();
+    let hooks = RhaiHookRunner::new(Arc::new(create_engine()), ScriptCache::new());
+
+    let cs = changeset::create(&mut conn, &ctx, "Billing app", Some("session-1"))
+        .await
+        .unwrap();
+    changeset::add_operations(&mut conn, &ctx, &cs.name, invoice_ops())
+        .await
+        .unwrap();
+    // Only a final changeset can be drafted again.
+    let err = changeset::draft_again(&mut conn, &ctx, &cs.name)
+        .await
+        .unwrap_err();
+    assert!(
+        err.to_string()
+            .contains("is Draft: only a rolled-back or rejected"),
+        "{err}"
+    );
+    changeset::run_tests(&mut conn, &ctx, &cs.name, ScriptLimits::default())
+        .await
+        .unwrap();
+    changeset::approve(&mut conn, &ctx, &cs.name).await.unwrap();
+    let mut tx = db.pool.begin().await.unwrap();
+    changeset::apply(&mut tx, &ctx, &cs.name, false, false)
+        .await
+        .unwrap();
+    tx.commit().await.unwrap();
+    assert!(changeset::draft_again(&mut conn, &ctx, &cs.name)
+        .await
+        .unwrap_err()
+        .to_string()
+        .contains("is Applied"));
+    let mut tx = db.pool.begin().await.unwrap();
+    changeset::rollback(&mut tx, &ctx, &cs.name, true)
+        .await
+        .unwrap();
+    tx.commit().await.unwrap();
+    assert!(!table_exists(&db, "cs_invoice").await);
+
+    // Drafted again: the same changes, title and session, its tests to run.
+    let (draft, preview) = changeset::draft_again(&mut conn, &ctx, &cs.name)
+        .await
+        .unwrap();
+    assert_ne!(draft.name, cs.name);
+    assert_eq!(draft.status, Status::Draft);
+    assert_eq!(draft.title, "Billing app");
+    assert_eq!(draft.session.as_deref(), Some("session-1"));
+    assert_eq!(draft.operations.len(), invoice_ops().len());
+    assert!(draft.test_results.is_empty() && !draft.tests_passed);
+    assert!(preview.diff.contains("+ submittable DocType Cs Invoice"));
+    let old = changeset::load(&mut conn, &ctx, &cs.name).await.unwrap();
+    assert_eq!(old.status, Status::RolledBack);
+
+    // It goes through review and applies like any draft.
+    changeset::run_tests(&mut conn, &ctx, &draft.name, ScriptLimits::default())
+        .await
+        .unwrap();
+    changeset::approve(&mut conn, &ctx, &draft.name)
+        .await
+        .unwrap();
+    let mut tx = db.pool.begin().await.unwrap();
+    let (applied, resolved) = changeset::apply(&mut tx, &ctx, &draft.name, false, false)
+        .await
+        .unwrap();
+    tx.commit().await.unwrap();
+    assert_eq!(applied.status, Status::Applied);
+    assert!(table_exists(&db, "cs_invoice").await);
+    changeset::reload(&db.pool, &registry, &hooks, &resolved.doctypes)
+        .await
+        .unwrap();
+    assert!(registry.get_meta("Cs Invoice").await.is_ok());
+
+    // A rejected one too.
+    let rejected = changeset::create(&mut conn, &ctx, "Field", None)
+        .await
+        .unwrap();
+    changeset::reject(&mut conn, &ctx, &rejected.name)
+        .await
+        .unwrap();
+    let (again, _) = changeset::draft_again(&mut conn, &ctx, &rejected.name)
+        .await
+        .unwrap();
+    assert_eq!(again.status, Status::Draft);
+}

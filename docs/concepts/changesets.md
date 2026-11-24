@@ -28,6 +28,7 @@ else. The review screen is `/app/Changeset/<name>`.
 | **Apply** | System Manager | One transaction: snapshot of everything it will touch, DDL, DocType definitions, scripts, app config. Destructive changes need `confirm_destructive`. On commit, every server process reloads its DocTypes and scripts (`NOTIFY loom_meta_changed`) and open desks refresh. If any step fails, nothing is applied. |
 | **Rollback** | System Manager | One transaction, from the snapshot: DocType definitions, scripts and app config return to what they were. Tables the changeset created and columns it added are dropped, so a rollback that would lose data also needs `confirm_destructive`. A dropped column comes back empty when rolling back a field removal. |
 | **Reject** | System Manager | A draft or approved changeset can be rejected; it stays for the record. |
+| **Draft again** | System Manager | Rolled Back and Rejected are final: a changeset is never applied twice. *Draft again* (`POST /draft-again`) copies its operations, title and assistant session into a new draft, validated against the site as it is now; it is tested, approved and applied like any other. The old one stays for the record. |
 
 ## Operations
 
@@ -100,6 +101,7 @@ All routes need a System Manager.
 | `POST /api/changeset/:name/reject` | reject |
 | `POST /api/changeset/:name/apply` | apply (`{ "confirm_destructive": true }` when needed) |
 | `POST /api/changeset/:name/rollback` | roll back (`{ "confirm_destructive": true }` when needed) |
+| `POST /api/changeset/:name/draft-again` | a new draft with a rolled-back or rejected changeset's operations |
 
 Changesets are created by the tools (`propose_*`) or like any document
 (`POST /api/resource/Changeset`).

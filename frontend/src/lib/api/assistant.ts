@@ -134,6 +134,9 @@ export const changesetApi = {
         body: { confirm_destructive: confirmDestructive },
       })
     ).data,
+  /** A rolled-back or rejected changeset's changes, in a new draft. */
+  draftAgain: async (name: string) =>
+    (await request<{ data: ChangesetView }>(`/api/changeset/${enc(name)}/draft-again`, { method: "POST" })).data,
   setOperations: async (name: string, operations: unknown[]) =>
     (
       await request<{ data: ChangesetView }>(`/api/changeset/${enc(name)}/operations`, {

@@ -222,6 +222,10 @@ pub fn build_router(state: AppState, frontend_dir: Option<String>) -> Router {
         )
         .route("/api/changeset/:name/apply", post(routes::changeset::apply))
         .route(
+            "/api/changeset/:name/draft-again",
+            post(routes::changeset::draft_again),
+        )
+        .route(
             "/api/changeset/:name/rollback",
             post(routes::changeset::rollback),
         )

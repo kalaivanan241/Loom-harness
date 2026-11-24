@@ -134,6 +134,25 @@ pub async fn reject(
     Ok(Json(json!({ "data": view(&cs) })))
 }
 
+/// POST /api/changeset/:name/draft-again: a rolled-back or rejected
+/// changeset's operations in a new draft.
+pub async fn draft_again(
+    State(state): State<AppState>,
+    Extension(ctx): Extension<RequestContext>,
+    Path(name): Path<String>,
+) -> ApiResult {
+    super::require_system_manager(&ctx)?;
+    let mut tx = super::begin(&state.pool).await?;
+    let (cs, _) = changeset::draft_again(&mut tx, &ctx, &name)
+        .await
+        .map_err(err)?;
+    tx.commit().await.map_err(|e| err(e.into()))?;
+    state
+        .realtime
+        .publish_doc_update(changeset::CHANGESET, &cs.name, "created");
+    Ok(Json(json!({ "data": view(&cs) })))
+}
+
 #[derive(Debug, Default, Deserialize)]
 pub struct ConfirmBody {
     #[serde(default)]
