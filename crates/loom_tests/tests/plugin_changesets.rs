@@ -276,6 +276,11 @@ async fn an_upgrade_rolls_back_to_the_previous_version() {
         diff.contains("+ (new) Send requests to graph.facebook.com"),
         "{diff}"
     );
+    // Where data can leave is flagged for every host (security review finding 5).
+    assert!(
+        diff.contains("⚠ http:graph.facebook.com: can send data to graph.facebook.com"),
+        "{diff}"
+    );
     let changes = s.apply(&name, false).await;
     assert_eq!(
         changes.last(),

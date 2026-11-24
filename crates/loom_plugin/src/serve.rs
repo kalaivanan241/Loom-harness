@@ -27,6 +27,21 @@ use crate::runtime::HostRequest;
 pub const MAX_DEPTH: u32 = 8;
 
 const KV_VALUE_BYTES: usize = 64 * 1024;
+/// The most of a log line and of its fields that's kept.
+const LOG_MESSAGE_BYTES: usize = 8 * 1024;
+const LOG_FIELDS_BYTES: usize = 16 * 1024;
+
+/// `text` cut to at most `max` bytes (on a character boundary), marked.
+fn cut(text: &str, max: usize) -> String {
+    if text.len() <= max {
+        return text.to_string();
+    }
+    let mut end = max - " [cut]".len();
+    while !text.is_char_boundary(end) {
+        end -= 1;
+    }
+    format!("{} [cut]", &text[..end])
+}
 const KV_KEYS: i64 = 10_000;
 const LOG_LINES: i64 = 10_000;
 const LIST_LIMIT: u64 = 500;
@@ -76,6 +91,10 @@ pub struct CallEnv<'a> {
     /// Secret values fetched in this invocation: scrubbed from its log
     /// lines and error text.
     secrets_seen: Arc<Mutex<Vec<String>>>,
+    /// Started by a request anyone could send (a public route). Its
+    /// failures are counted and shown but don't trip the circuit breaker:
+    /// otherwise anyone could disable a plugin with malformed requests.
+    anonymous: bool,
 }
 
 impl<'a> CallEnv<'a> {
@@ -93,7 +112,14 @@ impl<'a> CallEnv<'a> {
             plugin,
             registry,
             secrets_seen: Arc::default(),
+            anonymous: false,
         }
+    }
+
+    /// For an invocation a request from anyone started (see `anonymous`).
+    pub fn anonymous(mut self) -> Self {
+        self.anonymous = true;
+        self
     }
 
     fn scrub(&self, text: &str) -> String {
@@ -160,7 +186,8 @@ pub async fn invoke(
     let mut ctx = env.ctx.clone();
     ctx.script_depth += 1;
     ctx.flags.insert(running_flag, true);
-    let nested = CallEnv::new(ctx, env.hooks, env.phase, env.plugin.clone(), env.registry);
+    let mut nested = CallEnv::new(ctx, env.hooks, env.phase, env.plugin.clone(), env.registry);
+    nested.anonymous = env.anonymous;
     loop {
         match running.next().await {
             Event::Call(call) => {
@@ -231,6 +258,10 @@ fn failed(env: &CallEnv<'_>, error: String) {
         .usage
         .errors
         .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    if env.anonymous {
+        tracing::warn!(plugin = %plugin.name(), "a public request failed: {}", error);
+        return;
+    }
     if let Some(errors) = plugin.breaker.record(&error) {
         let (pool, name, config) = (
             env.ctx.pool().clone(),
@@ -669,13 +700,25 @@ async fn log(env: &CallEnv<'_>, method: &str, args: &[Value]) -> Result<Value, H
         args,
     };
     let plugin = env.plugin.name();
-    let message = env.scrub(&match a.get(0) {
-        Value::String(s) => s,
-        other => other.to_string(),
-    });
+    // Lines are capped, so a plugin can't fill the database with its log.
+    let message = cut(
+        &env.scrub(&match a.get(0) {
+            Value::String(s) => s,
+            other => other.to_string(),
+        }),
+        LOG_MESSAGE_BYTES,
+    );
     let fields = match a.get(1) {
         Value::Null => Value::Null,
-        f => serde_json::from_str(&env.scrub(&f.to_string())).unwrap_or(Value::Null),
+        f => {
+            let text = env.scrub(&f.to_string());
+            match text.len() > LOG_FIELDS_BYTES {
+                true => {
+                    json!({ "cut": format!("{} bytes of fields, more than the {} kept", text.len(), LOG_FIELDS_BYTES) })
+                }
+                false => serde_json::from_str(&text).unwrap_or(Value::Null),
+            }
+        }
     };
     match method {
         "debug" => tracing::debug!(plugin, %fields, "{}", message),
@@ -796,7 +839,8 @@ pub(crate) async fn run_service(
             limits.unwrap_or(env.phase.limits(Lane::Interactive)),
         )
     };
-    let provider_env = CallEnv::new(ctx, env.hooks, env.phase, provider, env.registry);
+    let mut provider_env = CallEnv::new(ctx, env.hooks, env.phase, provider, env.registry);
+    provider_env.anonymous = env.anonymous;
     Box::pin(invoke(conn, &provider_env, Lane::Interactive, inv))
         .await
         .map_err(|e| match e {

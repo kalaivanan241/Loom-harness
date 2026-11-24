@@ -118,6 +118,12 @@ async fn handle(
         plugin.clone(),
         registry,
     );
+    // Anyone can call a public route: its failures don't trip the breaker.
+    let env = if person.is_none() {
+        env.anonymous()
+    } else {
+        env
+    };
     let inv = Invocation::new(
         route.handler.id,
         vec![req],

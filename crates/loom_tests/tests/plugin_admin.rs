@@ -28,7 +28,9 @@ use serde_json::{json, Value};
 const FLAKY: &str = r#"
 export default {
   setup(ctx) {
-    ctx.api.get("/work", () => { throw new Error("upstream said no"); }, { auth: "public" });
+    ctx.api.get("/work", () => { throw new Error("upstream said no"); });
+    ctx.api.post("/hook", (req) => JSON.parse(req.body ?? "").value, { auth: "public" });
+    ctx.api.get("/noisy", async () => { await ctx.log.info("x".repeat(5000000), { big: "y".repeat(5000000) }); return "logged"; });
     ctx.api.get("/greeting", () => ({ greeting: ctx.settings.greeting ?? null }), { auth: "public" });
   },
 };
@@ -37,6 +39,8 @@ export default {
 const FLAKY_TESTS: &str = r#"
 import { expect, it } from "@loom/plugin-test";
 it("refuses work", async (t) => expect((await t.request("GET", "/work")).status).toBe(500));
+it("refuses a bad hook", async (t) => expect((await t.request("POST", "/hook", { body: "?" })).status).toBe(500));
+it("logs", async (t) => expect((await t.request("GET", "/noisy")).body).toBe("logged"));
 export { default } from "@loom/plugin-test/runner";
 "#;
 
@@ -44,7 +48,7 @@ fn flaky_package() -> Vec<u8> {
     let manifest = json!({
         "name": "flaky", "version": "1.0.0", "title": "Flaky", "loom_api": "^1", "namespace": "flaky",
         "requires": ["api@1"],
-        "permissions": ["api:public:/work", "api:public:/greeting"],
+        "permissions": ["api:auth:/work", "api:public:/hook", "api:auth:/noisy", "api:public:/greeting"],
     });
     package::write(&BTreeMap::from([
         ("plugin.json".to_string(), manifest.to_string().into_bytes()),
@@ -156,9 +160,14 @@ impl Site {
             .unwrap();
         let (status, out) = self.send(req).await;
         assert_eq!(status, StatusCode::CREATED, "{out}");
-        assert_eq!(
-            out["permissions"][0]["description"],
-            "Receive requests from anyone, without signing in, at /greeting"
+        assert!(
+            out["permissions"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|p| p["description"]
+                    == "Receive requests from anyone, without signing in, at /greeting"),
+            "{out}"
         );
         let admin = system_ctx(&self.db.pool, self.registry.clone());
         let mut conn = self.db.pool.acquire().await.unwrap();
@@ -167,7 +176,12 @@ impl Site {
             .unwrap();
         let op = ChangesetOp::InstallPlugin {
             package: out["sha256"].as_str().unwrap().into(),
-            approve_permissions: vec!["api:public:/work".into(), "api:public:/greeting".into()],
+            approve_permissions: vec![
+                "api:auth:/work".into(),
+                "api:public:/hook".into(),
+                "api:auth:/noisy".into(),
+                "api:public:/greeting".into(),
+            ],
         };
         changeset::set_operations(&mut conn, &admin, &cs.name, vec![op])
             .await
@@ -205,7 +219,7 @@ async fn a_plugin_that_keeps_failing_is_disabled_and_the_admins_are_told() {
     let s = site().await;
     s.install_flaky().await;
     for _ in 0..3 {
-        let (status, _) = s.get("/api/public/flaky/work").await;
+        let (status, _) = s.get("/api/p/flaky/work").await;
         assert_eq!(status, StatusCode::INTERNAL_SERVER_ERROR);
     }
     let mut disabled = None;
@@ -294,10 +308,7 @@ async fn a_plugin_that_keeps_failing_is_disabled_and_the_admins_are_told() {
     // Every process stops it.
     s.plugins.sync().await.unwrap();
     assert!(s.plugins.active("flaky").await.is_none());
-    assert_eq!(
-        s.get("/api/public/flaky/work").await.0,
-        StatusCode::NOT_FOUND
-    );
+    assert_eq!(s.get("/api/p/flaky/work").await.0, StatusCode::NOT_FOUND);
     let (_, list) = s.get("/api/plugins").await;
     assert_eq!(list["data"][0]["state"], "disabled");
     assert_eq!(list["data"][0]["active"], false);
@@ -442,7 +453,7 @@ async fn the_plugin_page_shows_what_it_does_and_uses() {
     for _ in 0..2 {
         s.get("/api/public/flaky/greeting").await;
     }
-    s.get("/api/public/flaky/work").await;
+    s.get("/api/p/flaky/work").await;
     s.plugins.flush_usage().await;
 
     let (status, list) = s.get("/api/plugins").await;
@@ -456,7 +467,14 @@ async fn the_plugin_page_shows_what_it_does_and_uses() {
     assert_eq!(status, StatusCode::OK, "{page}");
     assert_eq!(page["state"], "enabled");
     assert_eq!(page["manifest"]["title"], "Flaky");
-    assert_eq!(page["permissions"][0]["permission"], "api:public:/work");
+    assert!(
+        page["permissions"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|p| p["permission"] == "api:auth:/work"),
+        "{page}"
+    );
     assert_eq!(page["here"]["active"], true);
     let keys: Vec<&str> = page["here"]["registrations"]
         .as_array()
@@ -464,7 +482,10 @@ async fn the_plugin_page_shows_what_it_does_and_uses() {
         .iter()
         .map(|r| r["key"].as_str().unwrap())
         .collect();
-    assert_eq!(keys, ["GET /work", "GET /greeting"]);
+    assert_eq!(
+        keys,
+        ["GET /work", "POST /hook", "GET /noisy", "GET /greeting"]
+    );
     assert!(page["here"]["pool"]["created"].as_u64().unwrap() >= 1);
     assert_eq!(
         page["quotas"][0],
@@ -564,5 +585,56 @@ async fn plugin_state_and_trust_change_only_through_their_actions() {
     assert_eq!(
         detail(&s).await,
         (json!("disabled"), json!(true), json!("1.0.0"))
+    );
+}
+
+/// Security review finding 3: anyone can send a public route requests, so
+/// their failures don't count towards the circuit breaker (else anyone
+/// could disable a webhook plugin with malformed requests). Its own
+/// failures, on signed-in routes, jobs and hooks, still do.
+#[tokio::test]
+async fn strangers_cant_trip_the_circuit_breaker() {
+    skip_without_db!();
+    let s = site().await;
+    s.install_flaky().await;
+    for _ in 0..10 {
+        let req = Request::post("/api/public/flaky/hook")
+            .body(Body::from("not json"))
+            .unwrap();
+        assert_eq!(s.send(req).await.0, StatusCode::INTERNAL_SERVER_ERROR);
+    }
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    assert_eq!(s.state().await.0, "enabled");
+    s.plugins.sync().await.unwrap();
+    assert!(s.plugins.active("flaky").await.is_some());
+    // The failures are still shown on its page.
+    let (_, detail) = s.get("/api/plugins/flaky").await;
+    assert!(detail.to_string().contains("errors"), "{detail}");
+}
+
+/// Security review finding 6: a log line and its fields are cut to a size
+/// (a plugin could otherwise fill the database with 30 MB lines).
+#[tokio::test]
+async fn huge_log_lines_are_cut() {
+    skip_without_db!();
+    let s = site().await;
+    s.install_flaky().await;
+    assert_eq!(s.get("/api/p/flaky/noisy").await.0, StatusCode::OK);
+    let (message, fields): (String, Value) = sqlx::query_as(
+        "SELECT message, fields FROM \"__plugin_log\" WHERE plugin = 'flaky' ORDER BY id DESC LIMIT 1",
+    )
+    .fetch_one(&s.db.pool)
+    .await
+    .unwrap();
+    assert!(message.len() <= 8 * 1024 + 64, "{} bytes", message.len());
+    assert!(
+        message.ends_with("[cut]"),
+        "{}",
+        &message[message.len() - 20..]
+    );
+    assert!(
+        fields.to_string().len() <= 16 * 1024 + 64,
+        "{}",
+        fields.to_string().len()
     );
 }

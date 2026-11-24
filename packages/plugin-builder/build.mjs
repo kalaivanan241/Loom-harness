@@ -23,10 +23,10 @@
 // With --json the result is one line on stdout:
 //   { "ok": bool, "errors": [{ file, line, col, code, message }], "outputs": [...] }
 
-import { copyFileSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { copyFileSync, existsSync, mkdirSync, readFileSync, readdirSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { spawnSync } from "node:child_process";
 import { builtinModules } from "node:module";
-import { dirname, join, relative, resolve } from "node:path";
+import { dirname, join, relative, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 
 import { build } from "esbuild";
@@ -103,11 +103,35 @@ function typecheck(dir, deps) {
   });
 }
 
-/** Only the language and allowed pure-JS packages get into a bundle. */
-function sandbox(deps, ui = false) {
+/** `path` is `root` or inside it (both real paths). */
+function within(path, root) {
+  return path === root || path.startsWith(root.endsWith(sep) ? root : root + sep);
+}
+
+function real(path) {
+  try {
+    return realpathSync(path);
+  } catch {
+    return resolve(path);
+  }
+}
+
+/**
+ * Only the language and allowed pure-JS packages get into a bundle, and
+ * the build reads no file outside the plugin, the UI kit and the site's
+ * allowlist, whatever an import looks like (absolute, `../`, through a
+ * package name or a symlink). Plugin Studio builds code a model wrote on
+ * the server, next to the site's config and keys.
+ */
+function sandbox(dir, deps, ui = false) {
+  const roots = [real(dir), real(dirname(UI_LIB)), ...(ui ? [real(KIT_MODULES)] : []), ...(deps ? [real(join(deps, "node_modules"))] : [])];
   return {
     name: "loom-sandbox",
     setup(b) {
+      b.onLoad({ filter: /.*/ }, (a) => {
+        if (a.namespace !== "file" || roots.some((r) => within(real(a.path), r))) return undefined;
+        return { errors: [{ text: `${a.path} is outside the plugin: a build reads only the plugin's own files, the UI kit and the site's allowed packages` }] };
+      });
       b.onResolve({ filter: /.*/ }, (a) => {
         if (a.kind === "entry-point") return undefined;
         const p = a.path;
@@ -148,7 +172,7 @@ async function bundle(dir, deps, entry, outfile, write = true) {
       write,
       legalComments: "inline",
       logLevel: "silent",
-      plugins: [sandbox(deps)],
+      plugins: [sandbox(dir, deps)],
     });
     return [];
   } catch (e) {
@@ -173,6 +197,25 @@ function diagnostics(dir, program) {
       message: ts.flattenDiagnosticMessageText(d.messageText, "\n"),
     };
   });
+}
+
+/**
+ * Why a Tailwind stylesheet can't be compiled, if it can't: `@plugin` and
+ * `@config` run JavaScript in the builder, `@source` scans other files, and
+ * `@import` may only bring in Tailwind or the plugin's own stylesheets.
+ */
+function cssDirectiveError(text, css, uiDir) {
+  const code = text.replace(/\/\*[\s\S]*?\*\//g, "");
+  const directive = code.match(/@(plugin|config|source)\b/);
+  if (directive) return `@${directive[1]} isn't allowed in a plugin's stylesheet (Loom sets Tailwind up)`;
+  for (const m of code.matchAll(/@import\s+(?:url\()?\s*["']([^"']+)["']/g)) {
+    const target = m[1];
+    if (target === "tailwindcss" || target.startsWith("tailwindcss/")) continue;
+    if (/^[a-z]+:|^\/\//i.test(target) || !within(resolve(dirname(css), target), uiDir)) {
+      return `@import "${target}" is outside the plugin's ui/ folder`;
+    }
+  }
+  return null;
 }
 
 const SCRIPT = /<script\b([^>]*)>([\s\S]*?)<\/script>/gi;
@@ -201,7 +244,12 @@ async function buildUi(dir, deps) {
         return tag;
       }
       if (!SOURCE.test(src)) return tag;
-      entries.add(resolve(dirname(page), src));
+      const script = resolve(dirname(page), src);
+      if (!within(script, uiDir)) {
+        errors.push({ file: relative(dir, page), line: null, col: null, code: "OUTSIDE", message: `${src} is outside the plugin's ui/ folder` });
+        return tag;
+      }
+      entries.add(script);
       return tag.replace(src, src.replace(SOURCE, ".js"));
     });
     rewritten.set(page, html);
@@ -257,7 +305,7 @@ async function buildUi(dir, deps) {
       nodePaths: [KIT_MODULES, ...(deps ? [join(deps, "node_modules")] : [])],
       legalComments: "inline",
       logLevel: "silent",
-      plugins: [sandbox(deps, true)],
+      plugins: [sandbox(dir, deps, true)],
     });
   } catch (e) {
     return {
@@ -276,6 +324,8 @@ async function buildUi(dir, deps) {
   for (const css of files(uiDir, (n) => n.endsWith(".css"))) {
     const text = readFileSync(css, "utf8");
     if (!/@import\s+["']tailwindcss["']/.test(text)) continue;
+    const refused = cssDirectiveError(text, css, uiDir);
+    if (refused) return { errors: [{ file: relative(dir, css), line: null, col: null, code: "TAILWIND", message: refused }], outputs: [] };
     const input = join(dir, "dist", ".tailwind", relative(uiDir, css));
     mkdirSync(dirname(input), { recursive: true });
     writeFileSync(

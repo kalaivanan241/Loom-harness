@@ -443,21 +443,48 @@ async fn pages_are_served_strictly_and_read_only_what_both_may() {
 async fn a_page_that_navigates_away_gets_its_plugin_disabled_and_audited() {
     skip_without_db!();
     let s = site().await;
-    let navigated = |key: &str| {
+    let navigated = |cookie: &str, key: &str| {
         Request::post("/api/plugins/shop-ui/navigated")
-            .header("cookie", &s.sam)
+            .header("cookie", cookie)
             .header("content-type", "application/json")
             .body(Body::from(json!({ "key": key }).to_string()))
             .unwrap()
     };
     // Only for a page or widget it has.
     assert_eq!(
-        send(&s.app, navigated("nope")).await.0,
+        send(&s.app, navigated(&s.sam, "nope")).await.0,
         StatusCode::NOT_FOUND
     );
-    let (status, _, out) = send(&s.app, navigated("orders")).await;
-    assert_eq!(status, StatusCode::OK, "{out}");
 
+    // The report comes from a browser and can't be verified: from someone
+    // who isn't a System Manager it's recorded and the System Managers are
+    // told, but the plugin keeps running (security review finding 4: else
+    // anyone signed in could disable any plugin with a page).
+    let (status, _, out) = send(&s.app, navigated(&s.sam, "orders")).await;
+    assert_eq!(status, StatusCode::OK, "{out}");
+    assert_eq!(out, json!({ "disabled": false, "reported": true }));
+    let (_, _, page) = send(&s.app, get("/api/plugins/shop-ui", Some(&s.admin))).await;
+    assert_eq!(page["state"], "enabled");
+    let told: i64 = sqlx::query_scalar(
+        "SELECT COUNT(*) FROM \"__notification\" WHERE user_email = 'Administrator' AND subject LIKE '%page left its own files'",
+    )
+    .fetch_one(&s.db.pool)
+    .await
+    .unwrap();
+    assert_eq!(told, 1);
+    // A second report within the hour is recorded, without telling them again.
+    send(&s.app, navigated(&s.sam, "orders")).await;
+    let told_again: i64 = sqlx::query_scalar(
+        "SELECT COUNT(*) FROM \"__notification\" WHERE user_email = 'Administrator' AND subject LIKE '%page left its own files'",
+    )
+    .fetch_one(&s.db.pool)
+    .await
+    .unwrap();
+    assert_eq!(told_again, 1);
+
+    // A System Manager's desk reporting it disables the plugin at once.
+    let (status, _, out) = send(&s.app, navigated(&s.admin, "orders")).await;
+    assert_eq!(status, StatusCode::OK, "{out}");
     let (_, _, page) = send(&s.app, get("/api/plugins/shop-ui", Some(&s.admin))).await;
     assert_eq!(page["state"], "disabled");
     assert!(
@@ -473,14 +500,13 @@ async fn a_page_that_navigates_away_gets_its_plugin_disabled_and_audited() {
         .iter()
         .map(|a| (a["action"].as_str().unwrap(), a["user"].as_str().unwrap()))
         .collect();
-    assert!(
-        actions.contains(&("ui_navigated", "sam@example.com")),
-        "{actions:?}"
-    );
-    assert!(
-        actions.contains(&("disable", "sam@example.com")),
-        "{actions:?}"
-    );
+    for wanted in [
+        ("ui_navigated_reported", "sam@example.com"),
+        ("ui_navigated", "Administrator"),
+        ("disable", "Administrator"),
+    ] {
+        assert!(actions.contains(&wanted), "{wanted:?} not in {actions:?}");
+    }
     // Its pages are gone from the desk.
     assert_eq!(listed(&s).await, Vec::<String>::new());
 }

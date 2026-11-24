@@ -180,20 +180,26 @@ pub async fn navigated(
     let Some(plugins) = &state.plugins else {
         return refuse(StatusCode::NOT_FOUND, "plugins are not set up", "NotFound");
     };
+    // Only a System Manager's report disables at once (see navigated_away).
+    let can_disable = ctx.is_administrator() || ctx.has_role("System Manager");
     match loom_plugin::ui::navigated_away(
         &state.pool,
         plugins.registry(),
         &name,
         &body.key,
         &ctx.user,
+        can_disable,
     )
     .await
     {
-        Ok(true) => {
+        Ok(loom_plugin::ui::Navigated::Disabled) => {
             let _ = plugins.sync().await;
             Json(json!({ "disabled": true })).into_response()
         }
-        Ok(false) => refuse(
+        Ok(loom_plugin::ui::Navigated::Reported) => {
+            Json(json!({ "disabled": false, "reported": true })).into_response()
+        }
+        Ok(loom_plugin::ui::Navigated::Unknown) => refuse(
             StatusCode::NOT_FOUND,
             format!("{name} has no running page or widget {}", body.key),
             "NotFound",

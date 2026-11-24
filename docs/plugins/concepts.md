@@ -112,7 +112,9 @@ is available, and waits otherwise.
   - Enabling it again goes through a changeset.
 - **The circuit breaker** disables a plugin that keeps failing: 20 errors,
   limit hits or refused calls in 5 minutes. It records why, with the last
-  errors, and tells every System Manager.
+  errors, and tells every System Manager. Failures on public routes are
+  shown but don't count, since anyone can send those requests; otherwise
+  anyone could switch a webhook plugin off with malformed requests.
 - **Every server follows the same state.** Each process loads the installed
   plugins from the database and follows changes
   (`NOTIFY loom_plugins_changed`).
@@ -180,6 +182,11 @@ trust step as well.
 - **On its own:** a public route, a job, a schedule, a migration. It acts
   as its service user, `plugin:<name>`, which has exactly what the plugin
   was approved for and nothing else.
+
+Hooks are the exception. Like a DocType's script, a hook receives the
+whole document being saved, including fields the person can't read (a
+credit-limit check needs the limit even when a clerk saves the order). A
+plugin must not echo those back to the person.
 
 A missing permission throws `PermissionDenied`, with the permission it
 needed (`doc:read:Customer`). DocTypes Loom protects (User, Role,
@@ -274,11 +281,12 @@ plugin's own HTML, in a sandboxed iframe:
   `ui:read:<DocType>` permissions, as the person using the desk.
 - They change data through the plugin's routes, hear its realtime topics,
   and follow the desk's theme.
-- A page that loads another document in its frame is closed and its
-  plugin disabled. That request has already left, though, so a page can
-  send what it shows elsewhere once. Approving `ui:page` means trusting
-  the plugin with whatever its pages may read; the approval screen says
-  so.
+- A page that loads another document in its frame is closed. If it
+  happened in a System Manager's desk, the plugin is disabled; anyone
+  else's report is audited and the System Managers are told. The request
+  has already left, though, so a page can send what it shows elsewhere
+  once. Approving `ui:page` means trusting the plugin with whatever its
+  pages may read; the approval screen says so.
 
 **Slots** (in the navbar, form header and sidebar, and list rows) and
 **field types** run in the desk itself:
