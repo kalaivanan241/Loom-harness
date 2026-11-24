@@ -110,7 +110,9 @@ pub fn read(bytes: &[u8]) -> Result<Package, Vec<String>> {
                 errors.push(format!("{path}: {e}"));
             }
             // What installing it would refuse (reserved field names, say).
-            if let Err(e) = loom_core::ident::validate_meta(meta) {
+            if let Err(e) = loom_core::ident::validate_meta(meta)
+                .and_then(|()| loom_core::doctype::naming::validate_naming(meta))
+            {
                 errors.push(format!("{path}: {e}"));
             }
             if meta.module != m.manifest.title {

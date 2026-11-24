@@ -632,3 +632,118 @@ async fn only_the_latest_script_of_a_doctype_is_tested() {
         .collect();
     assert_eq!(scripts, [serde_json::to_value(&revised).unwrap()]);
 }
+
+/// A salon: Services named by series written the Frappe way (`SVC-.#####`),
+/// Appointments linking to them.
+fn salon_ops(appointment_autoname: Option<&str>) -> Vec<ChangesetOp> {
+    let service = Meta {
+        name: "Cs Service".into(),
+        module: "Salon".into(),
+        naming_rule: NamingRule::Series,
+        autoname: Some("SVC-.#####".into()),
+        fields: vec![
+            field("service_name", FieldType::Data),
+            field("price", FieldType::Currency),
+        ],
+        permissions: vec![manager_perm()],
+        ..Meta::default()
+    };
+    let appointment = Meta {
+        name: "Cs Appointment".into(),
+        module: "Salon".into(),
+        naming_rule: NamingRule::Series,
+        autoname: appointment_autoname.map(String::from),
+        fields: vec![
+            DocFieldMeta {
+                options: Some("Cs Service".into()),
+                ..field("service", FieldType::Link)
+            },
+            DocFieldMeta {
+                fetch_from: Some("service.price".into()),
+                read_only: true,
+                ..field("price", FieldType::Currency)
+            },
+        ],
+        permissions: vec![manager_perm()],
+        ..Meta::default()
+    };
+    vec![
+        ChangesetOp::CreateDoctype { doctype: service },
+        ChangesetOp::CreateDoctype { doctype: appointment },
+        ChangesetOp::SetScript {
+            doctype: "Cs Appointment".into(),
+            script: "fn validate(doc) { doc }".into(),
+            // The service is made in setup with an id the test can link to.
+            tests: serde_json::from_value(json!([{
+                "name": "the price comes from the service",
+                "setup": [{ "doctype": "Cs Service", "doc": { "id": "TEST-CUT", "service_name": "Cut", "price": "35" } }],
+                "doc": { "service": "TEST-CUT" },
+                "expect": { "price": "35.00" }
+            }]))
+            .unwrap(),
+        },
+    ]
+}
+
+#[tokio::test]
+async fn naming_that_cant_make_names_is_refused_and_frappe_style_series_work() {
+    skip_without_db!();
+    let (db, registry, ctx) = site().await;
+    let mut conn = db.pool.acquire().await.unwrap();
+
+    // A series without a pattern is refused when it's proposed, saying how
+    // to fix it (the assistant reads this and proposes again).
+    let cs = changeset::create(&mut conn, &ctx, "Salon", None)
+        .await
+        .unwrap();
+    let err = changeset::add_operations(&mut conn, &ctx, &cs.name, salon_ops(None))
+        .await
+        .unwrap_err()
+        .to_string();
+    assert!(
+        err.contains("Cs Appointment: series naming needs an autoname pattern with a counter, such as \"APT-#####\""),
+        "{err}"
+    );
+
+    // With a pattern written the Frappe way, it's accepted; tests link to
+    // setup records by their explicit ids.
+    let (cs, _) =
+        changeset::add_operations(&mut conn, &ctx, &cs.name, salon_ops(Some("APT-.#####")))
+            .await
+            .unwrap();
+    let (_, results) = changeset::run_tests(&mut conn, &ctx, &cs.name, ScriptLimits::default())
+        .await
+        .unwrap();
+    assert!(results.iter().all(|r| r.passed), "{results:?}");
+    changeset::approve(&mut conn, &ctx, &cs.name).await.unwrap();
+    let mut tx = db.pool.begin().await.unwrap();
+    let (_, resolved) = changeset::apply(&mut tx, &ctx, &cs.name, false, false)
+        .await
+        .unwrap();
+    tx.commit().await.unwrap();
+    let hooks = RhaiHookRunner::new(Arc::new(create_engine()), ScriptCache::new());
+    changeset::reload(&db.pool, &registry, &hooks, &resolved.doctypes)
+        .await
+        .unwrap();
+
+    // Records get names without the dot.
+    let service = controller::insert(
+        &ctx,
+        &registry.get_meta("Cs Service").await.unwrap(),
+        &mut json!({ "service_name": "Colour", "price": "80" }),
+        &hooks,
+    )
+    .await
+    .unwrap();
+    assert_eq!(service["id"], "SVC-00001");
+    let appointment = controller::insert(
+        &ctx,
+        &registry.get_meta("Cs Appointment").await.unwrap(),
+        &mut json!({ "service": "SVC-00001" }),
+        &hooks,
+    )
+    .await
+    .unwrap();
+    assert_eq!(appointment["id"], "APT-00001");
+    assert_eq!(appointment["price"], "80.00");
+}

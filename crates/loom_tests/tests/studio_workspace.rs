@@ -231,6 +231,61 @@ async fn a_long_build_report_arrives_whole() {
     studio.close(&id, "Administrator").await.unwrap();
 }
 
+/// A DocType that installing would refuse fails the build, with the
+/// TypeScript errors, so it's fixed before any test saves a record.
+#[tokio::test]
+async fn builds_report_doctype_problems() {
+    skip_without_db!();
+    skip_without_builder!();
+    let db = TestDb::migrated().await;
+    let studio = studio(&db).await;
+    let id = studio
+        .open("Administrator", OpenOptions::default())
+        .await
+        .unwrap();
+    let doctype = json!({
+        "name": "OVERDUE Note", "module": "Overdue", "naming_rule": "series",
+        "fields": [{ "fieldname": "body", "fieldtype": "Text" }],
+    });
+    for (path, content) in [
+        ("plugin.json", MANIFEST.to_string()),
+        ("src/server.ts", SERVER.to_string()),
+        ("doctypes/overdue_note.json", doctype.to_string()),
+    ] {
+        workspace::write(&db.pool, &id, "Administrator", path, &content)
+            .await
+            .unwrap();
+    }
+    let out = studio.build(&id, "Administrator").await.unwrap();
+    assert_eq!(out["ok"], false, "{out}");
+    assert_eq!(
+        out["errors"],
+        json!([{
+            "file": "doctypes/overdue_note.json",
+            "code": "DOCTYPE",
+            "message": "OVERDUE Note: series naming needs an autoname pattern with a counter, such as \"APT-#####\" (gives APT-00001, APT-00002…)"
+        }])
+    );
+    let session = studio.session(&id, "Administrator").await.unwrap();
+    assert!(session.last_build.lock().await.is_none());
+    drop(session);
+
+    let mut fixed = doctype.clone();
+    fixed["autoname"] = json!("NOTE-#####");
+    workspace::write(
+        &db.pool,
+        &id,
+        "Administrator",
+        "doctypes/overdue_note.json",
+        &fixed.to_string(),
+    )
+    .await
+    .unwrap();
+    let out = studio.build(&id, "Administrator").await.unwrap();
+    assert_eq!(out["ok"], true, "{out}");
+    studio.close(&id, "Administrator").await.unwrap();
+}
+
 /// What the build sandbox runs can't reach the network, even this
 /// machine's own listeners.
 #[tokio::test]

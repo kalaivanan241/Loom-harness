@@ -167,7 +167,9 @@ async fn create_doctype(
             Json(json!({"error": "DocType name is required"})),
         ));
     }
-    loom_core::ident::validate_meta(&new_meta).map_err(|e| error_response(&e))?;
+    loom_core::ident::validate_meta(&new_meta)
+        .and_then(|()| loom_core::doctype::naming::validate_naming(&new_meta))
+        .map_err(|e| error_response(&e))?;
 
     // Check if already exists
     if state.registry.exists(&new_meta.name).await {
@@ -295,7 +297,9 @@ async fn update_doctype(
             Json(json!({"error": "Cannot rename a DocType"})),
         ));
     }
-    loom_core::ident::validate_meta(&new_meta).map_err(|e| error_response(&e))?;
+    loom_core::ident::validate_meta(&new_meta)
+        .and_then(|()| loom_core::doctype::naming::validate_naming(&new_meta))
+        .map_err(|e| error_response(&e))?;
 
     // Re-migrate table (adds new columns) and save the meta in one transaction
     let mut tx = super::begin(ctx.pool()).await?;

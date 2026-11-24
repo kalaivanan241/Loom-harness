@@ -136,7 +136,7 @@ does nothing.
 ## Prompts and logs
 
 The system prompt is versioned in `crates/loom_api/prompts/`
-(`system_v1.md`). Changing it means adding a new file and bumping
+(`system_v2.md`). Changing it means adding a new file and bumping
 `PROMPT_VERSION`, so every session records which prompt it ran with.
 
 Every session is stored: `__ai_session` (user, model, prompt version,

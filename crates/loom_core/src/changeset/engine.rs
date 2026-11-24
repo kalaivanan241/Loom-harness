@@ -385,6 +385,7 @@ async fn validate(r: &Resolved, registry: &DocTypeRegistry) -> LoomResult<()> {
             continue;
         };
         ident::validate_meta(meta)?;
+        crate::doctype::naming::validate_naming(meta)?;
         if meta.is_child_table && meta.is_submittable {
             return Err(LoomError::Validation(format!(
                 "{}: a child table cannot be submittable",

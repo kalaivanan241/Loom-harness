@@ -17,8 +17,8 @@ use loom_plugin::studio::{audit, workspace, Simulation, Studio, StudioError};
 use super::agent::{self, AgentEvent, Tools};
 use super::Assistant;
 
-pub const PROMPT_VERSION: &str = "studio-v1";
-pub const SYSTEM_PROMPT: &str = include_str!("../../prompts/plugin_studio/system_v1.md");
+pub const PROMPT_VERSION: &str = "studio-v2";
+pub const SYSTEM_PROMPT: &str = include_str!("../../prompts/plugin_studio/system_v2.md");
 
 const SDK_TYPES: &str = include_str!("../../../../packages/plugin-sdk/index.d.ts");
 const TEST_TYPES: &str = include_str!("../../../../packages/plugin-test/index.d.ts");
