@@ -3,6 +3,19 @@
 All changes on top of upstream Loom (`08d59c2`, AGPL-3.0, by Shridar
 Patil). Newest phase first.
 
+## Fix: Plugin Studio builds in Docker, and long build reports
+
+- **The Docker image can build plugins.** Plugin Studio's builds need
+  Node and `packages/plugin-builder` with its dependencies; the image had
+  neither ("can't find Loom's packages/"). A `plugin-builder` stage
+  installs them (`npm ci`) on the runtime's Debian, and the image carries
+  Node 22 and `packages/` with `LOOM_PACKAGES_DIR=/opt/loom/packages`.
+- **Long build reports arrived cut short.** The builder wrote its JSON
+  report and exited at once; through a pipe only the first 8 KB got out,
+  so a build with many type errors came back as "the builder stopped:"
+  with nothing else. It now exits once the report is written.
+- Docs: running Studio's builds in a container (`plugin_build.sandbox`).
+
 ## List views: table, board, gallery, timeline
 
 - **Views of a DocType's list**, as tabs above it (*All*, shared views,

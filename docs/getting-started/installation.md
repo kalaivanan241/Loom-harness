@@ -86,3 +86,6 @@ docker compose up -d
 This starts PostgreSQL and the Loom server. The Desk UI is available at `http://localhost:8000`.
 The container has no `site_config.json` (`sites/` is empty), so the key
 comes from the environment; without it, plugins can't store their secrets.
+Plugin Studio builds plugins with Node, which the image includes; inside a
+container they need a build sandbox setting, see
+[Plugin Studio](../plugins/studio.md#limits).
