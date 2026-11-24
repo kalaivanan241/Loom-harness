@@ -3,6 +3,20 @@
 All changes on top of upstream Loom (`08d59c2`, AGPL-3.0, by Shridar
 Patil). Newest phase first.
 
+## Draft a changeset again
+
+- **Draft again** on a rolled-back or rejected changeset (its card in the
+  assistant panel and `/app/Changeset/<name>`; `POST
+  /api/changeset/:name/draft-again`; `changeset::draft_again`). Those
+  states stay final; the new draft has the same operations, title and
+  assistant session, validated against the site as it is now, and goes
+  through tests, approval and apply as usual. Before, a rolled-back
+  changeset showed no actions at all and its changes had to be proposed
+  again from scratch.
+- Tests: `a_rolled_back_or_rejected_changeset_can_be_drafted_again`
+  (refused while Draft or Applied; rolled back, drafted again, applied
+  again; rejected) and `changeset-again.spec.ts` in Chromium.
+
 ## Shopify plugin
 
 - **`plugins/shopify`**, a first-party plugin, built into Loom and

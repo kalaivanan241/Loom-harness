@@ -4,7 +4,8 @@
 //! Lifecycle: **Draft** (operations can be added; tests run) → **Approved**
 //! (by a System Manager, only with passing tests) → **Applied** (in one
 //! transaction, with a snapshot) → **Rolled Back**. A draft can also be
-//! **Rejected**. Every change the AI assistant proposes is a changeset.
+//! **Rejected**. Both are final; `draft_again` copies their operations into
+//! a new draft. Every change the AI assistant proposes is a changeset.
 
 pub mod engine;
 pub mod ops;
@@ -549,6 +550,28 @@ pub async fn rollback(
     )
     .await?;
     Ok((cs, snap))
+}
+
+/// A new draft with a rolled-back or rejected changeset's operations, to
+/// test, approve and apply again. The old changeset stays as it is, for
+/// the record; the draft is in the same assistant session, so the
+/// assistant works on it next.
+pub async fn draft_again(
+    conn: &mut PgConnection,
+    ctx: &RequestContext,
+    name: &str,
+) -> LoomResult<(Changeset, Preview)> {
+    require_manager(ctx)?;
+    let old = load(conn, ctx, name).await?;
+    if !matches!(old.status, Status::RolledBack | Status::Rejected) {
+        return Err(LoomError::Validation(format!(
+            "changeset {} is {}: only a rolled-back or rejected changeset can be drafted again",
+            name,
+            old.status.as_str()
+        )));
+    }
+    let draft = create(conn, ctx, &old.title, old.session.as_deref()).await?;
+    set_operations(conn, ctx, &draft.name, old.operations).await
 }
 
 /// Bring a process's registry and hook runner up to date with the database

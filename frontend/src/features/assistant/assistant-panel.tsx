@@ -254,7 +254,14 @@ export function AssistantPanel() {
                   </div>
                 );
               case "changeset":
-                return <ChangesetCard key={`cs-${it.name}`} name={it.name} compact />;
+                return (
+                  <ChangesetCard
+                    key={`cs-${it.name}`}
+                    name={it.name}
+                    compact
+                    onDrafted={(draft) => setItems((prev) => [...prev.filter((x) => x.kind !== "changeset"), { kind: "changeset", name: draft }])}
+                  />
+                );
               case "error":
                 return (
                   <Alert key={i} variant="destructive">

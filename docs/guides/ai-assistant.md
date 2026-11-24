@@ -75,7 +75,8 @@ Core DocTypes (DocType, User, Role, Changeset) and DocTypes marked
    diff, the SQL, the test results and *Run tests / Edit / Reject /
    Approve*. After approving, *Apply* creates the app (destructive changes
    need an extra tick) and *Open gym* takes you to it. *Roll back* undoes
-   it.
+   it, for good: to apply the same changes again, *Draft again* puts them
+   in a new changeset to test, approve and apply.
 
 Conversations are kept: reopening the panel continues the last one, and
 *New* starts another.

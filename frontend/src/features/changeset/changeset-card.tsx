@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Link } from "@tanstack/react-router";
-import { AlertTriangle, CheckCircle2, ExternalLink, FlaskConical, Lock, Pencil, RotateCcw, ThumbsDown, ThumbsUp, Upload, XCircle } from "lucide-react";
+import { Link, useNavigate } from "@tanstack/react-router";
+import { AlertTriangle, CheckCircle2, CopyPlus, ExternalLink, FlaskConical, Lock, Pencil, RotateCcw, ThumbsDown, ThumbsUp, Upload, XCircle } from "lucide-react";
 import { toast } from "sonner";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
@@ -28,8 +28,18 @@ const STATUS_STYLE: Record<ChangesetView["status"], string> = {
 };
 
 /** Review a changeset: diff, SQL, tests and operations, with the actions
- * its status allows. Used in the assistant panel and on its own page. */
-export function ChangesetCard({ name, compact = false }: { name: string; compact?: boolean }) {
+ * its status allows. Used in the assistant panel and on its own page.
+ * `onDrafted` gets a new draft made from this one (*Draft again*); without
+ * it, the page moves to the draft. */
+export function ChangesetCard({
+  name,
+  compact = false,
+  onDrafted,
+}: {
+  name: string;
+  compact?: boolean;
+  onDrafted?: (name: string) => void;
+}) {
   const qc = useQueryClient();
   const { user, roles } = useSession();
   const manager = isSystemManager(roles, user);
@@ -37,6 +47,18 @@ export function ChangesetCard({ name, compact = false }: { name: string; compact
   const q = useQuery({ queryKey: changesetKeys.one(name), queryFn: () => changesetApi.get(name), enabled: manager });
   const [confirmDestructive, setConfirmDestructive] = useState(false);
   const [editing, setEditing] = useState(false);
+  const navigate = useNavigate();
+
+  const again = useMutation({
+    mutationFn: () => changesetApi.draftAgain(name),
+    onSuccess: (draft) => {
+      qc.setQueryData(changesetKeys.one(draft.name), draft);
+      toast.success(`${draft.name} has ${name}'s changes: run its tests, approve and apply it`);
+      if (onDrafted) onDrafted(draft.name);
+      else void navigate({ to: "/app/Changeset/$name", params: { name: draft.name } });
+    },
+    onError: (e) => toast.error(errorMessage(e)),
+  });
 
   const act = useMutation({
     mutationFn: async (kind: "test" | "approve" | "reject" | "apply" | "rollback") => {
@@ -81,7 +103,7 @@ export function ChangesetCard({ name, compact = false }: { name: string; compact
   }
   const cs = q.data!;
   const failed = cs.test_results.filter((t) => !t.passed).length;
-  const busy = act.isPending;
+  const busy = act.isPending || again.isPending;
   const testsOk = !cs.has_tests || cs.tests_passed;
 
   return (
@@ -231,9 +253,20 @@ export function ChangesetCard({ name, compact = false }: { name: string; compact
               </Button>
             </>
           )}
+          {(cs.status === "Rolled Back" || cs.status === "Rejected") && (
+            <Button size="sm" variant="outline" disabled={busy} onClick={() => again.mutate()}>
+              <CopyPlus className="size-4" /> Draft again
+            </Button>
+          )}
         </div>
         {cs.status === "Applied" && !confirmDestructive && (
           <p className="text-xs text-muted-foreground">Rolling back tables this changeset created drops them; tick the box above when shown.</p>
+        )}
+        {(cs.status === "Rolled Back" || cs.status === "Rejected") && (
+          <p className="text-xs text-muted-foreground">
+            {cs.status === "Rolled Back" ? "Rolled back" : "Rejected"} for good. Draft again copies its changes into a new changeset to test,
+            approve and apply.
+          </p>
         )}
       </div>
 
