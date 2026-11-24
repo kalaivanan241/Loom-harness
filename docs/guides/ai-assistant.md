@@ -31,8 +31,8 @@ ANTHROPIC_API_KEY=sk-ant-... loom serve
 
 | Key | Default | |
 |---|---|---|
-| `provider` | `anthropic` | `anthropic`, or `replay` for tests and demos (below) |
-| `model` | — (required) | the model id sent to the Messages API |
+| `provider` | see below | `anthropic`; `plugin`, the site's LLM provider plugin (below); or `replay` for tests and demos (below) |
+| `model` | — (required for Anthropic) | the model id sent to the Messages API; with `plugin`, the model to ask the plugin for instead of its own setting |
 | `api_key` | — | prefer the `ANTHROPIC_API_KEY` environment variable; a key in `site_config.json` is used only when the variable is unset |
 | `base_url` | `https://api.anthropic.com` | for a proxy or gateway |
 | `max_tool_calls` | 60 | tool calls per conversation |
@@ -44,6 +44,22 @@ ANTHROPIC_API_KEY=sk-ant-... loom serve
 Fixed per message: at most 30 model calls and 8,192 output tokens per call.
 Tool results longer than 24,000 characters are truncated before they reach
 the model.
+
+### With a provider plugin (DeepInfra, OpenRouter)
+
+Without Anthropic, the assistant uses the site's LLM provider plugin, the
+same one plugins reach through `ctx.llm`: install **DeepInfra** or
+**OpenRouter** from **Plugins → Available**, set its API key and model on
+its page, and the assistant turns on (no restart). With no `provider`
+set, Anthropic is used when it has a key and a model, the plugin
+otherwise; `"provider": "plugin"` always uses the plugin. When several
+provider plugins are active, the site's `llm_provider` setting picks one.
+
+The plugin answers each model call whole, so the panel shows the reply when
+it's done rather than as it's written, and a model's reasoning isn't kept
+between calls. Building apps takes many tool calls: choose a model that is
+good at function calling, and set `input_cost_per_mtok` and
+`output_cost_per_mtok` to its prices so the cost limit means something.
 
 `GET /api/assistant/status` reports whether the assistant is on, the model,
 the limits, and — when it is off — why (for example *"set ANTHROPIC_API_KEY"*).

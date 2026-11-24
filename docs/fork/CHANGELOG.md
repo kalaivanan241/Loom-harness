@@ -17,6 +17,34 @@ Patil). Newest phase first.
   (refused while Draft or Applied; rolled back, drafted again, applied
   again; rejected) and `changeset-again.spec.ts` in Chromium.
 
+## The assistant on a provider plugin
+
+- **The desk assistant and Plugin Studio's agent can use the site's LLM
+  provider plugin** (DeepInfra, OpenRouter, any `llm.provider.<name>`),
+  the one `ctx.llm` uses. With no `assistant.provider`, Anthropic is used
+  when it has a key and a model and the plugin otherwise;
+  `"provider": "plugin"` always uses it, and `assistant.model` then picks
+  the plugin's model.
+  - The plugin runs as its service user, with its own limits (180 s a
+    call). Reasoning blocks it returns are dropped.
+  - Whether the assistant is on is checked live: installing or disabling
+    a provider turns it on or off without a restart, and the desk reloads
+    the panel's status when plugins change.
+  - `loom_plugin::llm::SiteModel` calls the provider from the host;
+    `LlmProvider::ready` reports why a model can't answer now.
+  - Tests: `assistant_plugin_model.rs` (off with no provider, on once one
+    is installed, tool calls through the assistant's loop, model
+    override, Anthropic first when set up).
+- **`loom serve` says why plugin secrets are off.** It creates the site's
+  `encryption_key` in `site_config.json`, but when it found no site (no
+  `sites/` folder above where it started, or several sites and no
+  `--site`) or couldn't read the file, it went on silently. It now logs
+  why and how to fix it, and the desk's error when saving a secret no
+  longer tells you to start a server that is already running.
+- **`docker-compose.yml` needs `LOOM_ENCRYPTION_KEY`** (from `.env`). Its
+  container has no `site_config.json`, so it never had a key and plugin
+  secrets couldn't be saved; Compose now says what to add.
+
 ## Shopify plugin
 
 - **`plugins/shopify`**, a first-party plugin, built into Loom and

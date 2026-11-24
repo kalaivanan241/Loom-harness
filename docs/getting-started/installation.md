@@ -77,7 +77,12 @@ No server restart needed for any of these changes.
 ## Docker
 
 ```bash
-docker-compose up -d
+# Once: the key that encrypts plugin secrets (API keys). Keep .env safe and
+# never change the key, or saved secrets can't be read any more.
+echo "LOOM_ENCRYPTION_KEY=$(openssl rand -base64 32)" >> .env
+docker compose up -d
 ```
 
 This starts PostgreSQL and the Loom server. The Desk UI is available at `http://localhost:8000`.
+The container has no `site_config.json` (`sites/` is empty), so the key
+comes from the environment; without it, plugins can't store their secrets.

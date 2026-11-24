@@ -85,6 +85,10 @@ pub enum LlmError {
 #[async_trait::async_trait]
 pub trait LlmProvider: Send + Sync {
     fn model(&self) -> &str;
+    /// Why it can't answer now, for a model that comes and goes (a plugin).
+    async fn ready(&self) -> Result<(), String> {
+        Ok(())
+    }
     async fn send(
         &self,
         req: &LlmRequest,
