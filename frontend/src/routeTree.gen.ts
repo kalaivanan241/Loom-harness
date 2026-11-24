@@ -19,6 +19,7 @@ import { Route as AppDoctypeNameRouteImport } from './routes/app/$doctype/$name'
 import { Route as AppChangesetNameRouteImport } from './routes/app/Changeset/$name'
 import { Route as AppDocTypeDoctypeRouteImport } from './routes/app/DocType/$doctype'
 import { Route as AppDocTypeNewRouteImport } from './routes/app/DocType/new'
+import { Route as AppBuilderChar123SessionChar125RouteImport } from './routes/app/builder/{-$session}'
 import { Route as AppCustomizeFormDoctypeRouteImport } from './routes/app/customize-form/$doctype'
 import { Route as AppPluginsIndexRouteImport } from './routes/app/plugins/index'
 import { Route as AppPluginsNameRouteImport } from './routes/app/plugins/$name'
@@ -78,6 +79,12 @@ const AppDocTypeNewRoute = AppDocTypeNewRouteImport.update({
   path: '/DocType/new',
   getParentRoute: () => AppRoute,
 } as any)
+const AppBuilderChar123SessionChar125Route =
+  AppBuilderChar123SessionChar125RouteImport.update({
+    id: '/builder/{-$session}',
+    path: '/builder/{-$session}',
+    getParentRoute: () => AppRoute,
+  } as any)
 const AppCustomizeFormDoctypeRoute = AppCustomizeFormDoctypeRouteImport.update({
   id: '/customize-form/$doctype',
   path: '/customize-form/$doctype',
@@ -131,6 +138,7 @@ export interface FileRoutesByFullPath {
   '/app/Changeset/$name': typeof AppChangesetNameRoute
   '/app/DocType/$doctype': typeof AppDocTypeDoctypeRoute
   '/app/DocType/new': typeof AppDocTypeNewRoute
+  '/app/builder/{-$session}': typeof AppBuilderChar123SessionChar125Route
   '/app/customize-form/$doctype': typeof AppCustomizeFormDoctypeRoute
   '/app/plugins/$name': typeof AppPluginsNameRoute
   '/app/role-permission-manager/$doctype': typeof AppRolePermissionManagerDoctypeRoute
@@ -150,6 +158,7 @@ export interface FileRoutesByTo {
   '/app/Changeset/$name': typeof AppChangesetNameRoute
   '/app/DocType/$doctype': typeof AppDocTypeDoctypeRoute
   '/app/DocType/new': typeof AppDocTypeNewRoute
+  '/app/builder/{-$session}': typeof AppBuilderChar123SessionChar125Route
   '/app/customize-form/$doctype': typeof AppCustomizeFormDoctypeRoute
   '/app/plugins/$name': typeof AppPluginsNameRoute
   '/app/role-permission-manager/$doctype': typeof AppRolePermissionManagerDoctypeRoute
@@ -171,6 +180,7 @@ export interface FileRoutesById {
   '/app/Changeset/$name': typeof AppChangesetNameRoute
   '/app/DocType/$doctype': typeof AppDocTypeDoctypeRoute
   '/app/DocType/new': typeof AppDocTypeNewRoute
+  '/app/builder/{-$session}': typeof AppBuilderChar123SessionChar125Route
   '/app/customize-form/$doctype': typeof AppCustomizeFormDoctypeRoute
   '/app/plugins/$name': typeof AppPluginsNameRoute
   '/app/role-permission-manager/$doctype': typeof AppRolePermissionManagerDoctypeRoute
@@ -193,6 +203,7 @@ export interface FileRouteTypes {
     | '/app/Changeset/$name'
     | '/app/DocType/$doctype'
     | '/app/DocType/new'
+    | '/app/builder/{-$session}'
     | '/app/customize-form/$doctype'
     | '/app/plugins/$name'
     | '/app/role-permission-manager/$doctype'
@@ -212,6 +223,7 @@ export interface FileRouteTypes {
     | '/app/Changeset/$name'
     | '/app/DocType/$doctype'
     | '/app/DocType/new'
+    | '/app/builder/{-$session}'
     | '/app/customize-form/$doctype'
     | '/app/plugins/$name'
     | '/app/role-permission-manager/$doctype'
@@ -232,6 +244,7 @@ export interface FileRouteTypes {
     | '/app/Changeset/$name'
     | '/app/DocType/$doctype'
     | '/app/DocType/new'
+    | '/app/builder/{-$session}'
     | '/app/customize-form/$doctype'
     | '/app/plugins/$name'
     | '/app/role-permission-manager/$doctype'
@@ -321,6 +334,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AppDocTypeNewRouteImport
       parentRoute: typeof AppRoute
     }
+    '/app/builder/{-$session}': {
+      id: '/app/builder/{-$session}'
+      path: '/builder/{-$session}'
+      fullPath: '/app/builder/{-$session}'
+      preLoaderRoute: typeof AppBuilderChar123SessionChar125RouteImport
+      parentRoute: typeof AppRoute
+    }
     '/app/customize-form/$doctype': {
       id: '/app/customize-form/$doctype'
       path: '/customize-form/$doctype'
@@ -387,6 +407,7 @@ interface AppRouteChildren {
   AppChangesetNameRoute: typeof AppChangesetNameRoute
   AppDocTypeDoctypeRoute: typeof AppDocTypeDoctypeRoute
   AppDocTypeNewRoute: typeof AppDocTypeNewRoute
+  AppBuilderChar123SessionChar125Route: typeof AppBuilderChar123SessionChar125Route
   AppCustomizeFormDoctypeRoute: typeof AppCustomizeFormDoctypeRoute
   AppPluginsNameRoute: typeof AppPluginsNameRoute
   AppRolePermissionManagerDoctypeRoute: typeof AppRolePermissionManagerDoctypeRoute
@@ -405,6 +426,7 @@ const AppRouteChildren: AppRouteChildren = {
   AppChangesetNameRoute: AppChangesetNameRoute,
   AppDocTypeDoctypeRoute: AppDocTypeDoctypeRoute,
   AppDocTypeNewRoute: AppDocTypeNewRoute,
+  AppBuilderChar123SessionChar125Route: AppBuilderChar123SessionChar125Route,
   AppCustomizeFormDoctypeRoute: AppCustomizeFormDoctypeRoute,
   AppPluginsNameRoute: AppPluginsNameRoute,
   AppRolePermissionManagerDoctypeRoute: AppRolePermissionManagerDoctypeRoute,

@@ -65,7 +65,7 @@ pub async fn create_session(
     )
     .bind(&id)
     .bind(user)
-    .bind(if title.trim().is_empty() { "New conversation" } else { title })
+    .bind(if title.trim().is_empty() { UNTITLED } else { title })
     .bind(model)
     .bind(PROMPT_VERSION)
     .execute(pool)
@@ -73,16 +73,156 @@ pub async fn create_session(
     Ok(id)
 }
 
-pub async fn list_sessions(pool: &PgPool, user: &str) -> sqlx::Result<Vec<Value>> {
-    sqlx::query_scalar(
-        "SELECT json_build_object('id', id, 'title', title, 'created', created, 'modified', modified, \
-         'tool_calls', tool_calls, 'cost_usd', cost_usd::text)::jsonb \
-         FROM \"__ai_session\" WHERE user_email = $1 ORDER BY modified DESC LIMIT 50",
-    )
-    .bind(user)
+/// Which conversations to list.
+#[derive(Debug, Default, Clone)]
+pub struct SessionFilter {
+    /// Only this person's; `None` for everyone's (System Managers).
+    pub owner: Option<String>,
+    /// Words in the title or the messages.
+    pub search: Option<String>,
+    /// Archived ones instead of the others.
+    pub archived: bool,
+    pub limit: i64,
+}
+
+/// A conversation as the history shows it: its title, owner, first
+/// message, the changesets it proposed (with their status now), usage,
+/// and whether a message is being worked on.
+const SESSION_ROW: &str = "jsonb_build_object(\
+    'id', s.id, 'title', s.title, 'owner', s.user_email, 'created', s.created, 'modified', s.modified, \
+    'archived', s.archived, 'working', s.working_since IS NOT NULL AND s.working_since > NOW() - INTERVAL '30 minutes', \
+    'last_error', s.last_error, 'model', s.model, \
+    'input_tokens', s.input_tokens, 'output_tokens', s.output_tokens, \
+    'cost_usd', s.cost_usd::float8, 'tool_calls', s.tool_calls, \
+    'preview', (SELECT m.content->0->>'text' FROM \"__ai_message\" m \
+                WHERE m.session_id = s.id AND m.role = 'user' AND m.content->0->>'type' = 'text' ORDER BY m.seq LIMIT 1), \
+    'changesets', COALESCE((SELECT jsonb_agg(jsonb_build_object('name', c.id, 'title', c.title, 'status', c.status) ORDER BY c.creation) \
+                FROM \"changeset\" c WHERE c.session = s.id), '[]'::jsonb))";
+
+/// Plugin Studio's agent keeps its conversations here too; they belong to
+/// their Studio session, not the App builder's history.
+const NOT_STUDIO: &str =
+    "s.id NOT IN (SELECT ai_session FROM \"__studio_session\" WHERE ai_session IS NOT NULL)";
+
+pub async fn list_sessions(pool: &PgPool, filter: &SessionFilter) -> sqlx::Result<Vec<Value>> {
+    let search = filter
+        .search
+        .as_deref()
+        .map(str::trim)
+        .filter(|q| !q.is_empty())
+        .map(|q| {
+            format!(
+                "%{}%",
+                q.replace('\\', "\\\\")
+                    .replace('%', "\\%")
+                    .replace('_', "\\_")
+            )
+        });
+    sqlx::query_scalar(&format!(
+        "SELECT {SESSION_ROW} FROM \"__ai_session\" s \
+         WHERE ($1::text IS NULL OR s.user_email = $1) AND s.archived = $2 AND {NOT_STUDIO} \
+         AND ($3::text IS NULL OR s.title ILIKE $3 OR EXISTS (SELECT 1 FROM \"__ai_message\" m \
+              WHERE m.session_id = s.id AND m.content::text ILIKE $3)) \
+         ORDER BY s.modified DESC LIMIT $4"
+    ))
+    .bind(&filter.owner)
+    .bind(filter.archived)
+    .bind(search)
+    .bind(filter.limit.clamp(1, 200))
     .fetch_all(pool)
     .await
 }
+
+/// One conversation's history row, or `None` if it does not exist.
+pub async fn session_row(pool: &PgPool, id: &str) -> sqlx::Result<Option<Value>> {
+    sqlx::query_scalar(&format!(
+        "SELECT {SESSION_ROW} FROM \"__ai_session\" s WHERE s.id = $1"
+    ))
+    .bind(id)
+    .fetch_optional(pool)
+    .await
+}
+
+/// The conversation's messages, each with when it was sent.
+pub async fn stored_messages(pool: &PgPool, id: &str) -> sqlx::Result<Vec<Value>> {
+    sqlx::query_scalar(
+        "SELECT jsonb_build_object('role', role, 'content', content, 'created', created) \
+         FROM \"__ai_message\" WHERE session_id = $1 ORDER BY seq",
+    )
+    .bind(id)
+    .fetch_all(pool)
+    .await
+}
+
+/// Rename or (un)archive a conversation.
+pub async fn update_session(
+    pool: &PgPool,
+    id: &str,
+    title: Option<&str>,
+    archived: Option<bool>,
+) -> sqlx::Result<()> {
+    sqlx::query(
+        "UPDATE \"__ai_session\" SET title = COALESCE($2, title), archived = COALESCE($3, archived) WHERE id = $1",
+    )
+    .bind(id)
+    .bind(title)
+    .bind(archived)
+    .execute(pool)
+    .await?;
+    Ok(())
+}
+
+/// Mark the conversation as working on a message. `false` when it already
+/// is: one message at a time, so their turns don't interleave. A mark older
+/// than 30 minutes (a server that stopped mid-run) doesn't count.
+pub async fn begin_work(pool: &PgPool, id: &str) -> sqlx::Result<bool> {
+    let done = sqlx::query(
+        "UPDATE \"__ai_session\" SET working_since = NOW(), last_error = NULL, modified = NOW() \
+         WHERE id = $1 AND (working_since IS NULL OR working_since <= NOW() - INTERVAL '30 minutes')",
+    )
+    .bind(id)
+    .execute(pool)
+    .await?;
+    Ok(done.rows_affected() == 1)
+}
+
+/// The message is done, with the error that stopped it, if one did.
+pub async fn end_work(pool: &PgPool, id: &str, error: Option<&str>) -> sqlx::Result<()> {
+    sqlx::query(
+        "UPDATE \"__ai_session\" SET working_since = NULL, last_error = $2, modified = NOW() WHERE id = $1",
+    )
+    .bind(id)
+    .bind(error)
+    .execute(pool)
+    .await?;
+    Ok(())
+}
+
+/// A title from the conversation's first message: its first line, cut at a
+/// word near 60 characters.
+pub fn title_from(text: &str) -> String {
+    let line = text
+        .lines()
+        .map(str::trim)
+        .find(|l| !l.is_empty())
+        .unwrap_or_default();
+    let words = line.split_whitespace().collect::<Vec<_>>().join(" ");
+    if words.chars().count() <= 60 {
+        return words;
+    }
+    let cut: String = words.chars().take(60).collect();
+    let cut = match cut.rfind(' ') {
+        Some(i) if i > 30 => &cut[..i],
+        _ => &cut[..],
+    };
+    format!(
+        "{}…",
+        cut.trim_end_matches(|c: char| c.is_ascii_punctuation() || c == ' ')
+    )
+}
+
+/// The title a conversation has until its first message names it.
+pub const UNTITLED: &str = "New conversation";
 
 /// The session's owner, or `None` if it does not exist.
 pub async fn session_owner(pool: &PgPool, id: &str) -> sqlx::Result<Option<String>> {

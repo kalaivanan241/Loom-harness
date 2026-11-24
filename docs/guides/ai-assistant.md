@@ -94,8 +94,35 @@ Core DocTypes (DocType, User, Role, Changeset) and DocTypes marked
    it, for good: to apply the same changes again, *Draft again* puts them
    in a new changeset to test, approve and apply.
 
-Conversations are kept: reopening the panel continues the last one, and
-*New* starts another.
+## Conversations and history
+
+Every conversation is kept. Reopening the panel continues the last one;
+*New* (＋) starts another.
+
+- **Titles.** A conversation is named after the first line of its first
+  message (cut near 60 characters). *Rename* from its ⋯ menu.
+- **History.** The clock button in the panel lists your conversations,
+  newest first, under *Today*, *Yesterday*, *Previous 7 days*, *Previous
+  30 days* and *Older*. Each row shows the status of the last changeset the
+  conversation proposed. Search finds words in titles and in anything said,
+  including what the tools did. System Managers can switch to *Everyone* to
+  read anyone's conversations (for review); only the owner can continue or
+  change one.
+- **The full page.** `/app/builder` (*App builder* in Ctrl K, or the
+  expand button in the panel) shows the list beside the open
+  conversation: who started it and when, its changesets, steps and cost.
+- **Turns.** Each request is followed by the reply. The tools a reply used
+  fold into one line (*9 steps*) once it's done; open it to see each step.
+  Every changeset appears where it was proposed, as one line with its
+  status now; open it for the review card. The one that still needs a
+  decision (Draft or Approved) is open already.
+- **Working.** A conversation works on one message at a time. The work
+  goes on if you close the panel or reload: the conversation shows
+  *Working on the last message* and follows it. If something stops a
+  message (a limit, the model's error), the conversation says why.
+- **Archive.** Conversations are kept for the record, so there is no
+  delete: *Archive* takes one out of the list, and *Archived* shows those
+  to *Restore*.
 
 ## Auto-apply (developer mode only)
 
@@ -113,8 +140,10 @@ The system prompt is versioned in `crates/loom_api/prompts/`
 `PROMPT_VERSION`, so every session records which prompt it ran with.
 
 Every session is stored: `__ai_session` (user, model, prompt version,
-tokens, estimated cost, tool calls) and `__ai_message` (every message,
-tool call and tool result, in order). Users see only their own sessions.
+tokens, estimated cost, tool calls, archived, working, last error) and
+`__ai_message` (every message, tool call and tool result, in order, each
+with when it was stored). Users see only their own sessions; System
+Managers can read everyone's.
 
 ## Replay provider
 
@@ -136,9 +165,10 @@ tests build the gym app (`crates/loom_tests/tests/assistant_gym.rs`,
 |---|---|
 | `GET /api/assistant/status` | on/off, model, limits |
 | `POST /api/assistant/sessions` | new conversation (`{ "title": "..." }`) → `{ "data": { "id" } }` |
-| `GET /api/assistant/sessions` | your conversations |
-| `GET /api/assistant/sessions/:id` | one conversation's messages |
-| `POST /api/assistant/sessions/:id/messages` | send `{ "content": "..." }`; the response is a server-sent event stream |
+| `GET /api/assistant/sessions` | your conversations, newest first: `id`, `title`, `owner`, `created`, `modified`, `archived`, `working`, `last_error`, `preview` (the first message), `changesets` (`name`, `title`, `status` now), tokens, `cost_usd`, `tool_calls`. `?q=` searches titles and messages, `?archived=true` lists archived ones, `?scope=all` everyone's (System Managers) |
+| `GET /api/assistant/sessions/:id` | the same row, with `messages` (`role`, `content`, `created`); the owner or a System Manager |
+| `PATCH /api/assistant/sessions/:id` | `{ "title": "...", "archived": true }`; the owner only |
+| `POST /api/assistant/sessions/:id/messages` | send `{ "content": "..." }`; the response is a server-sent event stream. The owner only; 409 while the conversation is still working on a message |
 
 Events (`data:` lines, JSON with a `type`):
 

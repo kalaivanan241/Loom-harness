@@ -245,7 +245,7 @@ pub fn build_router(state: AppState, frontend_dir: Option<String>) -> Router {
         )
         .route(
             "/api/assistant/sessions/:id",
-            get(routes::assistant::get_session),
+            get(routes::assistant::get_session).patch(routes::assistant::update_session),
         )
         .route(
             "/api/assistant/sessions/:id/messages",
