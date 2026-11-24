@@ -14,9 +14,16 @@ use crate::package::{self, Package};
 
 /// The plugin folders under `plugins/` that are in the catalog, in the
 /// order the desk lists them.
-pub const PLUGINS: &[&str] = &["anthropic", "openrouter", "deepinfra", "email-channel"];
+pub const PLUGINS: &[&str] = &[
+    "shopify",
+    "anthropic",
+    "openrouter",
+    "deepinfra",
+    "email-channel",
+];
 
 const PACKAGES: &[&[u8]] = &[
+    include_bytes!("../catalog/shopify.loomplugin"),
     include_bytes!("../catalog/anthropic.loomplugin"),
     include_bytes!("../catalog/openrouter.loomplugin"),
     include_bytes!("../catalog/deepinfra.loomplugin"),

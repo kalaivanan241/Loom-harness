@@ -3,7 +3,7 @@
 // against a temporary copy of the site's schema, with the plugin installed
 // and its approved permissions, so they exercise the real host.
 
-import type { Doc, DocChanges, DocTypeName, HookEvent, LlmBlock, LlmMessage, NewDoc } from "@loom/plugin-sdk";
+import type { Doc, DocChanges, DocTypeName, HookEvent, LlmBlock, LlmMessage, NewDoc, Settings } from "@loom/plugin-sdk";
 
 export declare function describe(name: string, body: () => void): void;
 export declare function it(name: string, body: (t: TestContext) => unknown): void;
@@ -69,6 +69,8 @@ export interface TestContext {
   advance(duration: string): Promise<number>;
   /** Set the plugin's secrets for the rest of this test. */
   secrets(values: Record<string, string>): Promise<void>;
+  /** Save the plugin's settings for the rest of this test: its setup runs again with them, as when they're saved in the desk. Tests start with none. */
+  settings(values: Partial<Settings>): Promise<void>;
   /**
    * Answer the plugin's requests to `host` with these responses in turn
    * (the last one repeats). Hosts without a mock answer 404; nothing in a

@@ -1,0 +1,57 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Shopify</title>
+    <link rel="stylesheet" href="./shopify/shopify.css" />
+  </head>
+  <body>
+    <header class="top">
+      <h1 id="shop">Shopify</h1>
+      <nav class="tabs" role="tablist" aria-label="Sections">
+        <button type="button" role="tab" data-tab="orders" aria-selected="true">Orders</button>
+        <button type="button" role="tab" data-tab="inventory" aria-selected="false">Inventory</button>
+        <button type="button" role="tab" data-tab="store" aria-selected="false">Store</button>
+      </nav>
+    </header>
+
+    <main id="orders" class="panel split" role="tabpanel" aria-label="Orders">
+      <aside class="list">
+        <div class="filters">
+          <input id="order-search" type="search" placeholder="Order, customer or email" aria-label="Search orders" />
+          <select id="order-filter" aria-label="Show">
+            <option value="to_ship">To ship</option>
+            <option value="unpaid">Awaiting payment</option>
+            <option value="open">Open</option>
+            <option value="all">All</option>
+            <option value="cancelled">Cancelled</option>
+          </select>
+        </div>
+        <ul id="order-list" aria-label="Orders"></ul>
+      </aside>
+      <section id="order" class="detail" aria-live="polite">
+        <p class="empty">Pick an order.</p>
+      </section>
+    </main>
+
+    <main id="inventory" class="panel" role="tabpanel" aria-label="Inventory" hidden>
+      <div class="filters">
+        <input id="stock-search" type="search" placeholder="Product, SKU or barcode" aria-label="Search products" />
+        <label class="check"><input id="low-only" type="checkbox" /> Low on stock only</label>
+      </div>
+      <div class="scroll">
+        <table>
+          <thead>
+            <tr><th>Product</th><th>SKU</th><th class="num">Available</th><th class="num">On hand</th><th class="num">Committed</th><th></th></tr>
+          </thead>
+          <tbody id="stock"></tbody>
+        </table>
+      </div>
+    </main>
+
+    <main id="store" class="panel" role="tabpanel" aria-label="Store" hidden></main>
+
+    <script type="module" src="./shopify/main.ts"></script>
+  </body>
+</html>

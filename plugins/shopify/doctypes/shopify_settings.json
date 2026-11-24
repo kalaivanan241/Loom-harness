@@ -1,0 +1,47 @@
+{
+  "name": "SHOPIFY Settings",
+  "module": "Shopify",
+  "is_single": true,
+  "fields": [
+    {
+      "fieldname": "shop_domain",
+      "fieldtype": "Data",
+      "label": "Store",
+      "description": "Your store's myshopify.com address, such as acme.myshopify.com."
+    },
+    {
+      "fieldname": "client_id",
+      "fieldtype": "Data",
+      "label": "Client ID",
+      "description": "For an app from the Dev Dashboard: its Client ID (the client secret goes under Secrets). Leave empty if you set an Admin API access token instead."
+    },
+    {
+      "fieldname": "location_id",
+      "fieldtype": "Data",
+      "label": "Location",
+      "description": "The location whose stock Loom shows and adjusts, as a Shopify ID (gid://shopify/Location/…). Empty: the store's primary location."
+    },
+    {
+      "fieldname": "low_stock_threshold",
+      "fieldtype": "Int",
+      "label": "Low stock below",
+      "default": 5,
+      "description": "A variant with less available than this is low on stock, and the Shopify Manager role is told when it gets there."
+    },
+    {
+      "fieldname": "order_days",
+      "fieldtype": "Int",
+      "label": "Import orders from the last (days)",
+      "default": 60,
+      "description": "How far back the first sync goes. After that, every change is synced."
+    },
+    {
+      "fieldname": "api_version",
+      "fieldtype": "Data",
+      "label": "API version",
+      "default": "2026-10",
+      "description": "Shopify Admin API version. Change it only if Shopify asks you to."
+    }
+  ],
+  "permissions": [{ "role": "System Manager", "read": true, "write": true }]
+}

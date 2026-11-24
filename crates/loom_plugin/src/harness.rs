@@ -182,7 +182,9 @@ async fn run_in(sb: &Sandbox, suite: Suite) -> Result<Report, String> {
 
     let t = Harness {
         sb,
-        plugin: plugin.clone(),
+        plugin: Mutex::new(plugin.clone()),
+        seen: Mutex::new(vec![plugin.clone()]),
+        settings_changed: std::sync::atomic::AtomicBool::new(false),
     };
 
     let mut outcomes = Vec::new();
@@ -195,7 +197,7 @@ async fn run_in(sb: &Sandbox, suite: Suite) -> Result<Report, String> {
         if i > 0 {
             t.reset().await.map_err(|e| e.to_string())?;
         }
-        if let Some(r) = &plugin.recorder {
+        if let Some(r) = &t.plugin().recorder {
             r.take_calls();
         }
         let started = Instant::now();
@@ -209,41 +211,53 @@ async fn run_in(sb: &Sandbox, suite: Suite) -> Result<Report, String> {
     }
     tests.close();
 
-    let ran = plugin
-        .recorder
-        .as_ref()
-        .map(|r| r.handlers_run())
-        .unwrap_or_default();
-    let (mut covered, mut not_covered) = (Vec::new(), Vec::new());
-    for reg in plugin
-        .registrations
-        .iter()
-        // Nothing to run: they are seen in the desk, not called.
-        .filter(|r| {
-            !matches!(
-                r.kind,
-                Kind::Cleanup | Kind::Page | Kind::Widget | Kind::Slot | Kind::FieldType
-            )
-        })
-    {
-        let label = format!("{} {}", reg.kind.as_str(), reg.key);
-        let ids: Vec<u32> = match reg.kind {
-            Kind::Service => reg.detail["methods"]
-                .as_object()
-                .map(|m| {
-                    m.values()
-                        .filter_map(|v| v.as_u64())
-                        .map(|v| v as u32)
-                        .collect()
-                })
-                .unwrap_or_default(),
-            _ => reg.handler.into_iter().collect(),
-        };
-        match ids.iter().any(|id| ran.contains(id)) {
-            true => covered.push(label),
-            false => not_covered.push(label),
+    // t.settings runs setup again, so a test run may have seen several
+    // instances of the plugin: a registration is covered if any instance
+    // ran it.
+    let mut registered: Vec<String> = Vec::new();
+    let mut covered: Vec<String> = Vec::new();
+    for instance in t.seen.lock().unwrap_or_else(|e| e.into_inner()).iter() {
+        let ran = instance
+            .recorder
+            .as_ref()
+            .map(|r| r.handlers_run())
+            .unwrap_or_default();
+        for reg in instance
+            .registrations
+            .iter()
+            // Nothing to run: they are seen in the desk, not called.
+            .filter(|r| {
+                !matches!(
+                    r.kind,
+                    Kind::Cleanup | Kind::Page | Kind::Widget | Kind::Slot | Kind::FieldType
+                )
+            })
+        {
+            let label = format!("{} {}", reg.kind.as_str(), reg.key);
+            let ids: Vec<u32> = match reg.kind {
+                Kind::Service => reg.detail["methods"]
+                    .as_object()
+                    .map(|m| {
+                        m.values()
+                            .filter_map(|v| v.as_u64())
+                            .map(|v| v as u32)
+                            .collect()
+                    })
+                    .unwrap_or_default(),
+                _ => reg.handler.into_iter().collect(),
+            };
+            if !registered.contains(&label) {
+                registered.push(label.clone());
+            }
+            if ids.iter().any(|id| ran.contains(id)) && !covered.contains(&label) {
+                covered.push(label);
+            }
         }
     }
+    let not_covered: Vec<String> = registered
+        .into_iter()
+        .filter(|l| !covered.contains(l))
+        .collect();
     let _ = manager.disable(&name, Default::default()).await;
     Ok(Report {
         tests: outcomes,
@@ -294,10 +308,50 @@ impl Bindings for TestBindings {
 
 struct Harness<'a> {
     sb: &'a Sandbox,
-    plugin: Arc<ActivePlugin>,
+    /// The running instance; `t.settings` replaces it.
+    plugin: Mutex<Arc<ActivePlugin>>,
+    /// Every instance this run had, for coverage.
+    seen: Mutex<Vec<Arc<ActivePlugin>>>,
+    settings_changed: std::sync::atomic::AtomicBool,
 }
 
 impl Harness<'_> {
+    fn plugin(&self) -> Arc<ActivePlugin> {
+        self.plugin
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone()
+    }
+
+    /// Run the plugin's setup again with `settings`, as saving them in the
+    /// desk does.
+    async fn set_settings(&self, settings: Value) -> Result<(), HostError> {
+        let name = self.plugin().name().to_string();
+        self.sb
+            .manager
+            .set_settings(&name, settings)
+            .await
+            .map_err(|e| HostError::new("Error", e.to_string()))?;
+        let Some(active) = self.sb.manager.active(&name).await else {
+            let status = self.sb.manager.status().await;
+            let why = status
+                .into_iter()
+                .find(|s| s.name == name)
+                .and_then(|s| s.error)
+                .unwrap_or_else(|| "it didn't start".into());
+            return Err(HostError::new(
+                "Error",
+                format!("setup failed with these settings: {why}"),
+            ));
+        };
+        *self.plugin.lock().unwrap_or_else(|e| e.into_inner()) = active.clone();
+        self.seen
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .push(active);
+        Ok(())
+    }
+
     async fn run_case(&self, tests: &crate::pool::PluginPool, handler: u32) -> Result<(), String> {
         let mut running = tests
             .start(
@@ -346,6 +400,15 @@ impl Harness<'_> {
             .await?;
         self.sb.mocks.clear();
         self.sb.llm.clear();
+        if self
+            .settings_changed
+            .swap(false, std::sync::atomic::Ordering::Relaxed)
+        {
+            // Back to no settings for the next test.
+            if let Err(e) = self.set_settings(json!({})).await {
+                return Err(sqlx::Error::Protocol(e.message));
+            }
+        }
         Ok(())
     }
 
@@ -369,8 +432,20 @@ impl Harness<'_> {
                 )
             })
         };
-        let plugin = self.plugin.name();
+        let current = self.plugin();
+        let plugin = current.name();
         match r.method.as_str() {
+            "settings" => {
+                if !arg(0).is_object() {
+                    return Err(HostError::new(
+                        "ValidationError",
+                        "settings must be an object",
+                    ));
+                }
+                self.settings_changed
+                    .store(true, std::sync::atomic::Ordering::Relaxed);
+                self.set_settings(arg(0)).await.map(|_| Value::Null)
+            }
             "insert" => {
                 let ctx = self.sb.person(&arg(0)).await;
                 let mut doc = arg(1);
@@ -399,12 +474,12 @@ impl Harness<'_> {
             "fire" => self.sb.fire(&arg(0), &text(1), &text(2), arg(3)).await,
             "request" => {
                 self.sb
-                    .request(&self.plugin, &arg(0), &text(1), &text(2), &arg(3))
+                    .request(&current, &arg(0), &text(1), &text(2), &arg(3))
                     .await
             }
             "runJob" => self
                 .sb
-                .run_job(&self.plugin, &text(0), arg(1))
+                .run_job(&current, &text(0), arg(1))
                 .await
                 .map(|_| Value::Null),
             "advance" => self.sb.advance(&text(0)).await.map(|n| json!(n)),
@@ -425,7 +500,7 @@ impl Harness<'_> {
                 let name = text(1);
                 let full = match name.contains("__") {
                     true => name,
-                    false => format!("{}__{name}", self.plugin.manifest.namespace()),
+                    false => format!("{}__{name}", current.manifest.namespace()),
                 };
                 let tools = crate::tools::PluginTools::new(
                     self.sb.manager.registry().clone(),
@@ -458,7 +533,7 @@ impl Harness<'_> {
                     ctx,
                     self.sb.hooks.as_ref(),
                     Phase::Free,
-                    self.plugin.clone(),
+                    current.clone(),
                     self.sb.manager.registry(),
                 );
                 let args = arg(3).as_array().cloned().unwrap_or_default();
@@ -546,14 +621,12 @@ impl Harness<'_> {
                     })
                 })
                 .collect()),
-            "registrations" => Ok(self
-                .plugin
+            "registrations" => Ok(current
                 .registrations
                 .iter()
                 .map(|r| json!({ "kind": r.kind.as_str(), "key": r.key }))
                 .collect()),
-            "calls" => Ok(self
-                .plugin
+            "calls" => Ok(current
                 .recorder
                 .as_ref()
                 .map(|r| r.calls())

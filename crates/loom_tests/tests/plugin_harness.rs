@@ -165,13 +165,8 @@ async fn the_templates_tests_pass() {
     let packages = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../packages");
     skip_without_builder!();
     let db = TestDb::migrated().await;
-    // First-party plugins, as they are.
-    for entry in std::fs::read_dir(packages.join("../plugins"))
-        .unwrap()
-        .flatten()
-    {
-        build_and_test(&db, &packages, &entry.path()).await;
-    }
+    // The first-party plugins are built with their site's types and tested
+    // in example_plugins.rs.
     for (template, namespace) in [("hook", "tpl"), ("integration", "hk"), ("ui", "tui")] {
         let dir =
             std::env::temp_dir().join(format!("loom-template-{template}-{}", std::process::id()));

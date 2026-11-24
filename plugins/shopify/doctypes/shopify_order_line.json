@@ -1,0 +1,16 @@
+{
+  "name": "SHOPIFY Order Line",
+  "module": "Shopify",
+  "is_child_table": true,
+  "naming_rule": "hash",
+  "fields": [
+    { "fieldname": "title", "fieldtype": "Data", "label": "Item", "in_list_view": true },
+    { "fieldname": "sku", "fieldtype": "Data", "label": "SKU", "in_list_view": true },
+    { "fieldname": "quantity", "fieldtype": "Int", "label": "Qty", "in_list_view": true },
+    { "fieldname": "unfulfilled", "fieldtype": "Int", "label": "To ship", "in_list_view": true },
+    { "fieldname": "price", "fieldtype": "Currency", "label": "Price", "in_list_view": true },
+    { "fieldname": "variant_id", "fieldtype": "Data", "label": "Shopify variant ID" },
+    { "fieldname": "shopify_id", "fieldtype": "Data", "label": "Shopify line ID" }
+  ],
+  "permissions": []
+}

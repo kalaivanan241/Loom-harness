@@ -109,6 +109,10 @@ pub fn read(bytes: &[u8]) -> Result<Package, Vec<String>> {
             if let Err(e) = manifest::check_doctype_name(m.namespace(), &meta.name) {
                 errors.push(format!("{path}: {e}"));
             }
+            // What installing it would refuse (reserved field names, say).
+            if let Err(e) = loom_core::ident::validate_meta(meta) {
+                errors.push(format!("{path}: {e}"));
+            }
             if meta.module != m.manifest.title {
                 errors.push(format!(
                     "{path}: module must be the plugin's title, '{}'",
@@ -428,6 +432,26 @@ mod tests {
         assert_eq!(p.manifest.name(), "whatsapp");
         assert_eq!(p.doctype_names(), ["WA Conversation", "WA Settings"]);
         assert!(p.files.contains_key("src/server.ts"));
+    }
+
+    /// A DocType that installing would refuse is refused when the package
+    /// is read, so `loom plugin pack` and its tests catch it first.
+    #[test]
+    fn doctypes_installing_would_refuse_are_refused() {
+        let mut f = files();
+        f.insert(
+            "doctypes/wa_shipment.json".into(),
+            json!({ "name": "WA Shipment", "module": "WhatsApp", "fields": [
+                { "fieldname": "order", "fieldtype": "Data", "label": "Order" }
+            ] })
+            .to_string()
+            .into_bytes(),
+        );
+        let errors = read(&write(&f)).unwrap_err().join("\n");
+        assert!(
+            errors.contains("doctypes/wa_shipment.json: Validation: WA Shipment: Invalid fieldname 'order': it is a reserved SQL word"),
+            "{errors}"
+        );
     }
 
     #[test]
