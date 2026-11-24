@@ -8,7 +8,7 @@ use std::sync::Arc;
 use anyhow::{bail, Context};
 use clap::{Args, Subcommand};
 
-use loom_core::changeset::{self, ChangesetOp};
+use loom_core::changeset;
 use loom_core::doctype::meta::Meta;
 use loom_core::doctype::DocTypeRegistry;
 use loom_plugin::{package, sdk};
@@ -506,48 +506,7 @@ fn upgrade_warnings(dir: &Path) -> Vec<String> {
 
 /// Everything that goes into a package, by path.
 fn package_files(dir: &Path) -> anyhow::Result<BTreeMap<String, Vec<u8>>> {
-    let mut files = BTreeMap::new();
-    let mut add = |path: &Path| -> anyhow::Result<()> {
-        let rel = path.strip_prefix(dir)?.to_string_lossy().replace('\\', "/");
-        files.insert(rel, std::fs::read(path)?);
-        Ok(())
-    };
-    for file in [
-        "plugin.json",
-        "README.md",
-        "dist/server.js",
-        "dist/tests.js",
-    ] {
-        let path = dir.join(file);
-        if path.exists() {
-            add(&path)?;
-        }
-    }
-    for sub in [
-        "src",
-        "tests",
-        "doctypes",
-        "migrations",
-        "assets",
-        "dist/migrations",
-        "dist/ui",
-    ] {
-        let mut stack = vec![dir.join(sub)];
-        while let Some(d) = stack.pop() {
-            let Ok(entries) = std::fs::read_dir(&d) else {
-                continue;
-            };
-            for entry in entries.flatten() {
-                let path = entry.path();
-                if path.is_dir() {
-                    stack.push(path);
-                } else {
-                    add(&path)?;
-                }
-            }
-        }
-    }
-    Ok(files)
+    Ok(package::collect(dir)?)
 }
 
 fn pack(dir: &Path, deps: Option<&Path>, sign: Option<&Path>) -> anyhow::Result<PathBuf> {
@@ -767,44 +726,15 @@ async fn dev(dir: &Path, deps: Option<&Path>, url: &str, token: &str) -> anyhow:
 
 async fn install(file: &Path, site: &Site) -> anyhow::Result<()> {
     let bytes = std::fs::read(file)?;
-    let pkg = package::read(&bytes)
-        .map_err(|e| anyhow::anyhow!("the package is invalid:\n  {}", e.join("\n  ")))?;
     let (pool, registry) = registry(site).await?;
     loom_plugin::register_changeset_ops();
     crate::site_config::trust_publishers(site.site.as_deref());
-    let sha = package::store(&pool, &bytes).await?;
-    let m = &pkg.manifest;
-    let installed: Option<String> =
-        sqlx::query_scalar("SELECT version FROM \"__plugin\" WHERE name = $1")
-            .bind(m.name())
-            .fetch_optional(&pool)
-            .await?;
-    let approve: Vec<String> = m.permissions.iter().map(|p| p.to_string()).collect();
-    let (title, op) = match &installed {
-        Some(from) => (
-            format!("Upgrade {} from {from} to {}", m.manifest.title, m.version),
-            ChangesetOp::UpgradePlugin {
-                plugin: m.name().into(),
-                package: sha,
-                approve_permissions: approve,
-            },
-        ),
-        None => (
-            format!("Install {} {}", m.manifest.title, m.version),
-            ChangesetOp::InstallPlugin {
-                package: sha,
-                approve_permissions: approve,
-            },
-        ),
-    };
     let ctx = loom_core::RequestContext::system(pool.clone(), registry);
-    let mut conn = pool.acquire().await?;
-    let cs = changeset::create(&mut conn, &ctx, &title, None).await?;
-    let (cs, preview) = changeset::set_operations(&mut conn, &ctx, &cs.name, vec![op]).await?;
-    println!("{}\n", preview.diff.trim_end());
+    let drafted = loom_plugin::changeset_ops::draft_install(&pool, &ctx, &bytes).await?;
+    println!("{}\n", drafted.diff.trim_end());
     println!(
         "Drafted changeset {}: review and approve it in the desk (/app/changeset/{}).",
-        cs.name, cs.name
+        drafted.changeset, drafted.changeset
     );
     Ok(())
 }

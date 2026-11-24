@@ -768,6 +768,97 @@ async fn run_migrations(
     Ok(())
 }
 
+/// A drafted install (or upgrade) of a package.
+#[derive(Debug, Clone)]
+pub struct DraftedInstall {
+    pub changeset: String,
+    pub title: String,
+    /// The installed version it upgrades, if any.
+    pub upgrades: Option<String>,
+    /// What the changeset's review shows.
+    pub diff: String,
+}
+
+/// Store `bytes` and draft the changeset that installs the package, or
+/// upgrades to it when another version is installed: what `loom plugin
+/// install` and the desk's Install do. Approving the changeset approves
+/// exactly the permissions its manifest asks for. A package that already
+/// has a changeset waiting gets that one back instead of a second.
+pub async fn draft_install(
+    pool: &sqlx::PgPool,
+    ctx: &loom_core::RequestContext,
+    bytes: &[u8],
+) -> LoomResult<DraftedInstall> {
+    let pkg = package::read(bytes)
+        .map_err(|e| LoomError::Validation(format!("the package is invalid: {}", e.join("; "))))?;
+    let sha = package::store(pool, bytes).await?;
+    let mut conn = pool.acquire().await?;
+    let conn = &mut *conn;
+    let m = &pkg.manifest;
+    let installed: Option<String> =
+        sqlx::query_scalar("SELECT version FROM \"__plugin\" WHERE name = $1")
+            .bind(m.name())
+            .fetch_optional(&mut *conn)
+            .await?;
+    if let Some(name) = pending_install(conn, &sha).await? {
+        let cs = loom_core::changeset::load(conn, ctx, &name).await?;
+        return Ok(DraftedInstall {
+            changeset: name,
+            title: cs.title,
+            upgrades: installed,
+            diff: cs.diff,
+        });
+    }
+    let approve: Vec<String> = m.permissions.iter().map(|p| p.to_string()).collect();
+    let (title, op) = match &installed {
+        Some(from) => (
+            format!("Upgrade {} from {from} to {}", m.manifest.title, m.version),
+            ChangesetOp::UpgradePlugin {
+                plugin: m.name().into(),
+                package: sha,
+                approve_permissions: approve,
+            },
+        ),
+        None => (
+            format!("Install {} {}", m.manifest.title, m.version),
+            ChangesetOp::InstallPlugin {
+                package: sha,
+                approve_permissions: approve,
+            },
+        ),
+    };
+    let cs = loom_core::changeset::create(conn, ctx, &title, None).await?;
+    let (cs, preview) = loom_core::changeset::set_operations(conn, ctx, &cs.name, vec![op]).await?;
+    Ok(DraftedInstall {
+        changeset: cs.name,
+        title,
+        upgrades: installed,
+        diff: preview.diff,
+    })
+}
+
+/// The Draft or Approved changeset that installs or upgrades to the
+/// package `sha256`, if there is one.
+pub async fn pending_install(conn: &mut PgConnection, sha256: &str) -> LoomResult<Option<String>> {
+    let table = loom_core::ident::quote_ident(&loom_core::doctype::meta::doctype_table_name(
+        loom_core::changeset::CHANGESET,
+    ));
+    let names: Vec<(String, Value)> = sqlx::query_as(&format!(
+        "SELECT id, operations::jsonb FROM {table} WHERE status IN ('Draft', 'Approved') ORDER BY creation DESC"
+    ))
+    .fetch_all(&mut *conn)
+    .await?;
+    Ok(names.into_iter().find_map(|(name, ops)| {
+        ops.as_array()?
+            .iter()
+            .any(|op| {
+                matches!(op["op"].as_str(), Some("install_plugin" | "upgrade_plugin"))
+                    && op["package"] == sha256
+            })
+            .then_some(name)
+    }))
+}
+
 /// The installed plugins' packages, at their current versions.
 pub async fn installed_packages(conn: &mut PgConnection) -> LoomResult<Vec<Package>> {
     let installed: Vec<String> = sqlx::query_scalar(

@@ -3,6 +3,28 @@
 All changes on top of upstream Loom (`08d59c2`, AGPL-3.0, by Shridar
 Patil). Newest phase first.
 
+## Installing plugins from the desk
+
+- **Built in.** The first-party plugins (Anthropic, OpenRouter, DeepInfra,
+  Email notifications) are packed into the binary
+  (`crates/loom_plugin/catalog/`). `example_plugins.rs` fails when a
+  package there is out of date with its plugin's source, and
+  `LOOM_UPDATE_CATALOG=1` repacks it.
+- **Plugins → Available** lists them with Install or Upgrade. **Upload
+  package** takes any `.loomplugin`. Both show the permissions and DocTypes
+  first, then draft the changeset that installs the package, the same one
+  `loom plugin install` drafts (now one function for both). Asking twice
+  returns the changeset already waiting.
+- **Plugin page.** A settings form built from the plugin's settings
+  DocType, and its secrets: set, replace or clear, never read back, and
+  audited without the value.
+- API: `GET /api/plugins/catalog`, `POST /api/plugins/catalog/:name/install`,
+  `POST /api/plugins/packages/:sha256/install`, `PUT`/`DELETE
+  /api/plugins/:name/secrets/:secret`; the plugin's page also returns
+  `settings_fields` and `secrets`. All for System Managers only.
+- Tests: `plugin_admin.rs` (catalog, install, approve, secrets, upload)
+  and `plugin-catalog.spec.ts` in Chromium.
+
 ## OpenRouter and DeepInfra providers
 
 Two first-party plugins serve `ctx.llm` with other models:

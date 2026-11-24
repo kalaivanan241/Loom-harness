@@ -283,6 +283,19 @@ pub fn build_router(state: AppState, frontend_dir: Option<String>) -> Router {
         .route("/api/plugins/pages", get(settings::get_plugin_pages))
         // Plugin administration (System Managers)
         .route("/api/plugins", get(routes::plugins_admin::list))
+        .route("/api/plugins/catalog", get(routes::plugins_admin::catalog))
+        .route(
+            "/api/plugins/catalog/:name/install",
+            post(routes::plugins_admin::install_from_catalog),
+        )
+        .route(
+            "/api/plugins/packages/:sha256/install",
+            post(routes::plugins_admin::install_package),
+        )
+        .route(
+            "/api/plugins/:name/secrets/:secret",
+            put(routes::plugins_admin::set_secret).delete(routes::plugins_admin::clear_secret),
+        )
         .route("/api/plugins/ui", get(routes::plugin_ui::list))
         // Plugin Studio
         .route(

@@ -230,6 +230,11 @@ impl PluginManager {
         }
     }
 
+    /// The site's key for plugin secrets, if it has one.
+    pub fn secret_key(&self) -> Option<&Arc<SecretKey>> {
+        self.config.secret_key.as_ref()
+    }
+
     pub fn registry(&self) -> &Arc<Registry> {
         &self.registry
     }

@@ -103,8 +103,8 @@ loom plugin pack
 loom plugin install note-tidy-0.1.0.loomplugin --site mysite
 ```
 
-`install` uploads the package and drafts a changeset. Open it in the
-desk, review the permissions and the DocTypes, run the tests, approve and
+`install` uploads the package and drafts a changeset (**Upload package**
+on the desk's Plugins page does the same). Open it in the desk, review the permissions and the DocTypes, run the tests, approve and
 apply. An upgrade is the same with a higher version; the review shows
 what changed, including what it does to the site's existing data.
 
@@ -215,7 +215,8 @@ files can't be uploaded at all.
 printf %s "$TOKEN" | loom plugin secret hooks-in webhook_secret --site mysite
 ```
 
-The plugin reads it with `ctx.secrets.get("webhook_secret")` (it needs
+Or set it on the plugin's page in the desk, under **Secrets**. The plugin
+reads it with `ctx.secrets.get("webhook_secret")` (it needs
 `secret:webhook_secret`). Values are encrypted under the site's
 `encryption_key` and scrubbed from the plugin's logs and errors.
 

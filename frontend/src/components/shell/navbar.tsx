@@ -1,6 +1,6 @@
 import { useQueryClient } from "@tanstack/react-query";
 import { Link, useNavigate } from "@tanstack/react-router";
-import { LogOut, PanelLeft, Search, Sparkles } from "lucide-react";
+import { FlaskConical, LogOut, PanelLeft, Puzzle, Search, Sparkles } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import {
   DropdownMenu,
@@ -14,12 +14,13 @@ import { api } from "@/lib/api/resource";
 import { NotificationBell } from "@/features/notifications/notification-bell";
 import { PluginSlot } from "@/features/plugins/trusted";
 import { useTheme } from "@/features/workspace/theme";
-import { useSession } from "@/stores/session";
+import { isSystemManager, useSession } from "@/stores/session";
 import { useUi } from "@/stores/ui";
 import { ThemeToggle } from "./theme-toggle";
 
 export function Navbar({ showSidebarToggle }: { showSidebarToggle: boolean }) {
   const user = useSession((s) => s.user);
+  const roles = useSession((s) => s.roles);
   const setSession = useSession((s) => s.setSession);
   const setCommandOpen = useUi((s) => s.setCommandOpen);
   const toggleSidebar = useUi((s) => s.toggleSidebar);
@@ -83,6 +84,21 @@ export function Navbar({ showSidebarToggle }: { showSidebarToggle: boolean }) {
         <DropdownMenuContent align="end" className="w-52">
           <DropdownMenuLabel className="truncate font-normal text-muted-foreground">{user}</DropdownMenuLabel>
           <DropdownMenuSeparator />
+          {isSystemManager(roles, user) && (
+            <>
+              <DropdownMenuItem asChild>
+                <Link to="/app/plugins">
+                  <Puzzle /> Plugins
+                </Link>
+              </DropdownMenuItem>
+              <DropdownMenuItem asChild>
+                <Link to="/app/studio">
+                  <FlaskConical /> Plugin Studio
+                </Link>
+              </DropdownMenuItem>
+              <DropdownMenuSeparator />
+            </>
+          )}
           <DropdownMenuItem onSelect={() => void logout()}>
             <LogOut /> Log out
           </DropdownMenuItem>

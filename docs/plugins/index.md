@@ -31,3 +31,13 @@ upgraded and removed through reviewed changesets. A plugin can add:
 | `loom plugin new --template hook \| integration \| ui` | Starting points: a hook with its own DocType, a signed webhook with a job, a page built with React and shadcn on the desk's theme. |
 
 CI builds every example and runs its tests (`crates/loom_tests/tests/example_plugins.rs`).
+
+## Installing from the desk
+
+**Plugins → Available** lists the first-party plugins, which are built into
+Loom. **Install** shows what the plugin may do and the DocTypes it adds,
+then drafts a changeset: run its tests, approve and apply it. **Upload
+package** does the same with any `.loomplugin` file. Then set the plugin up
+on its page under **Plugins**: the settings form, and its secrets (API
+keys), which can be set, replaced or cleared but never read back. Only a
+System Manager can do any of this.

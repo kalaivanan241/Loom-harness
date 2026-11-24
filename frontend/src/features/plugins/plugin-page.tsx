@@ -23,6 +23,7 @@ import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { relativeTime } from "@/lib/meta/format";
 import { cn } from "@/lib/utils";
 import { bytes, compact, disableNow, logQuery, pluginKeys, pluginQuery, setTrusted, usageQuery, type PluginDetail, type Quota } from "./api";
+import { PluginSetup } from "./setup";
 import { pluginUiQuery } from "./ui-api";
 import { StatePill } from "./state";
 import { ActivityChart, ResourceCharts, UsageTable } from "./usage-charts";
@@ -64,6 +65,7 @@ export function PluginPage({ name }: { name: string }) {
         {plugin.manifest.description && <p className="text-sm text-muted-foreground">{plugin.manifest.description}</p>}
         <Problems plugin={plugin} />
         <DeskCode plugin={plugin} />
+        <PluginSetup key={`${plugin.version}:${JSON.stringify(plugin.settings)}`} plugin={plugin} />
 
         <Card>
           <CardHeader className="flex flex-row flex-wrap items-center justify-between gap-2">

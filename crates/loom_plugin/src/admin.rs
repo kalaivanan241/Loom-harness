@@ -102,6 +102,64 @@ pub async fn set_settings(
     tx.commit().await.map_err(db)
 }
 
+/// The secrets `manifest` may read (its `secret:<name>` permissions).
+pub fn declared_secrets(manifest: &Value) -> Vec<String> {
+    manifest["permissions"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|p| p.as_str()?.strip_prefix("secret:"))
+        .map(str::to_string)
+        .collect()
+}
+
+/// Set one of `plugin`'s secrets, or clear it with `None`. Only a secret
+/// the installed version declares; the value is never logged or audited.
+pub async fn set_secret(
+    pool: &PgPool,
+    key: &crate::secrets::SecretKey,
+    plugin: &str,
+    name: &str,
+    user: &str,
+    value: Option<&str>,
+) -> Result<(), String> {
+    let db = |e: sqlx::Error| e.to_string();
+    let manifest: Option<Value> = sqlx::query_scalar(
+        "SELECT v.manifest FROM \"__plugin\" p \
+         JOIN \"__plugin_version\" v ON v.plugin = p.name AND v.version = p.version WHERE p.name = $1",
+    )
+    .bind(plugin)
+    .fetch_optional(pool)
+    .await
+    .map_err(db)?;
+    let Some(manifest) = manifest else {
+        return Err(format!("{plugin} is not installed"));
+    };
+    if !declared_secrets(&manifest).iter().any(|s| s == name) {
+        return Err(format!("{plugin} has no secret called {name}"));
+    }
+    let action = match value {
+        Some("") => return Err("the value is empty".into()),
+        Some(v) => {
+            crate::secrets::set(pool, key, plugin, name, v)
+                .await
+                .map_err(db)?;
+            "secret_set"
+        }
+        None => {
+            crate::secrets::delete(pool, plugin, name)
+                .await
+                .map_err(db)?;
+            "secret_cleared"
+        }
+    };
+    let mut tx = pool.begin().await.map_err(db)?;
+    audit(&mut tx, plugin, action, user, json!({ "secret": name }))
+        .await
+        .map_err(db)?;
+    tx.commit().await.map_err(db)
+}
+
 /// Everything a plugin keeps, as one JSON document, for keeping before its
 /// data is deleted: the records of its own DocTypes (child tables
 /// included), its settings, its key-value store and the names of its
