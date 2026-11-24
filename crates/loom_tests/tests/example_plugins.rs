@@ -164,6 +164,14 @@ async fn the_whatsapp_assistant_builds_and_its_tests_pass() {
     }
 }
 
+/// The tutorial's plugin (docs/plugins/tutorial.md).
+#[tokio::test]
+async fn the_tutorials_plugin_builds_and_its_tests_pass() {
+    skip_without_db!();
+    skip_without_builder!();
+    build_and_test("examples/plugins/payment-reminders", shop_doctypes()).await;
+}
+
 #[tokio::test]
 async fn the_first_party_plugins_build_and_their_tests_pass() {
     skip_without_db!();
@@ -171,4 +179,47 @@ async fn the_first_party_plugins_build_and_their_tests_pass() {
     for folder in ["plugins/anthropic", "plugins/email-channel"] {
         build_and_test(folder, vec![]).await;
     }
+}
+
+/// docs/plugins/tutorial.md shows the payment-reminders plugin: every JSON
+/// and TypeScript block in it is in one of the plugin's files, line for
+/// line and in order, so the tutorial can't drift from what CI tests.
+#[test]
+fn the_tutorial_shows_the_tested_plugin() {
+    let tutorial = std::fs::read_to_string(repo().join("docs/plugins/tutorial.md")).unwrap();
+    let root = repo().join("examples/plugins/payment-reminders");
+    let files: Vec<String> = [
+        "plugin.json",
+        "doctypes/payrem_reminder.json",
+        "doctypes/payrem_settings.json",
+        "src/server.ts",
+        "tests/reminders.test.ts",
+    ]
+    .iter()
+    .map(|f| std::fs::read_to_string(root.join(f)).unwrap())
+    .collect();
+    let mut checked = 0;
+    for block in tutorial.split("```").skip(1).step_by(2) {
+        let Some(code) = block
+            .strip_prefix("json\n")
+            .or_else(|| block.strip_prefix("ts\n"))
+        else {
+            continue;
+        };
+        let lines: Vec<&str> = code
+            .lines()
+            .map(str::trim)
+            .filter(|l| !l.is_empty())
+            .collect();
+        let in_order = |file: &String| {
+            let mut rest = file.lines().map(str::trim);
+            lines.iter().all(|l| rest.any(|f| f == *l))
+        };
+        assert!(
+            files.iter().any(in_order),
+            "this tutorial block isn't in the plugin:\n{code}"
+        );
+        checked += 1;
+    }
+    assert!(checked >= 7, "only {checked} blocks checked");
 }

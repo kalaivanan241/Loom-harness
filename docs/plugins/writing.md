@@ -1,7 +1,11 @@
-# Writing a plugin
+# Writing plugins
 
-This walks through a plugin from an empty folder to an installed one. You
-need Node.js 18 or later and, once per Loom checkout,
+How to do the common things: start a plugin, type it, test it, run it
+while you work, install, sign, add pages and desk code, use secrets and
+email. For a first plugin from start to finish, follow the
+[tutorial](tutorial.md). Every method is in the [reference](reference.md).
+
+You need Node.js 18 or later and, once per Loom checkout,
 `npm ci` in `packages/plugin-builder`.
 
 ## Start from a template
@@ -47,7 +51,7 @@ export default definePlugin({
 `setup` only registers. Each service you use goes in `requires`
 (`hooks@1`), and each thing you touch in `permissions`
 (`doc:read:*` and `doc:write:*` cover the plugin's own DocTypes). See the
-[Plugin API](plugin-api.md) for everything on `ctx`.
+[reference](reference.md) for everything on `ctx`.
 
 ## Test it
 
@@ -72,9 +76,12 @@ the real hooks and checks. `t` can `insert`, `list`, `fire` hooks without
 saving, `request` routes, `runJob`, `advance` the clock (schedules and
 queued jobs run), set `secrets`, act `as` another user, and show the
 `calls` the plugin made. `mockHttp` answers outbound requests (and
-`httpRequests` shows them), `callTool` and `callService` call the
-plugin's tools and the services it provides, and `emails` and
-`notifications` show what it sent; nothing leaves the machine. The report
+`httpRequests` shows them), `mockLlm` scripts the model's replies to
+`ctx.llm.run` (the plugin's tools really run, and `llmRequests` shows what
+the model was sent), `hmacSha256` signs a webhook body as the sender
+would, `callTool` and `callService` call the plugin's tools and the
+services it provides, and `emails` and `notifications` show what it sent;
+nothing leaves the machine. The report
 lists the hooks, routes, jobs and services no test ran.
 
 ## Run it while you work

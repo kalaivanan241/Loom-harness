@@ -196,7 +196,7 @@ loom export-app gym --out apps/gym --site mysite
 
 ## `loom plugin`
 
-Write, type, build, test and install [plugins](../concepts/plugins.md).
+Write, type, build, test and install [plugins](../plugins/index.md).
 The builder needs Node.js and `npm ci` in `packages/plugin-builder`.
 
 | Command | What it does |

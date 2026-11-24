@@ -3,6 +3,25 @@
 All changes on top of upstream Loom (`08d59c2`, AGPL-3.0, by Shridar
 Patil). Newest phase first.
 
+## Plugins P4 — plugin documentation
+
+`docs/plugins/` brings the plugin docs together (they were in
+`concepts/plugins.md` and `guides/`):
+
+- **How plugins work:** services, lifecycle, registrations, permissions and
+  transactions.
+- **Tutorial:** payment reminders, step by step. Its plugin is
+  `examples/plugins/payment-reminders`. CI builds and tests it, and checks
+  that every code block in the tutorial is in its files.
+- **Writing plugins:** the how-to guide.
+- **SDK reference:** still generated from the host's API table, now with
+  the SDK's types, `@loom/plugin-test` and `@loom/plugin-ui`.
+- **Plugin Studio:** the builder's tools, the rules the runtime enforces,
+  asking well, and replaying sessions.
+- **Security model.**
+- **Migrations and versioning:** versions, upgrades, the changes that need a
+  migration, writing one, rollback.
+
 ## Plugins P4 — the reference plugin
 
 - **WhatsApp Assistant** (`examples/plugins/whatsapp-assistant`), built

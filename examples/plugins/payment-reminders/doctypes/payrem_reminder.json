@@ -1,0 +1,15 @@
+{
+  "name": "PAYREM Reminder",
+  "module": "Payment reminders",
+  "naming_rule": "hash",
+  "fields": [
+    { "fieldname": "invoice", "fieldtype": "Link", "label": "Invoice", "options": "Sales Invoice", "reqd": true, "in_list_view": true },
+    { "fieldname": "customer", "fieldtype": "Link", "label": "Customer", "options": "Customer", "in_list_view": true },
+    { "fieldname": "email", "fieldtype": "Data", "label": "Sent to" },
+    { "fieldname": "sent_on", "fieldtype": "Date", "label": "Sent on", "in_list_view": true }
+  ],
+  "permissions": [
+    { "role": "System Manager", "read": true, "write": true, "create": true, "delete": true },
+    { "role": "Sales User", "read": true }
+  ]
+}
