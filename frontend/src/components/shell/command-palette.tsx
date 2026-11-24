@@ -1,7 +1,7 @@
 import { useEffect } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { useNavigate } from "@tanstack/react-router";
-import { FilePlus2, LayoutGrid, List, Lock, Table2, Wrench, Puzzle, FlaskConical } from "lucide-react";
+import { FilePlus2, FlaskConical, LayoutGrid, List, Lock, Puzzle, Sparkles, Table2, Wrench } from "lucide-react";
 import {
   CommandDialog,
   CommandEmpty,
@@ -89,6 +89,9 @@ export function CommandPalette() {
         <CommandGroup heading="Tools">
           <CommandItem value="report builder" onSelect={() => go(() => navigate({ to: "/app/report-builder" }))}>
             <Table2 /> Report Builder
+          </CommandItem>
+          <CommandItem value="app builder conversations assistant history" onSelect={() => go(() => navigate({ to: "/app/builder/{-$session}", params: { session: undefined } }))}>
+            <Sparkles /> App builder
           </CommandItem>
           {isSystemManager(roles, user) && (
             <>

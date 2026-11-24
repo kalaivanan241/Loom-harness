@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link, useNavigate } from "@tanstack/react-router";
-import { AlertTriangle, CheckCircle2, CopyPlus, ExternalLink, FlaskConical, Lock, Pencil, RotateCcw, ThumbsDown, ThumbsUp, Upload, XCircle } from "lucide-react";
+import { AlertTriangle, CheckCircle2, ChevronUp, CopyPlus, ExternalLink, FlaskConical, Lock, Pencil, RotateCcw, ThumbsDown, ThumbsUp, Upload, XCircle } from "lucide-react";
 import { toast } from "sonner";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
@@ -19,7 +19,7 @@ import { isSystemManager, useSession } from "@/stores/session";
 import { lockNotices } from "./locks";
 import { useUi } from "@/stores/ui";
 
-const STATUS_STYLE: Record<ChangesetView["status"], string> = {
+export const STATUS_STYLE: Record<ChangesetView["status"], string> = {
   Draft: "bg-amber-100 text-amber-800 dark:bg-amber-500/15 dark:text-amber-300",
   Approved: "bg-blue-100 text-blue-800 dark:bg-blue-500/15 dark:text-blue-300",
   Applied: "bg-emerald-100 text-emerald-800 dark:bg-emerald-500/15 dark:text-emerald-300",
@@ -35,10 +35,13 @@ export function ChangesetCard({
   name,
   compact = false,
   onDrafted,
+  onCollapse,
 }: {
   name: string;
   compact?: boolean;
   onDrafted?: (name: string) => void;
+  /** Shows a button that folds the card back into a line. */
+  onCollapse?: () => void;
 }) {
   const qc = useQueryClient();
   const { user, roles } = useSession();
@@ -121,6 +124,11 @@ export function ChangesetCard({
         <Badge variant="secondary" className={STATUS_STYLE[cs.status]} data-testid="changeset-status">
           {cs.status}
         </Badge>
+        {onCollapse && (
+          <Button variant="ghost" size="icon" className="size-7" aria-label="Fold the changeset" onClick={onCollapse}>
+            <ChevronUp className="size-4" />
+          </Button>
+        )}
       </div>
 
       <div className="space-y-3 px-4 py-3">

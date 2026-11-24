@@ -456,6 +456,12 @@ pub async fn migrate_system_tables(pool: &PgPool) -> LoomResult<()> {
             created TIMESTAMP DEFAULT NOW(),
             UNIQUE (session_id, seq)
         )",
+        // History: archived conversations are hidden from the list; one
+        // message is worked on at a time; the last run's error is kept.
+        "ALTER TABLE \"__ai_session\" ADD COLUMN IF NOT EXISTS archived BOOLEAN NOT NULL DEFAULT FALSE",
+        "ALTER TABLE \"__ai_session\" ADD COLUMN IF NOT EXISTS working_since TIMESTAMP",
+        "ALTER TABLE \"__ai_session\" ADD COLUMN IF NOT EXISTS last_error TEXT",
+        "CREATE INDEX IF NOT EXISTS \"__ai_session_user_modified\" ON \"__ai_session\" (user_email, modified DESC)",
     ] {
         sqlx::query(ddl).execute(pool).await.map_err(|e| {
             LoomError::Internal(format!("Failed to create assistant tables: {}", e))

@@ -32,7 +32,55 @@ export type ContentBlock =
 export interface StoredMessage {
   role: "user" | "assistant";
   content: ContentBlock[];
+  /** When it was sent (stored messages). */
+  created?: string;
 }
+
+/** A changeset a conversation proposed, with its status now. */
+export interface SessionChangeset {
+  name: string;
+  title: string;
+  status: ChangesetView["status"];
+}
+
+/** A conversation as the history lists it. */
+export interface SessionRow {
+  id: string;
+  title: string;
+  owner: string;
+  created: string;
+  modified: string;
+  archived: boolean;
+  /** A message is being worked on (it goes on with the panel closed). */
+  working: boolean;
+  /** Why the last message stopped, if something stopped it. */
+  last_error: string | null;
+  model: string;
+  input_tokens: number;
+  output_tokens: number;
+  cost_usd: number;
+  tool_calls: number;
+  /** The first message. */
+  preview: string | null;
+  changesets: SessionChangeset[];
+}
+
+export interface SessionDetail extends SessionRow {
+  messages: StoredMessage[];
+}
+
+export interface SessionQuery {
+  q?: string;
+  archived?: boolean;
+  /** `all`: everyone's (System Managers). */
+  scope?: "mine" | "all";
+}
+
+export const assistantKeys = {
+  sessions: ["assistant-sessions"] as const,
+  list: (query: SessionQuery) => ["assistant-sessions", query] as const,
+  session: (id: string) => ["assistant-session", id] as const,
+};
 
 /** Streamed while the assistant works. */
 export type AgentEvent =
@@ -102,10 +150,16 @@ export const assistantApi = {
   status: async () => (await request<{ data: AssistantStatus }>("/api/assistant/status")).data,
   createSession: async (title = "") =>
     (await request<{ data: { id: string } }>("/api/assistant/sessions", { method: "POST", body: { title } })).data.id,
-  sessions: async () =>
-    (await request<{ data: Array<{ id: string; title: string; modified: string }> }>("/api/assistant/sessions")).data,
-  session: async (id: string) =>
-    (await request<{ data: { id: string; messages: StoredMessage[] } }>(`/api/assistant/sessions/${enc(id)}`)).data,
+  sessions: async ({ q, archived, scope }: SessionQuery = {}) =>
+    (
+      await request<{ data: SessionRow[] }>("/api/assistant/sessions", {
+        query: { q: q || undefined, archived: archived ? "true" : undefined, scope: scope === "all" ? "all" : undefined },
+      })
+    ).data,
+  session: async (id: string) => (await request<{ data: SessionDetail }>(`/api/assistant/sessions/${enc(id)}`)).data,
+  /** Rename or (un)archive. */
+  updateSession: async (id: string, patch: { title?: string; archived?: boolean }) =>
+    (await request<{ data: SessionRow }>(`/api/assistant/sessions/${enc(id)}`, { method: "PATCH", body: patch })).data,
 
   /** Send a message and call `onEvent` for each streamed event. */
   send: (id: string, content: string, onEvent: (e: AgentEvent) => void, signal?: AbortSignal) =>

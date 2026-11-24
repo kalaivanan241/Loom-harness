@@ -3,6 +3,38 @@
 All changes on top of upstream Loom (`08d59c2`, AGPL-3.0, by Shridar
 Patil). Newest phase first.
 
+## App builder history
+
+- **A full App builder page**, `/app/builder/{-$session}` (Ctrl K *App
+  builder*, or the panel's expand button): every conversation beside the
+  open one, with who started it, when, its changesets, steps and cost. On
+  a phone, one or the other.
+- **History in the panel**: a *Conversations* view with search (titles
+  and everything said), sections by when each was last active, the status
+  of each one's last changeset, and *Everyone* for System Managers. Rename
+  and archive from a ⋯ menu; archived ones are listed apart and restored
+  from there. There is no delete: conversations are the record of what was
+  built.
+- **Turns**: each request with its reply. Steps fold into one line once
+  the reply is done. Every changeset shows where it was proposed, with its
+  status now, opening into the review card; the one awaiting a decision is
+  open. Day separators and times.
+- **Sessions**: named from the first message; one message at a time (409
+  while working; a mark older than 30 minutes expires); the work goes on
+  with the panel closed and the desk follows it; the error that stopped a
+  message is kept and shown. Only the owner writes in a conversation;
+  System Managers can read anyone's.
+- Server: `__ai_session` gains `archived`, `working_since`, `last_error`
+  and an index on (user, modified); `GET /api/assistant/sessions` takes
+  `q`, `archived` and `scope=all` and returns each conversation's
+  changesets, preview and state; `GET …/:id` adds the row and message
+  times; `PATCH …/:id` renames and archives. Plugin Studio's agent
+  conversations stay out of the list.
+- Tests: `assistant_history.rs` (naming, listing with changesets, search,
+  rename, archive, Studio excluded; own vs everyone's; one at a time,
+  expiry, last error; titles), `turns.test.ts`, and the history half of
+  `assistant.spec.ts` in Chromium.
+
 ## Draft a changeset again
 
 - **Draft again** on a rolled-back or rejected changeset (its card in the
