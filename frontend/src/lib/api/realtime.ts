@@ -85,10 +85,12 @@ export class Realtime {
         const msg = JSON.parse(String(event.data)) as { event?: string; data?: unknown };
         if (msg.event === "doc_update" && (msg.data as DocUpdate | undefined)?.doctype) this.handle(msg.data as DocUpdate);
         if (msg.event === "notification") this.notify(msg.data as { subject?: string; message?: string });
-        // A plugin was enabled, disabled or (un)trusted: reload what the desk shows of plugins.
+        // A plugin was enabled, disabled or (un)trusted: reload what the desk shows of plugins,
+        // and whether the assistant has a model (it can be a plugin).
         if (msg.event === "plugins_changed") {
           void this.queryClient.invalidateQueries({ queryKey: ["plugin-ui"] });
           void this.queryClient.invalidateQueries({ queryKey: ["plugins"] });
+          void this.queryClient.invalidateQueries({ queryKey: ["assistant-status"] });
         }
         if (msg.event === "plugin_event") {
           const { topic, payload } = msg.data as { topic: string; payload: unknown };

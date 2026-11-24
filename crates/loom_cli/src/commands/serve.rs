@@ -276,6 +276,22 @@ pub async fn run(args: ServeArgs) -> anyhow::Result<()> {
         studio_config,
     ));
     studio.spawn_sweeper();
+    // The desk assistant's model; without Anthropic, the site's LLM
+    // provider plugin.
+    let assistant = Arc::new({
+        let config = crate::site_config::load_site_config(args.site.as_deref());
+        let mut a = config
+            .as_ref()
+            .and_then(|c| c.assistant.clone())
+            .unwrap_or_default()
+            .build_with(Some(loom_plugin::llm::SiteModel::new(
+                plugins.registry().clone(),
+                hook_runner.clone(),
+                loom_core::RequestContext::system(pool.clone(), registry.clone()),
+            )));
+        a.developer_mode = config.and_then(|c| c.developer_mode).unwrap_or(false);
+        a
+    });
     let state = AppState {
         pool,
         registry,
@@ -283,16 +299,7 @@ pub async fn run(args: ServeArgs) -> anyhow::Result<()> {
         plugins: Some(plugins),
         realtime: RealtimeHub::new(),
         cache: AppCache::new(),
-        assistant: Arc::new({
-            let config = crate::site_config::load_site_config(args.site.as_deref());
-            let mut a = config
-                .as_ref()
-                .and_then(|c| c.assistant.clone())
-                .unwrap_or_default()
-                .build();
-            a.developer_mode = config.and_then(|c| c.developer_mode).unwrap_or(false);
-            a
-        }),
+        assistant,
         studio: Some(studio),
         studio_assistant: crate::site_config::load_site_config(args.site.as_deref())
             .and_then(|c| c.assistant)

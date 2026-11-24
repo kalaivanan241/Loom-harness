@@ -779,7 +779,7 @@ async fn change_secret(
     let Some(key) = state.plugins.as_ref().and_then(|p| p.secret_key().cloned()) else {
         return refuse(
             StatusCode::SERVICE_UNAVAILABLE,
-            "this site has no encryption_key for secrets: start `loom serve` once to create one, or set LOOM_ENCRYPTION_KEY",
+            "this server has no encryption_key, so it can't store secrets (its log says why). Set LOOM_ENCRYPTION_KEY, or add encryption_key to the site's site_config.json, and restart it",
             "NotConfigured",
         );
     };

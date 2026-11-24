@@ -184,9 +184,30 @@ pub fn encryption_key(site: Option<&str>, create: bool) -> Option<loom_plugin::s
     if let Ok(text) = std::env::var("LOOM_ENCRYPTION_KEY") {
         return parse(&text);
     }
-    let path = site_config_path(site)?;
-    let mut config: serde_json::Value =
-        serde_json::from_str(&std::fs::read_to_string(&path).ok()?).ok()?;
+    // Starting the server without a key leaves plugin secrets off; say why.
+    let off = |why: String| {
+        if create {
+            tracing::warn!(
+                "plugin secrets are off: {why}. Set LOOM_ENCRYPTION_KEY (32 random bytes, base64), \
+                 or start the server where it finds the site's site_config.json"
+            );
+        }
+        None
+    };
+    let Some(path) = site_config_path(site) else {
+        return off(format!(
+            "no site_config.json found from {} (no sites/ folder above it, or several sites and no --site)",
+            std::env::current_dir().map(|d| d.display().to_string()).unwrap_or_default()
+        ));
+    };
+    let text = match std::fs::read_to_string(&path) {
+        Ok(text) => text,
+        Err(e) => return off(format!("can't read {}: {e}", path.display())),
+    };
+    let mut config: serde_json::Value = match serde_json::from_str(&text) {
+        Ok(config) => config,
+        Err(e) => return off(format!("{} isn't valid JSON: {e}", path.display())),
+    };
     if let Some(text) = config.get("encryption_key").and_then(|v| v.as_str()) {
         return parse(text);
     }

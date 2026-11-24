@@ -103,6 +103,8 @@ loom install-app demo
 export ANTHROPIC_API_KEY=sk-ant-…
 # …and in site_config.json:  "assistant": { "provider": "anthropic", "model": "claude-opus-5-5" }
 # (restart the server after changing site_config.json)
+# Or, without Anthropic, the DeepInfra or OpenRouter plugin: install it from
+# Plugins → Available and set its API key; the assistant uses it.
 
 # A plugin by hand: scaffold it, type it against your site, and run it in
 # the developer-mode server, rebuilt on every change. `plugin dev` signs in
