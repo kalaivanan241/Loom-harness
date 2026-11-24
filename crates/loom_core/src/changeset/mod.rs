@@ -308,6 +308,12 @@ pub async fn add_operations(
         )));
     }
     let mut ops = cs.operations.clone();
+    // A new script for a DocType replaces its earlier one, tests and all.
+    for new in &new_ops {
+        if let ChangesetOp::SetScript { doctype, .. } = new {
+            ops.retain(|o| !matches!(o, ChangesetOp::SetScript { doctype: d, .. } if d == doctype));
+        }
+    }
     ops.extend(new_ops);
     engine::resolve(conn, &ctx.registry, &ops).await?;
     let cs = save(conn, ctx, name, json!({ "operations": ops })).await?;
